@@ -10,9 +10,9 @@ One daemon, app and CLI for operating modes, fans, battery, keyboard and sensors
 <a href="https://github.com/FnnDK/acerctl/actions/workflows/ci.yml"><img src="https://github.com/FnnDK/acerctl/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
 <a href="https://github.com/FnnDK/acerctl/releases/tag/v0.1.10"><img src="https://img.shields.io/badge/release-0.1.10-0969da" alt="Release 0.1.10"></a>
 <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0-0969da" alt="GPL-3.0"></a>
-<img src="https://img.shields.io/badge/Fedora-44-51A2DA?logo=fedora&logoColor=white" alt="Fedora 44">
-<img src="https://img.shields.io/badge/Debian-13-A81D33?logo=debian&logoColor=white" alt="Debian 13">
-<img src="https://img.shields.io/badge/Ubuntu-24.04%20%7C%2026.04-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 24.04 and 26.04">
+<img src="https://img.shields.io/badge/Fedora-44%2B-51A2DA?logo=fedora&logoColor=white" alt="Fedora 44 or newer">
+<img src="https://img.shields.io/badge/Debian-13%2B-A81D33?logo=debian&logoColor=white" alt="Debian 13 or newer">
+<img src="https://img.shields.io/badge/Ubuntu-24.04%2B-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 24.04 or newer">
 </p>
 
 <p align="center">
@@ -74,7 +74,7 @@ Acer ships a different Windows-only app per product line. The laptops themselves
 
 ## Download
 
-Latest: **[0.1.10](https://github.com/FnnDK/acerctl/releases/tag/v0.1.10)** (pre-release), ready-built packages for **Fedora 44** (Workstation and the Atomic desktops: Silverblue, Kinoite, Bluefin) and **Debian 13, Ubuntu 24.04 and 26.04**. Pick your laptop's product line below: each one gets the app with its own name and colors, on top of the same daemon and kernel modules. The kernel modules are rebuilt for every new kernel (akmod on Fedora, DKMS on Debian/Ubuntu) and signed with the local key when Secure Boot needs it; the daemon starts by itself when the app or the tray first needs it.
+Latest: **[0.1.10](https://github.com/FnnDK/acerctl/releases/tag/v0.1.10)**, ready-built packages for **Fedora 44 or newer** (Workstation and the Atomic desktops: Silverblue, Kinoite, Bluefin) and **Debian 13 or newer, Ubuntu 24.04 or newer**. Pick your laptop's product line below: each one gets the app with its own name and colors, on top of the same daemon and kernel modules. The kernel modules are rebuilt for every new kernel (akmod on Fedora, DKMS on Debian/Ubuntu) and signed with the local key when Secure Boot needs it; the daemon starts by itself when the app or the tray first needs it.
 
 > [!IMPORTANT]
 > Run the commands on the host, not inside a toolbox or distrobox: there `sudo` only reaches the container.
@@ -89,7 +89,7 @@ Latest: **[0.1.10](https://github.com/FnnDK/acerctl/releases/tag/v0.1.10)** (pre
 Aspire, Swift, TravelMate, Extensa and the other non-gaming lines: **Acer Control Center**. <img src="assets/readme/yes.svg" width="16" height="16" alt="yes"> Tested on the Aspire AG15-71P (charge limit, Sense key, app and tray).
 
 <details>
-<summary><img src="https://img.shields.io/badge/Fedora-44-51A2DA?logo=fedora&logoColor=white" alt="Fedora 44" align="top">&nbsp; Workstation, Silverblue, Kinoite, Bluefin</summary>
+<summary><img src="https://img.shields.io/badge/Fedora-44%2B-51A2DA?logo=fedora&logoColor=white" alt="Fedora 44 or newer" align="top">&nbsp; Workstation, Silverblue, Kinoite, Bluefin</summary>
 
 ```bash
 curl -fLO https://raw.githubusercontent.com/FnnDK/acerctl/main/packaging/install.sh
@@ -99,7 +99,7 @@ sudo sh install.sh --acer
 </details>
 
 <details>
-<summary><img src="https://img.shields.io/badge/Debian-13-A81D33?logo=debian&logoColor=white" alt="Debian 13" align="top">&nbsp;<img src="https://img.shields.io/badge/Ubuntu-24.04%20%7C%2026.04-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 24.04 and 26.04" align="top"></summary>
+<summary><img src="https://img.shields.io/badge/Debian-13%2B-A81D33?logo=debian&logoColor=white" alt="Debian 13 or newer" align="top">&nbsp;<img src="https://img.shields.io/badge/Ubuntu-24.04%2B-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 24.04 or newer" align="top"></summary>
 
 ```bash
 wget -nv -O install.sh https://raw.githubusercontent.com/FnnDK/acerctl/main/packaging/install.sh
@@ -113,7 +113,7 @@ sudo sh install.sh --acer
 **Nitro Control Center** for the Nitro line. <img src="assets/readme/yes.svg" width="16" height="16" alt="yes"> Tested on the Nitro ANV15-52 (modes, fans, sensors, keyboard, USB charging, battery, scenarios).
 
 <details>
-<summary><img src="https://img.shields.io/badge/Fedora-44-51A2DA?logo=fedora&logoColor=white" alt="Fedora 44" align="top">&nbsp; Workstation, Silverblue, Kinoite, Bluefin</summary>
+<summary><img src="https://img.shields.io/badge/Fedora-44%2B-51A2DA?logo=fedora&logoColor=white" alt="Fedora 44 or newer" align="top">&nbsp; Workstation, Silverblue, Kinoite, Bluefin</summary>
 
 ```bash
 curl -fLO https://raw.githubusercontent.com/FnnDK/acerctl/main/packaging/install.sh
@@ -123,7 +123,7 @@ sudo sh install.sh --nitro
 </details>
 
 <details>
-<summary><img src="https://img.shields.io/badge/Debian-13-A81D33?logo=debian&logoColor=white" alt="Debian 13" align="top">&nbsp;<img src="https://img.shields.io/badge/Ubuntu-24.04%20%7C%2026.04-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 24.04 and 26.04" align="top"></summary>
+<summary><img src="https://img.shields.io/badge/Debian-13%2B-A81D33?logo=debian&logoColor=white" alt="Debian 13 or newer" align="top">&nbsp;<img src="https://img.shields.io/badge/Ubuntu-24.04%2B-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 24.04 or newer" align="top"></summary>
 
 ```bash
 wget -nv -O install.sh https://raw.githubusercontent.com/FnnDK/acerctl/main/packaging/install.sh
@@ -137,7 +137,7 @@ sudo sh install.sh --nitro
 **Predator Control Center** for the Predator line. <img src="assets/readme/na.svg" width="16" height="16" alt="n/a"> Not tested on a Predator yet: the features come from the firmware, and a [hardware report](docs/hardware-reports.md) from your machine helps a lot.
 
 <details>
-<summary><img src="https://img.shields.io/badge/Fedora-44-51A2DA?logo=fedora&logoColor=white" alt="Fedora 44" align="top">&nbsp; Workstation, Silverblue, Kinoite, Bluefin</summary>
+<summary><img src="https://img.shields.io/badge/Fedora-44%2B-51A2DA?logo=fedora&logoColor=white" alt="Fedora 44 or newer" align="top">&nbsp; Workstation, Silverblue, Kinoite, Bluefin</summary>
 
 ```bash
 curl -fLO https://raw.githubusercontent.com/FnnDK/acerctl/main/packaging/install.sh
@@ -147,7 +147,7 @@ sudo sh install.sh --predator
 </details>
 
 <details>
-<summary><img src="https://img.shields.io/badge/Debian-13-A81D33?logo=debian&logoColor=white" alt="Debian 13" align="top">&nbsp;<img src="https://img.shields.io/badge/Ubuntu-24.04%20%7C%2026.04-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 24.04 and 26.04" align="top"></summary>
+<summary><img src="https://img.shields.io/badge/Debian-13%2B-A81D33?logo=debian&logoColor=white" alt="Debian 13 or newer" align="top">&nbsp;<img src="https://img.shields.io/badge/Ubuntu-24.04%2B-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 24.04 or newer" align="top"></summary>
 
 ```bash
 wget -nv -O install.sh https://raw.githubusercontent.com/FnnDK/acerctl/main/packaging/install.sh

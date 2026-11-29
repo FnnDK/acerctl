@@ -10,8 +10,8 @@
 # Running it again upgrades: it replaces an earlier version and an install made
 # with the scripts, the app of another product line too, and with --no-gui it
 # removes an installed app and tray (they require the same acerctl version).
-# Fedora 44 (dnf; rpm-ostree on Silverblue, Kinoite, Bluefin), Debian 13 and
-# Ubuntu 24.04/26.04 (apt), x86_64.
+# Fedora 44 or newer (dnf; rpm-ostree on Silverblue, Kinoite, Bluefin), Debian 13
+# or newer and Ubuntu 24.04 or newer (apt), x86_64.
 set -eu
 
 # the release it installs, bumped with the specs (the release workflow checks it)
@@ -77,7 +77,14 @@ else
 fi
 case $PM in
   dnf|rpm-ostree)
-    [ "$(rpm -E %fedora)" = 44 ] || die "the RPMs are built for Fedora 44"
+    # Built in Fedora 44, for 44 and newer (checked on 45): a newer release
+    # that lacks a dependency fails in dnf/rpm-ostree, which name it. The .debs
+    # need no check here: apt refuses them where libc6 is older than 2.34.
+    F=$(rpm -E %fedora)
+    case $F in
+      ''|*[!0-9]*) die "the RPMs are for Fedora; this system has dnf or rpm-ostree but is not Fedora" ;;
+    esac
+    [ "$F" -ge 44 ] || die "the RPMs are for Fedora 44 or newer, not Fedora $F"
     R=$VERSION-1.fc44
     FILES="acerctl-$R.x86_64.rpm akmod-acerctl-$R.x86_64.rpm acerctl-kmod-common-$R.noarch.rpm"
     if [ -n "$GUI" ]; then FILES="$FILES acerctl-tray-$R.x86_64.rpm $APP-$R.x86_64.rpm"; fi ;;
