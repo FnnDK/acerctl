@@ -270,3 +270,11 @@ func TestStatusFiles(t *testing.T) {
 		t.Fatalf("after Clean(true): %v", ents)
 	}
 }
+
+// TestReleaseKey: the embedded release key parses, so builds can verify
+// releases (the release workflow checks it is RELEASE_SIGNING_KEY's half).
+func TestReleaseKey(t *testing.T) {
+	if PublicKey == nil {
+		t.Fatalf("releaseKey %q is not a base64 Ed25519 public key", releaseKey)
+	}
+}

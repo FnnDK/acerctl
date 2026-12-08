@@ -39,10 +39,10 @@ const (
 // releaseKey is the public half of the key the release workflow signs
 // SHA256SUMS with (raw Ed25519, base64): RELEASE_SIGNING_KEY in the
 // repository's Actions secrets.
-const releaseKey = "REPLACE_WITH_RELEASE_PUBLIC_KEY"
+const releaseKey = "zZIqICQ0Wd/ev00Tr+fi1AjJLFSoqiSxcDVgND3VFdk="
 
-// PublicKey verifies SHA256SUMS.sig; nil until releaseKey holds a key, and
-// then no release counts as signed.
+// PublicKey verifies SHA256SUMS.sig; nil if releaseKey is not a valid
+// key, and then Apply refuses every release (TestReleaseKey).
 var PublicKey = parseKey(releaseKey)
 
 func parseKey(s string) ed25519.PublicKey {
