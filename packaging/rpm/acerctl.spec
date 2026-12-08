@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           acerctl
-Version:        0.1.10
+Version:        0.1.11
 Release:        1%{?dist}
 Summary:        Daemon and CLI for the firmware features of Acer laptops
 
@@ -188,6 +188,16 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop
 %config(noreplace) %{_sysconfdir}/xdg/autostart/io.github.fnndk.AcerControlCenter.Tray.desktop
 
 %changelog
+* Tue Dec 08 2026 FnnDK <fernando.resende.k@gmail.com> - 0.1.11-1
+- Updates from the app: acerd finds a newer release on GitHub and installs
+  it with the package manager after an administrator password (new polkit
+  action io.github.fnndk.acerd.update); only releases whose SHA256SUMS is
+  signed by the project's key are installed
+- The daily update check is off by default; acerd.service now allows
+  AF_INET and AF_INET6 for the check and the download
+- acerctl update, an Updates card in the app's settings, and an update
+  item and notifications in the tray
+
 * Thu Nov 26 2026 FnnDK <fernando.resende.k@gmail.com> - 0.1.10-1
 - acerd follows only the latest power-profiles-daemon profile instead of
   replaying every change in order: desktop picks queued behind slow tuned
