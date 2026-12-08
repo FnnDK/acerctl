@@ -36,6 +36,7 @@ const (
 	ifLighting  = busName + ".Lighting"
 	ifBattery   = busName + ".Battery"
 	ifScenarios = busName + ".Scenarios"
+	// ifUpdate: update.go
 
 	// Refresh cadences. Reads of fans, keyboard, USB and battery control go
 	// through WMI/SMM and cost 5-10 ms each, so they are spread out; AC and
@@ -62,6 +63,9 @@ type Config struct {
 	// stores one: "cycle" the profile or "app" (the session agent opens the
 	// app, as the original one does).
 	SenseKey string
+	// UpdateDir holds the downloaded packages and the record of an install
+	// in progress; "" disables installing updates (tests).
+	UpdateDir string
 }
 
 // Daemon is the exported object with its state.
@@ -101,6 +105,8 @@ type Daemon struct {
 	inhibitMu     sync.Mutex
 	calibInhibit  *os.File
 	inhibitFailed bool // logged once until the calibration ends
+
+	upd updater // Update interface (update.go)
 }
 
 // New builds the daemon; Run connects it.
@@ -144,6 +150,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 
 	d.readInitial()
+	d.initUpdate()
 	if err := d.export(); err != nil {
 		return err
 	}
@@ -153,6 +160,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	go d.refreshLoop(ctx)
 	go d.modeLoop(ctx)
 	go d.watchNameOwners(ctx)
+	go d.updateLoop(ctx)
 	if !d.cfg.Session {
 		go d.watchSleep(ctx)
 	}
@@ -210,6 +218,7 @@ func (d *Daemon) export() error {
 			"Active":  {Value: active, Emit: prop.EmitTrue},
 			"AppSync": {Value: false, Emit: prop.EmitTrue}, // set when the watcher starts
 		},
+		ifUpdate: updateSpec(d.updateValues()),
 	}
 	var err error
 	d.props, err = prop.Export(d.conn, objPath, spec)
@@ -225,6 +234,7 @@ func (d *Daemon) export() error {
 		ifLighting:  &lightingIface{d},
 		ifBattery:   &batteryIface{d},
 		ifScenarios: &scenariosIface{d},
+		ifUpdate:    &updateIface{d},
 	}
 	node := &introspect.Node{Name: string(objPath), Interfaces: []introspect.Interface{introspect.IntrospectData, prop.IntrospectData}}
 	for name, obj := range objs {

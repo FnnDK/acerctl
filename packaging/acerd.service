@@ -19,7 +19,9 @@ ReadWritePaths=-/etc/modprobe.d
 ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes
-RestrictAddressFamilies=AF_UNIX AF_NETLINK
+# AF_INET/AF_INET6: the update check and download (GitHub releases, HTTPS);
+# the package manager itself runs in the transient acerctl-update.service.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
 DeviceAllow=char-input r
 # nvidia-smi / NVML need the NVIDIA character devices.
 DeviceAllow=char-nvidia rw

@@ -45,6 +45,12 @@ type Data struct {
 	// scenario it applied (if Scenario differs, the user took over).
 	SyncRevert  *scenarios.Scenario `json:"app_sync_revert,omitempty"`
 	SyncApplied string              `json:"app_sync_applied,omitempty"`
+	// Updates: the daily check (off unless the user turns it on), when it
+	// last answered and the newest signed release it saw.
+	UpdateAutoCheck bool   `json:"update_auto_check,omitempty"`
+	UpdateChecked   int64  `json:"update_checked,omitempty"`
+	UpdateLatest    string `json:"update_latest,omitempty"`
+	UpdateURL       string `json:"update_url,omitempty"`
 }
 
 // Store is a Data with a file behind it.

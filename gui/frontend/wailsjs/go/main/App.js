@@ -10,8 +10,16 @@ export function ApplySetup(arg1) {
   return window['go']['main']['App']['ApplySetup'](arg1);
 }
 
+export function ApplyUpdate() {
+  return window['go']['main']['App']['ApplyUpdate']();
+}
+
 export function Autostart() {
   return window['go']['main']['App']['Autostart']();
+}
+
+export function CheckUpdate() {
+  return window['go']['main']['App']['CheckUpdate']();
 }
 
 export function Close() {
@@ -40,6 +48,10 @@ export function Monitor(arg1) {
 
 export function Reboot() {
   return window['go']['main']['App']['Reboot']();
+}
+
+export function Relaunch() {
+  return window['go']['main']['App']['Relaunch']();
 }
 
 export function Reload() {
@@ -92,6 +104,10 @@ export function SetSenseKey(arg1) {
 
 export function SetTrayShown(arg1) {
   return window['go']['main']['App']['SetTrayShown'](arg1);
+}
+
+export function SetUpdateAutoCheck(arg1) {
+  return window['go']['main']['App']['SetUpdateAutoCheck'](arg1);
 }
 
 export function SetUsbCharging(arg1) {

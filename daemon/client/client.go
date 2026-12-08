@@ -22,6 +22,7 @@ const (
 	IfLighting  = BusName + ".Lighting"
 	IfBattery   = BusName + ".Battery"
 	IfScenarios = BusName + ".Scenarios"
+	IfUpdate    = BusName + ".Update"
 
 	errBase = BusName + ".Error."
 )

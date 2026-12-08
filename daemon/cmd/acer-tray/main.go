@@ -106,6 +106,8 @@ type agent struct {
 
 	menu    *menu // nil without the tray icon
 	refresh chan struct{}
+
+	updState string // Update.State at the last redraw, "" before the first
 }
 
 // Reload is called by the GUI after it changes the user settings.
@@ -318,9 +320,9 @@ func (a *agent) probeLayout() layout {
 }
 
 type menu struct {
-	lay                                        layout
-	status, open, fansMax, scen, appSync, quit *systray.MenuItem
-	modes                                      map[string]*systray.MenuItem
+	lay                                                layout
+	status, open, update, fansMax, scen, appSync, quit *systray.MenuItem
+	modes                                              map[string]*systray.MenuItem
 
 	scenNames []string
 	scenItems map[string]*systray.MenuItem
@@ -333,6 +335,8 @@ func (a *agent) onReady() {
 	m.status = systray.AddMenuItem(brand.Name, "")
 	m.status.Disable()
 	m.open = systray.AddMenuItem(fmt.Sprintf(tr("open"), brand.Name), "")
+	m.update = systray.AddMenuItem("", "")
+	m.update.Hide()
 	if m.lay.modes {
 		systray.AddSeparator()
 		for _, p := range allProfiles {
@@ -366,6 +370,7 @@ func (a *agent) onReady() {
 	a.menu = m
 
 	go a.onClick(m.open, func() error { openApp(); return nil })
+	go a.onClick(m.update, func() error { return a.call(client.IfUpdate, "Apply") })
 	go func() {
 		for range m.quit.ClickedCh {
 			systray.Quit()
@@ -411,6 +416,7 @@ func (a *agent) redraw() {
 		if m.scen != nil {
 			m.scen.Disable()
 		}
+		m.update.Disable()
 		return
 	}
 	sys, _ := cl.Properties(client.IfSystem)
@@ -461,6 +467,7 @@ func (a *agent) redraw() {
 	}
 	m.status.SetTitle(status)
 	systray.SetTooltip(brand.Name + " — " + status)
+	a.redrawUpdate(cl)
 
 	if m.fansMax != nil {
 		st, _ := cl.Property(client.IfFans, "State")
@@ -508,6 +515,75 @@ func (a *agent) redraw() {
 		setChecked(it, n == active)
 	}
 	m.scen.Enable()
+}
+
+// redrawUpdate shows the update item and announces what changed: a new
+// release (once per version) and the end of an update started here or in
+// the app. After an update with dnf or apt the agent restarts into the new
+// binary; rpm-ostree updates wait for the reboot.
+func (a *agent) redrawUpdate(cl *client.Client) {
+	m := a.menu
+	props, err := cl.Properties(client.IfUpdate)
+	if err != nil { // a daemon without updates
+		m.update.Hide()
+		return
+	}
+	u := client.PlainMap(props)
+	st, _ := u["State"].(string)
+	latest, _ := u["Latest"].(string)
+	detail, _ := u["Detail"].(string)
+	manager, _ := u["Manager"].(string)
+	avail := u["Available"] == true
+	switch {
+	case st == "downloading":
+		m.update.SetTitle(fmt.Sprintf(tr("updating"), latest))
+		m.update.Disable()
+		m.update.Show()
+	case st == "installing":
+		m.update.SetTitle(fmt.Sprintf(tr("updating"), detail))
+		m.update.Disable()
+		m.update.Show()
+	case st == "reboot":
+		m.update.SetTitle(fmt.Sprintf(tr("update_reboot"), detail))
+		m.update.Disable()
+		m.update.Show()
+	case avail && manager != "" && st != "checking":
+		m.update.SetTitle(fmt.Sprintf(tr("update_to"), latest))
+		m.update.Enable()
+		m.update.Show()
+	case st != "checking":
+		m.update.Hide()
+	}
+
+	a.mu.Lock()
+	prev := a.updState
+	a.updState = st
+	notified := a.cfg.UpdateNotified
+	a.mu.Unlock()
+	busy := prev == "downloading" || prev == "installing"
+	switch {
+	case busy && st == "done":
+		a.notify(tr("updated"), fmt.Sprintf(tr("updated_body"), detail))
+		go func() { time.Sleep(3 * time.Second); a.restart() }()
+	case busy && st == "reboot":
+		a.notify(fmt.Sprintf(tr("update_reboot"), detail), tr("update_reboot_body"))
+	case busy && st == "failed":
+		a.notify(tr("update_failed"), strings.SplitN(detail, "\n", 2)[0])
+	case avail && st == "idle" && latest != notified:
+		body := tr("update_available_body")
+		if manager == "" {
+			body = tr("update_available_script")
+		}
+		a.notify(fmt.Sprintf(tr("update_available"), latest), body)
+		cfg := usercfg.Load()
+		cfg.UpdateNotified = latest
+		if err := usercfg.Save(cfg); err != nil {
+			slog.Warn("settings", "err", err)
+		}
+		a.mu.Lock()
+		a.cfg.UpdateNotified = latest
+		a.mu.Unlock()
+	}
 }
 
 func setChecked(it *systray.MenuItem, on bool) {
@@ -567,6 +643,17 @@ var texts = map[string][2]string{ // en, pt
 	"battery":      {"on battery", "na bateria"},
 	"error":        {"Error", "Erro"},
 
+	"update_to":               {"Update to %s…", "Atualizar para %s…"},
+	"updating":                {"Updating to %s…", "Atualizando para %s…"},
+	"update_reboot":           {"Restart to use acerctl %s", "Reinicie para usar o acerctl %s"},
+	"update_reboot_body":      {"The update is installed and takes effect after the restart.", "A atualização está instalada e vale depois de reiniciar."},
+	"update_available":        {"acerctl %s is available", "acerctl %s disponível"},
+	"update_available_body":   {"Update from this menu or in the app's settings.", "Atualize por este menu ou nas configurações do app."},
+	"update_available_script": {"This install came from the scripts: update it with install.sh.", "Esta instalação veio dos scripts: atualize com o install.sh."},
+	"updated":                 {"acerctl updated", "acerctl atualizado"},
+	"updated_body":            {"Version %s is installed.", "Versão %s instalada."},
+	"update_failed":           {"The update failed", "A atualização falhou"},
+
 	"low-power": {"Eco", "Eco"}, "quiet": {"Quiet", "Silencioso"}, "balanced": {"Balanced", "Equilibrado"},
 	"balanced-performance": {"Performance", "Desempenho"}, "performance": {"Turbo", "Turbo"},
 
@@ -576,6 +663,7 @@ var texts = map[string][2]string{ // en, pt
 	"err.Hardware":        {"Hardware error", "Erro do hardware"},
 	"err.AccessDenied":    {"Not authorized", "Não autorizado"},
 	"err.Disconnected":    {"acerd is not running", "acerd não está rodando"},
+	"err.Failed":          {"Failed", "Falhou"},
 }
 
 func tr(k string) string {

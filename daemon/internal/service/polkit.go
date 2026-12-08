@@ -11,6 +11,7 @@ const (
 	actionControl  = "io.github.fnndk.acerd.control"
 	actionSettings = "io.github.fnndk.acerd.settings"
 	actionSetup    = "io.github.fnndk.acerd.setup"
+	actionUpdate   = "io.github.fnndk.acerd.update"
 )
 
 type polkitSubject struct {

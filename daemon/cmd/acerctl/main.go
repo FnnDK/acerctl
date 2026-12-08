@@ -63,6 +63,10 @@ Other
   setup apply [id...]             make the pending changes (one password), then restart;
                                   signing_key again gives a new enrollment code
   reload                          re-probe kernel modules and capabilities
+  update                          installed and newest release
+  update check                    ask GitHub for a new release now
+  update apply                    install the newest release (administrator password)
+  update auto on|off              the daily check
   version
 `
 
@@ -73,8 +77,9 @@ var acerName = map[string]string{
 }
 
 var (
-	jsonOut bool
-	cl      *client.Client
+	jsonOut    bool
+	sessionBus bool
+	cl         *client.Client
 )
 
 func main() {
@@ -95,7 +100,8 @@ func main() {
 	}
 
 	var err error
-	if cl, err = client.Connect(*session); err != nil {
+	sessionBus = *session
+	if cl, err = client.Connect(sessionBus); err != nil {
 		fail(err)
 	}
 	defer cl.Close()
@@ -105,7 +111,7 @@ func main() {
 		"mode": cmdMode, "fan": cmdFan, "fans": cmdFan, "kbd": cmdKbd, "light": cmdLight,
 		"battery": cmdBattery, "usb-charging": cmdUSB,
 		"scenario": cmdScenario, "scenarios": cmdScenario, "appsync": cmdAppSync,
-		"setup": cmdSetup, "reload": cmdReload, "version": cmdVersion,
+		"setup": cmdSetup, "reload": cmdReload, "version": cmdVersion, "update": cmdUpdate,
 	}
 	run, ok := cmds[args[0]]
 	if !ok {
@@ -1114,4 +1120,111 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// ---- update ----------------------------------------------------------------
+
+func cmdUpdate(args []string) error {
+	sub := ""
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch {
+	case sub == "" && len(args) == 0:
+	case sub == "check" && len(args) == 1:
+		if err := cl.Call(client.IfUpdate, "Check", nil); err != nil {
+			return err
+		}
+	case sub == "apply" && len(args) == 1:
+		return updateApply()
+	case sub == "auto" && len(args) == 2 && (args[1] == "on" || args[1] == "off"):
+		return cl.Call(client.IfUpdate, "SetAutoCheck", nil, args[1] == "on")
+	default:
+		return usagef("update [check | apply | auto on|off]")
+	}
+	upd, err := cl.Properties(client.IfUpdate)
+	if err != nil {
+		return err
+	}
+	if jsonOut {
+		return printJSON(client.PlainMap(upd))
+	}
+	ver, _ := cl.Property(client.IfSystem, "Version")
+	fmt.Println(updateLine(str(ver.Value()), client.PlainMap(upd)))
+	return nil
+}
+
+// updateLine words the Update properties for one installed version.
+func updateLine(installed string, u map[string]interface{}) string {
+	latest, _ := u["Latest"].(string)
+	detail, _ := u["Detail"].(string)
+	manager, _ := u["Manager"].(string)
+	var s string
+	switch u["State"] {
+	case "checking":
+		s = "checking for a new release"
+	case "downloading":
+		s = "downloading " + latest + " " + detail
+	case "installing":
+		s = "installing " + detail
+	case "done":
+		s = "updated to " + detail + " (reopen the app if it is open)"
+	case "reboot":
+		s = detail + " is installed: restart to use it (systemctl reboot)"
+	case "failed":
+		s = "the update failed: " + detail
+	default:
+		switch {
+		case u["Available"] == true && manager == "":
+			s = latest + " is out: acerctl was not installed from the release packages, update it with install.sh"
+		case u["Available"] == true:
+			s = latest + " is out: acerctl update apply installs it"
+		case latest == "":
+			s = "no newer release known"
+		default:
+			s = "up to date"
+		}
+	}
+	line := "acerctl " + installed + ", " + s
+	if checked, _ := u["LastCheck"].(int64); checked > 0 {
+		line += "\nlast checked " + time.Unix(checked, 0).Format("2006-01-02 15:04")
+	}
+	if u["AutoCheck"] == false {
+		line += "; daily check off (acerctl update auto on)"
+	}
+	return line
+}
+
+// updateApply starts the update and follows it to its end.
+func updateApply() error {
+	if err := cl.Call(client.IfUpdate, "Apply", nil); err != nil {
+		return err
+	}
+	ver, _ := cl.Property(client.IfSystem, "Version")
+	installed, last := str(ver.Value()), ""
+	for {
+		// acerd restarts in the middle when the new acerctl package goes
+		// in: wait for it to come back
+		upd, err := cl.Properties(client.IfUpdate)
+		if err != nil {
+			cl.Close()
+			time.Sleep(time.Second)
+			if cl, err = client.Connect(sessionBus); err != nil {
+				return err
+			}
+			continue
+		}
+		u := client.PlainMap(upd)
+		if line := updateLine(installed, u); line != last {
+			fmt.Println(strings.SplitN(line, "\n", 2)[0])
+			last = line
+		}
+		switch u["State"] {
+		case "done", "reboot":
+			return nil
+		case "failed":
+			return errors.New("update failed")
+		}
+		time.Sleep(time.Second)
+	}
 }

@@ -41,6 +41,7 @@ app.append(el(`<nav class="sidebar">
   <div class="sidebar-foot">
     <div class="pill" data-mode-pill></div>
     <div class="pill" data-power-pill></div>
+    <button class="pill upd hidden" data-update-pill></button>
   </div>
 </nav>`))
 const main = el('<main></main>')
@@ -102,7 +103,17 @@ function chrome(s: State) {
   const pp = document.querySelector('[data-power-pill]') as HTMLElement
   pp.innerHTML = m.PowerSource ? `${icon(m.PowerSource === 'ac' ? 'plug' : 'battery')}<b class="num">${m.BatteryPercent ?? '–'} %</b><span>${m.PowerSource === 'ac' ? t('power.ac') : t('power.battery')}</span>` : ''
   pp.classList.toggle('hidden', !m.PowerSource)
+  // a new release, an update in progress or waiting for a restart
+  const u = s.update ?? {}
+  const up = document.querySelector('[data-update-pill]') as HTMLElement
+  const txt = u.State === 'downloading' || u.State === 'installing' ? t('upd.pill_busy')
+    : u.State === 'reboot' ? t('upd.pill_reboot')
+    : u.State === 'done' ? t('upd.pill_done')
+    : u.Available ? t('upd.pill', u.Latest) : ''
+  up.innerHTML = txt ? `${icon('refresh')}<b>${esc(txt)}</b>` : ''
+  up.classList.toggle('hidden', !txt)
 }
+document.querySelector('[data-update-pill]')!.addEventListener('click', () => go('settings'))
 
 let setupShown = false
 onState(s => {
