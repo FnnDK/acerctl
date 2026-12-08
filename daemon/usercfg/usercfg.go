@@ -16,6 +16,8 @@ type Settings struct {
 	// Lang is the language chosen in the GUI for the GUI and the tray: "pt" or
 	// "en"; empty follows the system locale.
 	Lang string `json:"lang,omitempty"`
+	// UpdateNotified is the newest release the tray already announced.
+	UpdateNotified string `json:"update_notified,omitempty"`
 }
 
 // Path is the settings file of the current user.

@@ -6,7 +6,11 @@ export function ApplyScenario(arg1:string):Promise<void>;
 
 export function ApplySetup(arg1:Array<string>):Promise<string>;
 
+export function ApplyUpdate():Promise<void>;
+
 export function Autostart():Promise<boolean>;
+
+export function CheckUpdate():Promise<void>;
 
 export function Close():Promise<void>;
 
@@ -21,6 +25,8 @@ export function Minimise():Promise<void>;
 export function Monitor(arg1:number):Promise<void>;
 
 export function Reboot():Promise<void>;
+
+export function Relaunch():Promise<void>;
 
 export function Reload():Promise<void>;
 
@@ -47,6 +53,8 @@ export function SetMode(arg1:string):Promise<void>;
 export function SetSenseKey(arg1:string):Promise<void>;
 
 export function SetTrayShown(arg1:boolean):Promise<void>;
+
+export function SetUpdateAutoCheck(arg1:boolean):Promise<void>;
 
 export function SetUsbCharging(arg1:number):Promise<void>;
 

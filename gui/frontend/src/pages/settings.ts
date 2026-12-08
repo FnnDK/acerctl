@@ -1,11 +1,12 @@
-import { App, act, caps, el, esc, setText, switchHtml, useF } from '../core'
+import { App, act, caps, el, esc, setText, state, switchHtml, useF, type State } from '../core'
 import { openSetup, setupItems, setupPending } from '../setup'
-import { savedLang, setLang, t, type Lang } from '../i18n'
+import { lang, savedLang, setLang, t, type Lang } from '../i18n'
 // App icon, same file the installer puts in the icon theme.
 import iconNitro from '../../../../assets/logo/n-icon-cut.svg'
 import iconAcer from '../../../../assets/logo/a-icon-cut.svg'
 import iconPredator from '../../../../assets/logo/p-icon-cut.svg'
 import { appName, flavor } from '../flavor'
+import { BrowserOpenURL } from '../../wailsjs/runtime/runtime'
 
 const appIcon = { nitro: iconNitro, predator: iconPredator, acer: iconAcer }[flavor]
 import type { Page } from '../widgets'
@@ -27,6 +28,18 @@ export function settings(): Page {
       <div class="setting"><div class="label"><b>${t('set.lang')}</b></div><div class="seg" data-lang><button data-l="">${t('set.lang_auto')}</button><button data-l="pt">Português</button><button data-l="en">English</button></div></div>
       <div class="setting"><div class="label"><b>${t('set.tray')}</b><span>${t('set.tray_hint')}</span></div>${switchHtml('data-tray', false)}</div>
       <div class="setting"><div class="label"><b>${t('set.autostart')}</b><span>${t('set.autostart_hint')}</span></div>${switchHtml('data-autostart', false)}</div>
+    </div>
+    <div class="card mt hidden" data-upd-card>
+      <h2>${t('set.updates')}</h2>
+      <div class="setting"><div class="label"><b data-upd-title></b><span data-upd-hint style="white-space:pre-wrap"></span></div>
+        <div class="row" style="gap:8px;flex:none">
+          <button class="btn ghost hidden" data-upd-notes>${t('upd.notes')}</button>
+          <button class="btn hidden" data-upd-check>${t('upd.check')}</button>
+          <button class="btn primary hidden" data-upd-apply>${t('upd.apply')}</button>
+          <button class="btn primary hidden" data-upd-relaunch>${t('upd.relaunch')}</button>
+          <button class="btn primary hidden" data-upd-reboot>${t('upd.reboot_now')}</button>
+        </div></div>
+      <div class="setting"><div class="label"><b>${t('upd.auto')}</b><span>${t('upd.auto_hint')}</span></div>${switchHtml('data-upd-auto', true)}</div>
     </div>
     <div class="card mt">
       <h2>${t('set.about')}</h2>
@@ -83,10 +96,55 @@ export function settings(): Page {
   App.Autostart().then(v => { auto.checked = v })
   auto.onchange = async () => { const want = auto.checked; if (!(await act(App.SetAutostart(want)))) auto.checked = !want }
 
+  const upd = (sel: string) => root.querySelector(sel) as HTMLElement
+  upd('[data-upd-check]').onclick = () => act(App.CheckUpdate())
+  upd('[data-upd-apply]').onclick = () => act(App.ApplyUpdate())
+  upd('[data-upd-relaunch]').onclick = () => act(App.Relaunch())
+  upd('[data-upd-reboot]').onclick = () => act(App.Reboot())
+  upd('[data-upd-notes]').onclick = () => { const u = state.update?.URL; if (u) BrowserOpenURL(u) }
+  const updAuto = upd('[data-upd-auto]') as HTMLInputElement
+  updAuto.onchange = async () => { const want = updAuto.checked; if (!(await act(App.SetUpdateAutoCheck(want)))) updAuto.checked = !want }
+
+  // the Updates card from Update (docs/api-dbus.md); hidden with an older daemon
+  function updateCard(s: State) {
+    const u = s.update
+    upd('[data-upd-card]').classList.toggle('hidden', !u)
+    if (!u) return
+    const installed = s.system?.Version ?? ''
+    const checked = u.LastCheck ? new Date(u.LastCheck * 1000).toLocaleString(lang() === 'pt' ? 'pt-BR' : 'en', { dateStyle: 'short', timeStyle: 'short' }) : ''
+    let title: string, hint = ''
+    const show = { notes: false, check: false, apply: false, relaunch: false, reboot: false }
+    switch (u.State) {
+      case 'checking': title = t('upd.checking'); break
+      case 'downloading': title = t('upd.downloading', u.Latest, u.Detail); break
+      case 'installing': title = t('upd.installing', u.Detail); hint = t('upd.installing_hint'); break
+      case 'done': title = t('upd.done', u.Detail); hint = t('upd.done_hint'); show.relaunch = true; break
+      case 'reboot': title = t('upd.reboot', u.Detail); hint = t('upd.reboot_hint'); show.reboot = true; break
+      case 'failed':
+        title = t('upd.failed'); hint = u.Detail
+        show.apply = u.Available && !!u.Manager; show.check = !show.apply; break
+      default:
+        if (u.Available) {
+          title = t('upd.available', u.Latest)
+          hint = u.Manager ? t('upd.available_hint', installed, u.Manager) : t('upd.script_hint', installed)
+          show.apply = !!u.Manager; show.notes = !!u.URL
+        } else {
+          title = t('upd.uptodate')
+          hint = checked ? t('upd.uptodate_hint', installed, checked) : t('upd.never', installed)
+        }
+        show.check = !show.apply
+    }
+    setText(root, '[data-upd-title]', title)
+    setText(root, '[data-upd-hint]', hint)
+    for (const [k, on] of Object.entries(show)) upd(`[data-upd-${k}]`).classList.toggle('hidden', !on)
+    updAuto.checked = !!u.AutoCheck
+  }
+
   return {
     el: root,
     live: false,
     update(s) {
+      updateCard(s)
       const vals: number[] = caps().usb_charging ?? []
       root.querySelector('[data-usb-row]')!.classList.toggle('hidden', !vals.length)
       const k = JSON.stringify(vals)

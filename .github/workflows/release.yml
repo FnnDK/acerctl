@@ -45,15 +45,30 @@ jobs:
         run: sh tools/debs-install-test.sh dist
       - name: RPMs
         run: sh tools/build-rpms.sh dist "${GITHUB_REF_NAME#v}"
+      - name: The in-app updater finds every package, and knows each one
+        run: cd daemon && ACERCTL_DIST="$GITHUB_WORKSPACE/dist" ACERCTL_DIST_VERSION="${GITHUB_REF_NAME#v}" go test -count=1 -run TestReleaseHasEveryPackage ./internal/update
       - name: Known models on Fedora 44 and Ubuntu 24.04
         run: sh tools/models-test.sh dist
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
           cd dist
-          rm -f SHA256SUMS
+          rm -f SHA256SUMS SHA256SUMS.sig
           sha256sum -- * > SHA256SUMS
+          # The apps install only releases whose SHA256SUMS this key signed:
+          # raw Ed25519 (openssl pkeyutl -rawin), verified by acerd against
+          # releaseKey in daemon/internal/update/update.go, which must be the
+          # public half of this key.
+          [ -n "$RELEASE_SIGNING_KEY" ] || { echo "the RELEASE_SIGNING_KEY secret is not set"; exit 1; }
+          key=$RUNNER_TEMP/release.pem
+          (umask 077 && printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key")
+          pub=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64)
+          grep -q "^const releaseKey = \"$pub\"$" ../daemon/internal/update/update.go ||
+            { rm -f "$key"; echo "releaseKey in daemon/internal/update/update.go is not the public half of RELEASE_SIGNING_KEY ($pub)"; exit 1; }
+          openssl pkeyutl -sign -inkey "$key" -rawin -in SHA256SUMS -out SHA256SUMS.sig
+          rm -f "$key"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" -- * --clobber
           else

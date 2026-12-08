@@ -191,13 +191,14 @@ Stored in `/var/lib/acerd/scenarios.json` (system-wide, since the daemon is a sy
 
 ## 10. Authorization (polkit)
 
-Three actions, in `/usr/share/polkit-1/actions/io.github.fnndk.acerd.policy`:
+Four actions, in `/usr/share/polkit-1/actions/io.github.fnndk.acerd.policy`:
 
 | Action | Covers | Default |
 |---|---|---|
 | `io.github.fnndk.acerd.control` | `Mode.Set/Cycle`, `Fans.*`, `Lighting.*`, `Scenarios.*`, `System.Reload` | `allow_active=yes`, `allow_inactive=no`, `allow_any=auth_admin` |
 | `io.github.fnndk.acerd.setup` | `System.ApplySetup` | `auth_admin` everywhere (never kept) |
-| `io.github.fnndk.acerd.settings` | `Battery.SetChargeLimit`, `Start/StopCalibration`, `SetUsbCharging` | `allow_active=auth_admin_keep`, others `auth_admin` |
+| `io.github.fnndk.acerd.settings` | `Battery.SetChargeLimit`, `Start/StopCalibration`, `SetUsbCharging`, `Update.SetAutoCheck` | `allow_active=auth_admin_keep`, others `auth_admin` |
+| `io.github.fnndk.acerd.update` | `Update.Apply` (installs software for the whole system) | `auth_admin` everywhere (never kept) |
 
 Reason for the split: switching mode and fan is an everyday action (the Sense key does it without a password); charge limit, calibration and USB charging persist in the EC and affect the machine while it is off. Reads and `Monitor.Subscribe` do not go through polkit. D-Bus policy in `/usr/share/dbus-1/system.d/io.github.fnndk.Acerd1.conf`: only root owns the name; any user can send.
 
@@ -266,3 +267,28 @@ Reason for the split: switching mode and fan is an everyday action (the Sense ke
 - **Suspend/resume (S3) on the ANV15-52, validated 2026-10-12.** The firmware **resets the profile**: ~0.8 s after `suspend exit` `platform_profile` goes back to `balanced` and tuned follows (PPD → `balanced`). The **fans survive**: `pwm*_enable` 0 (max) and 1 with the PWM (40 % = 102) stay as they were. The daemon listens to logind's `PrepareForSleep` (no inhibitor) and, from `true` until the resume finishes, ignores writes to `platform_profile` and PPD switches (otherwise it would save `balanced` as the user's choice). On resume it waits 3 s, rereads source and profile, reapplies the profile saved for the source and the saved fans (manual included) and rereads the rest. At daemon startup, a fan saved as `manual` goes back to `auto` and the state becomes `auto`.
 - **GPU:** the first `nvidia-smi` read after the dGPU wakes up (D3cold) returns `power.draw` = 590.01 W; the next one, ~10 W. The daemon omits `power` when the value exceeds 400 W. The initial probe (`nvidia-smi`) wakes the GPU and takes ~1.5 s; with NVML (go-nvml) both problems can be avoided.
 - **Sense key on GNOME:** `KEY_PROG1` may be bound to a desktop shortcut; check whether it needs its own `hwdb` or whether the desktop ignores it.
+
+## 14. Interface `io.github.fnndk.Acerd1.Update`
+
+Updates from the app (2026-11-29): `acerd` asks GitHub for the newest release (`GET https://api.github.com/repos/FnnDK/acerctl/releases/latest`: drafts and pre-releases are never offered) and installs it with the package manager that installed acerctl. A release is only offered and installed when it carries `SHA256SUMS.sig`, a raw Ed25519 signature of `SHA256SUMS` by the release key (the release workflow signs with the `RELEASE_SIGNING_KEY` secret; the public half is `releaseKey` in `daemon/internal/update/update.go`, checked by the workflow), and every package downloaded must match `SHA256SUMS`. Releases from before the updater have no signature, so the first one with it is installed by hand.
+
+| Member | Type | Description |
+|---|---|---|
+| prop `State` | `s` | `idle`, `checking`, `downloading`, `installing`, `done` (installed with `dnf` or `apt`; `Detail` is the version), `reboot` (staged by `rpm-ostree`, active after the next boot; `Detail` is the version), `failed` (`Detail` says why: the error, or the package manager's exit status and the last lines of its output) |
+| prop `Detail` | `s` | see `State`; while downloading, `n/m` packages; while installing, the version |
+| prop `Latest` | `s` | newest signed release seen (`0.1.11`), `""` before the first answer; kept in `state.json` across restarts |
+| prop `URL` | `s` | its release page |
+| prop `Available` | `b` | `Latest` is newer than the running `acerd` (`System.Version`) and than an update staged by `rpm-ostree` |
+| prop `Manager` | `s` | `dnf`, `rpm-ostree` or `apt` (found as `install.sh` finds it), with the `acerctl` package installed; `""` for installs `Apply` refuses (the scripts, the binary archive, a development daemon): those update with `install.sh` |
+| prop `AutoCheck` | `b` | the daily check (default off); persisted |
+| prop `LastCheck` | `x` | Unix time of the last answer from GitHub, 0 before the first |
+| method `Check()` | | asks now (20 s timeout); `Failed` with the reason when GitHub cannot be reached. Calls closer than 30 s return at once. No polkit (it only reads) |
+| method `Apply()` | | `NotAllowed` without `Manager`, while busy, or with nothing newer; then polkit `update`. Returns once the download starts: the packages installed now (the installed acerctl packages: daemon, modules, tray, the app of the product line) at `Latest`, into `/var/lib/acerd/update`, then `dnf install -y`, `rpm-ostree install --idempotent --uninstall=<each> <files>` or `apt-get install -y` (the calls of `install.sh`) in the transient unit `acerctl-update.service` |
+| method `SetAutoCheck(b)` | | polkit `settings` |
+
+Behavior:
+
+- **Checks:** 2 min after the start, then hourly, asking GitHub when the last answer is 24 h old and `AutoCheck` is on. `AutoCheck` is off until the user turns it on: by default `acerd` goes on the network only on `Check()` and `Apply()`. A failed check (offline) is tried again an hour later and logged at info level only. A daemon on the session bus checks only on `Check()` and never installs. The unit allows `AF_INET`/`AF_INET6` for this.
+- **Why a transient unit:** the packages restart `acerd` in the middle of their transaction (`%systemd_postun_with_restart`, the Debian `postinst`), and a package manager running in `acerd`'s cgroup would die with it; the unit also runs outside `acerd`'s sandbox (`ProtectSystem=strict`). `KillMode=process`, because `akmods` keeps building the module in the background after `dnf` returns. The unit writes the output to `/var/lib/acerd/update/log` and the exit status to `status`; `pending.json` records the version, the manager and the boot id. The `acerd` that starts in the middle finds `pending.json`, sees the unit still active and follows it to the end; a record without a status and without the unit is an interrupted update (`failed`).
+- **rpm-ostree:** the record stays until a boot with another boot id, so `State` stays `reboot` across `acerd` restarts; a newer release than the staged one is offered again.
+- **Clients:** the app shows an Updates card in Settings (state, Update/Check now/What's new, the daily check switch, Reopen the app after `done`, Restart now after `reboot`) and a pill in the sidebar; the tray announces a new release once per version (`update_notified` in `~/.config/acerctl/settings.json`), offers "Update to X…" in its menu, announces the end, and after `done` restarts itself into the new binary; `acerctl update [check | apply | auto on|off]`.

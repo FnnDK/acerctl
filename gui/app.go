@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -233,6 +236,10 @@ func (a *App) State() map[string]interface{} {
 		}
 		out[key] = client.PlainMap(props)
 	}
+	// Update is newer than the other interfaces: optional
+	if props, err := cl.Properties(client.IfUpdate); err == nil {
+		out["update"] = client.PlainMap(props)
+	}
 	out["connected"] = true
 	return out
 }
@@ -377,6 +384,33 @@ func (a *App) Reboot() error {
 	call := conn.Object("org.freedesktop.login1", "/org/freedesktop/login1").
 		Call("org.freedesktop.login1.Manager.Reboot", dbus.FlagAllowInteractiveAuthorization, true)
 	return uiError(call.Err)
+}
+
+// CheckUpdate asks acerd to look for a new release now.
+func (a *App) CheckUpdate() error { return a.call(client.IfUpdate, "Check") }
+
+// ApplyUpdate installs the newest release (polkit asks for the password);
+// Update.State follows the download and the install.
+func (a *App) ApplyUpdate() error { return a.call(client.IfUpdate, "Apply") }
+
+func (a *App) SetUpdateAutoCheck(on bool) error { return a.call(client.IfUpdate, "SetAutoCheck", on) }
+
+// Relaunch starts the app again once this instance has quit (the single
+// instance lock goes with it), for an update to take effect.
+func (a *App) Relaunch() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return uiError(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", `while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$0"`,
+		exe, strconv.Itoa(os.Getpid()))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return uiError(err)
+	}
+	go func() { _ = cmd.Wait() }()
+	runtime.Quit(a.ctx)
+	return nil
 }
 
 // FanSetting is one fan inside a scenario.

@@ -177,6 +177,12 @@ The kernel decides part of it: `acer_wmi` exposes the operating modes from Linux
 | Debian 13 (6.12) | <img src="assets/readme/yes.svg" width="16" height="16" alt="yes"> | <img src="assets/readme/no.svg" width="16" height="16" alt="no"> |
 | Ubuntu 24.04 with its original kernel (6.8) | <img src="assets/readme/no.svg" width="16" height="16" alt="no"> | <img src="assets/readme/no.svg" width="16" height="16" alt="no"> |
 
+### Updating
+
+Installs made with `install.sh` update from the app: **Check now** in the app's Settings (or `acerctl update check`) asks GitHub whether a newer release is out, and the tray and the app's Settings offer it. **Update** asks for an administrator password, downloads the release's packages, checks them against its `SHA256SUMS` and the project's signature on that file, and installs them with `dnf`, `rpm-ostree` or `apt`, the way `install.sh` does (on Silverblue, Kinoite and Bluefin, the new version starts after a restart). From a terminal: `acerctl update` shows the state, `acerctl update apply` installs. This starts with the release after 0.1.10: upgrade to it once with `install.sh`, the way you installed.
+
+acerctl goes on the network only when you check or update, unless you turn on the daily check in the app's Settings or with `acerctl update auto on`. Installs made with the scripts or the binary archive are told about new releases but update with `install.sh`.
+
 ### Uninstalling
 
 To remove everything acerctl put on the machine, for example to try another tool: the packages (`dnf`, `rpm-ostree`, `apt`), an install made with the scripts and the ones under the project's earlier names (`nitrod`/`nitroctl`/`nitro-tray`, `nitrosensed`). Run it on the host, from the repository or downloaded on its own:

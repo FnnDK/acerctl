@@ -55,7 +55,8 @@ func main() {
 		slog.Info("kernel interfaces under a fixture tree", "root", abs)
 	}
 
-	cfg := service.Config{Session: *session, NoPolkit: *noPolkit || *session, Version: Version, SenseKey: *senseKey}
+	cfg := service.Config{Session: *session, NoPolkit: *noPolkit || *session, Version: Version, SenseKey: *senseKey,
+		UpdateDir: filepath.Join(filepath.Dir(*statePth), "update")}
 	var h *hw.Hardware
 	if *simulate != "" {
 		var err error

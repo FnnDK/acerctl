@@ -15,6 +15,7 @@ export interface State {
   lighting?: Dict
   battery?: Dict
   scenarios?: Dict
+  update?: Dict // absent with a daemon older than the Update interface
 }
 
 export let state: State = { connected: false }
