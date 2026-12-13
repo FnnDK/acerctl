@@ -74,7 +74,7 @@ Acer ships a different Windows-only app per product line. The laptops themselves
 
 ## Download
 
-Latest: **[0.1.11](https://github.com/FnnDK/acerctl/releases/tag/v0.1.11)** (pre-release), ready-built packages for **Fedora 44 or newer** (Workstation and the Atomic desktops: Silverblue, Kinoite, Bluefin) and **Debian 13 or newer, Ubuntu 24.04 or newer**. Pick your laptop's product line below: each one gets the app with its own name and colors, on top of the same daemon and kernel modules. The kernel modules are rebuilt for every new kernel (akmod on Fedora, DKMS on Debian/Ubuntu) and signed with the local key when Secure Boot needs it; the daemon starts by itself when the app or the tray first needs it.
+Latest: **[0.1.11](https://github.com/FnnDK/acerctl/releases/tag/v0.1.11)**, ready-built packages for **Fedora 44 or newer** (Workstation and the Atomic desktops: Silverblue, Kinoite, Bluefin) and **Debian 13 or newer, Ubuntu 24.04 or newer**. Pick your laptop's product line below: each one gets the app with its own name and colors, on top of the same daemon and kernel modules. The kernel modules are rebuilt for every new kernel (akmod on Fedora, DKMS on Debian/Ubuntu) and signed with the local key when Secure Boot needs it; the daemon starts by itself when the app or the tray first needs it.
 
 > [!IMPORTANT]
 > Run the commands on the host, not inside a toolbox or distrobox: there `sudo` only reaches the container.
