@@ -10,10 +10,14 @@ import (
 // simModel is what Simulate gives one model.
 type simModel struct {
 	product, bios      string
-	profiles           []string
-	hasKeyboardTimeout bool // single-colour backlight timeout (acer-wmi-extras)
+	profiles           []string // firmware profiles; none: no operating modes
+	hasFans            bool     // acer_wmi's hwmon: fan control and the GPU and system temperatures
+	hasGPU             bool     // NVIDIA dGPU read through NVML
+	hasUSBCharging     bool     // USB charging while off (acer-wmi-extras)
+	hasKeyboardTimeout bool     // single-colour backlight timeout (acer-wmi-extras)
 	lights             []LightDevice
 	initial            map[string]LightState // what the readable devices report at start
+	health             Health                // battery readings
 }
 
 var (
@@ -21,24 +25,34 @@ var (
 	ecEffects        = []string{"static", "breathing", "neon", "wave", "shifting", "zoom", "meteor", "twinkling"}
 	lightbarEffects  = []string{"static", "breathing", "neon", "wave", "twinkling"}
 	leftRight        = []string{"left", "right"}
+	nitroHealth      = Health{Cycles: 41, Full: 54_000_000, Design: 57_480_000, Status: "Not charging", Voltage: 16440, Temp: 25.6}
 )
 
-// simModels are the models Simulate knows. The ANV15-52 values were read
-// from the real machine. The two Predators follow what public sources report
-// (docs/firmware-wmi.md §11), not a machine we could test:
+// simModels are the models Simulate knows. The ANV15-52 and AG15-71P values
+// were read from the real machines (the AG15-71P has battery control only:
+// no operating modes, fans, dGPU, USB charging or keyboard backlight). The
+// two Predators follow what public sources report (docs/firmware-wmi.md §11),
+// not a machine we could test, with the ANV15-52's battery:
 //   - PHN16-72: 4-zone keyboard (methods 6/20, target 1) and logo (method 20,
 //     target 2, the light bar channel of other models);
 //   - PH16-71: USB keyboard that cannot be read back, and a light bar
 //     (method 20, target 2); no single-colour backlight timeout.
 var simModels = map[string]simModel{
+	"AG15-71P": {
+		product: "Aspire AG15-71P", bios: "V1.13",
+		health: Health{Full: 54_191_250, Design: 53_043_750, Status: "Not charging", Voltage: 12205, Temp: 26.9},
+	},
 	"ANV15-52": {
 		product: "Nitro ANV15-52", bios: "V1.31",
-		profiles:           []string{"low-power", "quiet", "balanced", "balanced-performance"},
-		hasKeyboardTimeout: true,
+		profiles: []string{"low-power", "quiet", "balanced", "balanced-performance"},
+		hasFans:  true, hasGPU: true, hasUSBCharging: true, hasKeyboardTimeout: true,
+		health: nitroHealth,
 	},
 	"PHN16-72": {
 		product: "Predator PHN16-72", bios: "V1.31",
-		profiles: predatorProfiles, hasKeyboardTimeout: true,
+		profiles: predatorProfiles,
+		hasFans:  true, hasGPU: true, hasUSBCharging: true, hasKeyboardTimeout: true,
+		health: nitroHealth,
 		lights: []LightDevice{
 			{ID: "keyboard", Effects: ecEffects, Zones: 4, Speed: Range{1, 9}, Directions: leftRight, Readback: true},
 			{ID: "logo", Effects: lightbarEffects, Speed: Range{1, 5}, Directions: leftRight, Readback: true},
@@ -51,6 +65,8 @@ var simModels = map[string]simModel{
 	"PH16-71": {
 		product: "Predator PH16-71", bios: "V1.31",
 		profiles: predatorProfiles,
+		hasFans:  true, hasGPU: true, hasUSBCharging: true,
+		health: nitroHealth,
 		lights: []LightDevice{
 			{ID: "keyboard", Effects: []string{"static", "breathing", "wave", "snake", "ripple", "rainbow", "rain",
 				"lightning", "spot", "stars", "fireball", "snow", "heartbeat"}, Speed: Range{1, 9}, Directions: leftRight},
@@ -82,9 +98,11 @@ func Simulate(model string) (*Hardware, error) {
 	simulated := &sim{
 		profiles: spec.profiles,
 		profile:  "balanced",
+		hasFans:  spec.hasFans,
 		fans:     map[string]FanState{"cpu": {RPM: 2100, Mode: "auto"}, "gpu": {RPM: 0, Mode: "auto"}},
 		timeout:  30, usb: 30, hasChargeLimit: true,
 		power:  Power{Source: "ac", Percent: 80},
+		health: spec.health,
 		lights: map[string]LightState{},
 	}
 	for id, state := range spec.initial {
@@ -93,7 +111,19 @@ func Simulate(model string) (*Hardware, error) {
 	hardware := &Hardware{
 		Model: map[string]interface{}{"vendor": "Acer", "product": spec.product + " (simulated)", "bios": spec.bios,
 			"kernel": "simulated", "modules": map[string]string{"acer_wmi": "sim", "acer_wmi_extras": "sim", "acer_wmi_battery": "sim"}},
-		Profiles: simulated, Fans: simulated, Thermal: simulated, USB: simUSB{simulated}, BatteryCtl: simulated, Battery: simulated, GPU: simulated, SenseKey: true,
+		Thermal: simulated, BatteryCtl: simulated, Battery: simulated, SenseKey: true,
+	}
+	if len(spec.profiles) > 0 {
+		hardware.Profiles = simulated
+	}
+	if spec.hasFans {
+		hardware.Fans = simulated
+	}
+	if spec.hasGPU {
+		hardware.GPU = simulated
+	}
+	if spec.hasUSBCharging {
+		hardware.USB = simUSB{simulated}
 	}
 	if spec.hasKeyboardTimeout {
 		hardware.Keyboard = simulated
@@ -108,6 +138,7 @@ type sim struct {
 	mu             sync.Mutex
 	profiles       []string
 	profile        string
+	hasFans        bool
 	fans           map[string]FanState
 	timeout        uint32
 	isOn           bool
@@ -115,6 +146,7 @@ type sim struct {
 	hasChargeLimit bool
 	isCalibrating  bool
 	power          Power
+	health         Health
 	lights         map[string]LightState
 }
 
@@ -186,7 +218,13 @@ func (s *sim) SetMode(id, mode string) error {
 func (s *sim) SetSpeed(id string, percent uint32) error {
 	return s.forEachFan(id, func(state *FanState) { state.Mode = "manual"; state.Speed = percent; state.RPM = 1200 + percent*46 })
 }
+
+// Temps follows the real backends: acer_wmi's hwmon on models with fans,
+// otherwise the CPU package sensor alone (coretemp/k10temp).
 func (s *sim) Temps() (map[string]float64, error) {
+	if !s.hasFans {
+		return map[string]float64{"cpu": 52}, nil
+	}
 	return map[string]float64{"cpu": 52, "gpu": 0, "external": 43}, nil
 }
 
@@ -208,10 +246,7 @@ func (s *sim) Calibrating() (bool, error)     { return s.isCalibrating, nil }
 func (s *sim) SetCalibrating(isOn bool) error { s.isCalibrating = isOn; return nil }
 func (s *sim) HasSensors() bool               { return true }
 func (s *sim) Power() (Power, error)          { return s.power, nil }
-func (s *sim) Health() (Health, error) {
-	return Health{Cycles: 41, Full: 54_000_000, Design: 57_480_000, Status: "Not charging",
-		Voltage: 16440, Current: 0, Temp: 25.6}, nil
-}
+func (s *sim) Health() (Health, error)        { return s.health, nil }
 func (s *sim) Sample() (GPUSample, error) {
 	return GPUSample{Temp: 41, Usage: 3, Clock: 210, MemClock: 405, Power: 7.5}, nil
 }
