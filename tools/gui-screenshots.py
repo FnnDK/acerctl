@@ -110,7 +110,7 @@ def capture(out, monitor_wait):
             die(f'the GUI came up in {lang!r}, not English')
         pages = js("[...document.querySelectorAll('[data-nav]')].filter(b => !b.classList.contains('hidden')).map(b => b.dataset.nav)")
         print('flavor', js('document.documentElement.dataset.flavor'), 'pages', ','.join(pages))
-        js("document.querySelector('[data-w=\"120\"]')?.click()")
+        js("document.querySelector('[data-win] [data-value=\"120\"]')?.click()")
         print(f'collecting {monitor_wait} s of monitor history...', flush=True)
         time.sleep(monitor_wait)
         os.makedirs(out, exist_ok=True)

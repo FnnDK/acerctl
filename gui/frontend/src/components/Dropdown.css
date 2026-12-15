@@ -1,0 +1,23 @@
+/* The native select stays hidden as the source of truth; the button and its
+   list (a popover, in <body>, above dialogs) follow the flavor. */
+select[data-dropdown] { display: none; }
+.dropdown {
+  -webkit-appearance: none; appearance: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; text-align: left;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 8px 8px 8px 10px; outline: none; cursor: pointer; transition: background .15s, border-color .15s;
+}
+.dropdown:hover:not(:disabled) { background: var(--surface-3); border-color: #3c3542; }
+.dropdown:focus, .dropdown.open { border-color: var(--accent-2); }
+.dropdown:disabled { opacity: .45; cursor: not-allowed; }
+.dropdown-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dropdown svg { width: 16px; height: 16px; flex: none; color: var(--muted); transition: transform .15s, color .15s; }
+.dropdown.open svg { transform: rotate(180deg); color: var(--accent-2); }
+.dropdown-list { overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
+.dropdown-option { display: flex; align-items: center; gap: 12px; padding: 7px 8px 7px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.dropdown-option span { flex: 1; }
+.dropdown-option svg { width: 15px; height: 15px; flex: none; color: var(--accent-2); visibility: hidden; }
+.dropdown-option.active { background: var(--surface-3); }
+.dropdown-option[aria-selected=true] { color: var(--accent-2); font-weight: 600; }
+.dropdown-option[aria-selected=true] svg { visibility: visible; }
+.dropdown-option[aria-disabled=true] { color: var(--faint); cursor: not-allowed; }

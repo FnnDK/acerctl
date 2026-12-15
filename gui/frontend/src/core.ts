@@ -19,81 +19,84 @@ export interface State {
 }
 
 export let state: State = { connected: false }
-export let sample: Dict | null = null
+export let latestSample: Dict | null = null
 
-type Fn<T> = (v: T) => void
-const stateFns: Fn<State>[] = []
-const sampleFns: Fn<Dict>[] = []
-export const onState = (f: Fn<State>) => stateFns.push(f)
-export const onSample = (f: Fn<Dict>) => sampleFns.push(f)
+type Listener<T> = (value: T) => void
+const stateListeners: Listener<State>[] = []
+const sampleListeners: Listener<Dict>[] = []
+export const onStateChange = (listener: Listener<State>) => stateListeners.push(listener)
+export const onSample = (listener: Listener<Dict>) => sampleListeners.push(listener)
 
 // ---- sample history (Monitor page) ----
-export const HISTORY = 600
-export const hist = {
-  ts: [] as number[],
+export const HISTORY_LENGTH = 600
+export const sampleHistory = {
+  timestamps: [] as number[],
   cpuTemp: [] as (number | null)[], gpuTemp: [] as (number | null)[], batTemp: [] as (number | null)[],
   cpuUse: [] as (number | null)[], gpuUse: [] as (number | null)[],
   fanCpu: [] as (number | null)[], fanGpu: [] as (number | null)[],
   cpuPow: [] as (number | null)[], gpuPow: [] as (number | null)[], batPow: [] as (number | null)[],
 }
-type Series = Exclude<keyof typeof hist, 'ts'>
+export type HistoryKey = Exclude<keyof typeof sampleHistory, 'timestamps'>
+const historyKeys = Object.keys(sampleHistory) as (keyof typeof sampleHistory)[]
 
-function record(s: Dict) {
+function recordSample(sample: Dict) {
   const now = Date.now() / 1000
-  const last = hist.ts[hist.ts.length - 1]
-  const push = (vals: Partial<Record<Series, number | null>>, at: number) => {
-    hist.ts.push(at)
-    for (const k of Object.keys(hist) as (keyof typeof hist)[]) {
-      if (k !== 'ts') (hist[k] as (number | null)[]).push(vals[k as Series] ?? null)
+  const lastTimestamp = sampleHistory.timestamps[sampleHistory.timestamps.length - 1]
+  const append = (values: Partial<Record<HistoryKey, number | null>>, timestamp: number) => {
+    sampleHistory.timestamps.push(timestamp)
+    for (const key of historyKeys) {
+      if (key !== 'timestamps') sampleHistory[key].push(values[key] ?? null)
     }
   }
   // A gap (window hidden, other page) becomes a break in the lines.
-  if (last && now - last > 4) push({}, last + 1)
-  const gpuOn = s.gpu?.active !== false
-  const bat = s.battery
-  push({
-    cpuTemp: s.cpu?.temp ?? null,
-    gpuTemp: gpuOn ? s.gpu?.temp ?? null : null,
-    batTemp: bat?.temp ?? null,
-    cpuUse: s.cpu?.usage ?? null,
-    gpuUse: gpuOn ? s.gpu?.usage ?? null : null,
-    fanCpu: s.fans?.cpu ?? null,
-    fanGpu: s.fans?.gpu ?? null,
-    cpuPow: s.cpu?.power ?? null,
-    gpuPow: gpuOn ? s.gpu?.power ?? null : null,
-    batPow: bat?.voltage != null && bat?.current != null ? Math.abs(bat.voltage * bat.current) / 1e6 : null,
+  if (lastTimestamp && now - lastTimestamp > 4) append({}, lastTimestamp + 1)
+  const isGpuActive = sample.gpu?.active !== false
+  const battery = sample.battery
+  append({
+    cpuTemp: sample.cpu?.temp ?? null,
+    gpuTemp: isGpuActive ? sample.gpu?.temp ?? null : null,
+    batTemp: battery?.temp ?? null,
+    cpuUse: sample.cpu?.usage ?? null,
+    gpuUse: isGpuActive ? sample.gpu?.usage ?? null : null,
+    fanCpu: sample.fans?.cpu ?? null,
+    fanGpu: sample.fans?.gpu ?? null,
+    cpuPow: sample.cpu?.power ?? null,
+    gpuPow: isGpuActive ? sample.gpu?.power ?? null : null,
+    batPow: battery?.voltage != null && battery?.current != null ? Math.abs(battery.voltage * battery.current) / 1e6 : null,
   }, now)
-  const extra = hist.ts.length - HISTORY
-  if (extra > 0) for (const k of Object.keys(hist) as (keyof typeof hist)[]) hist[k].splice(0, extra)
+  const overflow = sampleHistory.timestamps.length - HISTORY_LENGTH
+  if (overflow > 0) for (const key of historyKeys) sampleHistory[key].splice(0, overflow)
 }
 
-export function start() {
-  EventsOn('state', (s: State) => { state = s; stateFns.forEach(f => f(s)) })
-  EventsOn('sample', (s: Dict) => { sample = s; record(s); sampleFns.forEach(f => f(s)) })
-  App.State().then(s => { state = s as State; stateFns.forEach(f => f(state)) })
+/** Follows the daemon: state changes and Monitor samples. */
+export function startStateSync() {
+  EventsOn('state', (next: State) => { state = next; stateListeners.forEach(listener => listener(next)) })
+  EventsOn('sample', (sample: Dict) => { latestSample = sample; recordSample(sample); sampleListeners.forEach(listener => listener(sample)) })
+  App.State().then(first => { state = first as State; stateListeners.forEach(listener => listener(state)) })
 }
 
 // ---- capabilities ----
-export const caps = (): Dict => state.system?.Capabilities ?? {}
-export const profiles = (): string[] => caps().profiles ?? []
-export const fanIds = (): string[] => caps().fans?.ids ?? []
+export const capabilities = (): Dict => state.system?.Capabilities ?? {}
+export const profiles = (): string[] => capabilities().profiles ?? []
+export const fanIds = (): string[] => capabilities().fans?.ids ?? []
 
 // ---- calls ----
-export function errorText(e: unknown): { title: string, msg: string } {
+export function describeError(error: unknown): { title: string, message: string } {
   // Wails rejects with the Go error text (a string; an Error in the browser dev server).
-  let kind = 'Other', msg = e instanceof Error ? e.message : String(e)
-  try { const j = JSON.parse(msg); kind = j.kind; msg = j.msg } catch { /* plain text */ }
-  return { title: t('err.' + kind) === 'err.' + kind ? kind : t('err.' + kind), msg }
+  let kind = 'Other', message = error instanceof Error ? error.message : String(error)
+  try { const parsed = JSON.parse(message); kind = parsed.kind; message = parsed.msg } catch { /* plain text */ }
+  return { title: t('err.' + kind) === 'err.' + kind ? kind : t('err.' + kind), message }
 }
 
-export async function act(p: Promise<unknown>, okMsg?: string): Promise<boolean> {
+/** Waits for a daemon call; toasts its error (or successMessage) and says whether it worked. */
+export async function runAction(call: Promise<unknown>, successMessage?: string): Promise<boolean> {
   try {
-    await p
-    if (okMsg) toast(okMsg, '', 'ok')
+    await call
+    if (successMessage) showToast(successMessage, '', 'ok')
     return true
-  } catch (e) {
-    const { title, msg } = errorText(e)
-    toast(title, msg, 'error')
+  } catch (error) {
+    const { title, message } = describeError(error)
+    showToast(title, message, 'error')
     return false
   }
 }
@@ -101,79 +104,67 @@ export async function act(p: Promise<unknown>, okMsg?: string): Promise<boolean>
 export { App }
 
 // ---- formatting ----
-export function useF(): boolean {
+export function isFahrenheit(): boolean {
   try { return localStorage.getItem('units') === 'F' } catch { return false }
 }
-export function tempNum(c: number | null | undefined): string {
-  if (c == null || !isFinite(c)) return '–'
-  return String(Math.round(useF() ? c * 9 / 5 + 32 : c))
+export function formatTemperatureValue(celsius: number | null | undefined): string {
+  if (celsius == null || !isFinite(celsius)) return '–'
+  return String(Math.round(isFahrenheit() ? celsius * 9 / 5 + 32 : celsius))
 }
-export const tempUnit = () => (useF() ? '°F' : '°C')
-export const fmtTemp = (c: number | null | undefined) => (c == null ? '–' : `${tempNum(c)} ${tempUnit()}`)
+export const temperatureUnit = () => (isFahrenheit() ? '°F' : '°C')
+export const formatTemperature = (celsius: number | null | undefined) => (celsius == null ? '–' : `${formatTemperatureValue(celsius)} ${temperatureUnit()}`)
 
-export function fmtRate(bps: number | undefined): string {
-  if (bps == null) return '–'
-  const u = ['B/s', 'KB/s', 'MB/s', 'GB/s']
-  let i = 0, v = bps
-  while (v >= 1000 && i < u.length - 1) { v /= 1000; i++ }
-  return `${v < 10 && i > 0 ? v.toFixed(1) : Math.round(v)} ${u[i]}`
+export function formatRate(bytesPerSecond: number | undefined): string {
+  if (bytesPerSecond == null) return '–'
+  const units = ['B/s', 'KB/s', 'MB/s', 'GB/s']
+  let unitIndex = 0, value = bytesPerSecond
+  while (value >= 1000 && unitIndex < units.length - 1) { value /= 1000; unitIndex++ }
+  return `${value < 10 && unitIndex > 0 ? value.toFixed(1) : Math.round(value)} ${units[unitIndex]}`
 }
-export const gib = (b: number | undefined) => (b == null ? '–' : (b / 2 ** 30).toFixed(1))
-export const num = (v: number | undefined | null, d = 0) => (v == null || !isFinite(v) ? '–' : v.toFixed(d))
+export const formatGiB = (bytes: number | undefined) => (bytes == null ? '–' : (bytes / 2 ** 30).toFixed(1))
+export const formatNumber = (value: number | undefined | null, digits = 0) => (value == null || !isFinite(value) ? '–' : value.toFixed(digits))
 
 // ---- DOM ----
-export function el<T extends HTMLElement = HTMLElement>(html: string): T {
-  const tpl = document.createElement('template')
-  tpl.innerHTML = html.trim()
-  return tpl.content.firstElementChild as T
+export function elementFrom<T extends HTMLElement = HTMLElement>(html: string): T {
+  const template = document.createElement('template')
+  template.innerHTML = html.trim()
+  return template.content.firstElementChild as T
 }
-export const $ = <T extends HTMLElement = HTMLElement>(root: ParentNode, sel: string) => root.querySelector(sel) as T
-export const $$ = <T extends HTMLElement = HTMLElement>(root: ParentNode, sel: string) => Array.from(root.querySelectorAll(sel)) as T[]
-export function setText(root: ParentNode, sel: string, text: string) {
-  const n = root.querySelector(sel)
-  if (n && n.textContent !== text) n.textContent = text
+/** The element under root that matches selector (pages know it is there). */
+export const find = <T extends Element = HTMLElement>(root: ParentNode, selector: string) => root.querySelector(selector) as T
+export function setText(root: ParentNode, selector: string, text: string) {
+  const node = root.querySelector(selector)
+  if (node && node.textContent !== text) node.textContent = text
 }
-export const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
+export function setHtml(root: ParentNode, selector: string, html: string) {
+  const node = root.querySelector(selector)
+  if (node && node.innerHTML !== html) node.innerHTML = html
+}
+export function setHidden(root: ParentNode, selector: string, isHidden: boolean) {
+  root.querySelector(selector)?.classList.toggle('hidden', isHidden)
+}
+export const escapeHtml = (text: string) => text.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!))
 
 let toastHost: HTMLElement | null = null
-export function toast(title: string, msg = '', kind: 'error' | 'ok' | 'info' = 'info') {
-  if (!toastHost) { toastHost = el('<div class="toasts"></div>'); document.body.append(toastHost) }
-  const n = el(`<div class="toast ${kind}"><b>${esc(title)}</b>${msg ? `<span>${esc(msg)}</span>` : ''}</div>`)
-  toastHost.append(n)
-  setTimeout(() => n.remove(), kind === 'error' ? 6500 : 3000)
-}
-
-/** A yes/no dialog; danger paints the confirm button red (deleting). */
-export function confirmDialog(text: string, okLabel = t('ok'), danger = false): Promise<boolean> {
-  return new Promise(res => {
-    const b = el(`<div class="backdrop"><div class="dialog" style="width:min(440px,92vw)">
-      <p style="margin:0 0 6px;font-size:15px">${esc(text)}</p>
-      <div class="foot"><button class="btn" data-x>${t('cancel')}</button><button class="btn primary ${danger ? 'danger' : ''}" data-ok>${esc(okLabel)}</button></div>
-    </div></div>`)
-    const close = (v: boolean) => { b.remove(); res(v) }
-    $(b, '[data-x]').onclick = () => close(false)
-    $(b, '[data-ok]').onclick = () => close(true)
-    b.onclick = e => { if (e.target === b) close(false) }
-    document.body.append(b)
-  })
-}
-
-export function switchHtml(attr: string, checked: boolean, disabled = false): string {
-  return `<label class="switch"><input type="checkbox" ${attr} ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}><span></span></label>`
+export function showToast(title: string, message = '', kind: 'error' | 'ok' | 'info' = 'info') {
+  if (!toastHost) { toastHost = elementFrom('<div class="toasts"></div>'); document.body.append(toastHost) }
+  const toast = elementFrom(`<div class="toast ${kind}"><b>${escapeHtml(title)}</b>${message ? `<span>${escapeHtml(message)}</span>` : ''}</div>`)
+  toastHost.append(toast)
+  setTimeout(() => toast.remove(), kind === 'error' ? 6500 : 3000)
 }
 
 // Why a profile is not allowed now: only a hint; the daemon has the rules
 // and its refusal message is what the user sees on click.
-export function blockedReason(p: string): string {
-  const m = state.mode ?? {}
-  if (p === 'low-power' && m.PowerSource === 'ac') return t('why.battery_only')
-  if ((p === 'quiet' || p === 'performance') && m.PowerSource === 'battery') return t('why.ac_only')
+export function profileBlockedReason(profile: string): string {
+  const mode = state.mode ?? {}
+  if (profile === 'low-power' && mode.PowerSource === 'ac') return t('why.battery_only')
+  if ((profile === 'quiet' || profile === 'performance') && mode.PowerSource === 'battery') return t('why.ac_only')
   return t('why.charge')
 }
 
-export function profileName(p: string) { return t('profile.' + p) }
+export function profileLabel(profile: string) { return t('profile.' + profile) }
 
-export function statusName(s: string) {
-  const k = 'batt.status.' + s
-  return t(k) === k ? s : t(k)
+export function batteryStatusLabel(status: string) {
+  const key = 'batt.status.' + status
+  return t(key) === key ? status : t(key)
 }

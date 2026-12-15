@@ -2,7 +2,7 @@ import { flavor } from './flavor'
 
 // Own line icons (24×24, stroke = currentColor).
 
-const P: Record<string, string> = {
+const ICON_PATHS: Record<string, string> = {
   home: '<rect x="3" y="3" width="7.5" height="9" rx="2"/><rect x="13.5" y="3" width="7.5" height="5.5" rx="2"/><rect x="13.5" y="11.5" width="7.5" height="9.5" rx="2"/><rect x="3" y="15" width="7.5" height="6" rx="2"/>',
   monitor: '<path d="M3 12h4l2.5-6 4.5 12 2.5-6H21"/>',
   fan: '<circle cx="12" cy="12" r="1.8"/><path d="M12 10.2C11 6 12.5 3 15 3c2.2 0 3 2.6.8 4.6l-2.7 2.6"/><path d="M13.8 12.6c4.1 1.3 6.2 3.9 5 6.1-1.1 1.9-3.8 1.3-4.6-1.6l-.9-3.6"/><path d="M10.6 13.3c-2.9 3.2-6.2 3.7-7.4 1.5-1.1-1.9.8-3.9 3.7-3.1l3.6 1"/>',
@@ -42,23 +42,23 @@ const P: Record<string, string> = {
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
 }
 
-export function icon(name: string, cls = ''): string {
-  return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] ?? ''}</svg>`
+export function icon(name: string, className = ''): string {
+  return `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name] ?? ''}</svg>`
 }
 
 // The flavor's mark as in its app icon (assets/logo/n-mark-cut.svg,
 // p-mark-cut.svg, a-mark-cut.svg): font brackets beside the N, the P or the
 // slanted a, the letter in currentColor, the brackets in the accent.
-const markSvg = (letter: string) => `<svg class="mark" viewBox="190 -708 1420 860" aria-hidden="true"><g transform="scale(1 -1)">
-<path fill="currentColor" d="${letter}"/>
+const markSvg = (letterPath: string) => `<svg class="mark" viewBox="190 -708 1420 860" aria-hidden="true"><g transform="scale(1 -1)">
+<path fill="currentColor" d="${letterPath}"/>
 <path style="fill:var(--accent)" d="M190,-152 L494,-152 L494,-62 L320,-62 L320,618 L494,618 L494,708 L190,708Z M1306,-152 L1610,-152 L1610,708 L1306,708 L1306,618 L1480,618 L1480,-62 L1306,-62Z"/>
 </g></svg>`
-const letters = {
+const LETTER_PATHS = {
   nitro: 'M 660,0 L 824,0 L 824,188 C 824,268 808,362 800,436 L 804,436 L 857,291 L 966,0 L 1140,0 L 1140,650 L 976,650 L 976,462 C 976,382 992,284 1000,214 L 996,214 L 943,360 L 834,650 L 660,650 Z',
   predator: 'M648 0H820V206H892C1028 206 1152 275 1152 434C1152 598 1032 650 892 650H648ZM820 342V514H884C948 514 984 492 984 434C984 376 952 342 884 342Z',
   acer: 'M772.9 -12C834.9 -12 899.3 16 955.3 52H959.3L961.2 0H1101.2L1155.3 278C1187.2 442 1108.8 512 966.8 512C882.8 512 800.1 488 715.9 446L754.2 334C819.6 362 864.3 376 906.3 376C962.3 376 993.2 360 992.2 324C761.9 312 662.6 254 640.8 142C624.9 60 668.9 -12 772.9 -12ZM854.6 120C818.6 120 803.1 133 807.6 156C814.2 190 849.6 218 972.4 222L960 158C929.1 138 894.6 120 854.6 120Z',
 }
-export const mark = markSvg(letters[flavor])
+export const mark = markSvg(LETTER_PATHS[flavor])
 
 export const profileIcon: Record<string, string> = {
   'low-power': 'leaf', quiet: 'moon', balanced: 'balance', 'balanced-performance': 'gauge', performance: 'flame',
