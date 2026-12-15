@@ -24,6 +24,9 @@ const pt = {
   'monitor.title': 'Monitor', 'monitor.sub': 'Sensores ao vivo, atualizados a cada segundo',
   'monitor.temps': 'Temperaturas', 'monitor.usage': 'Uso', 'monitor.fans': 'Ventoinhas', 'monitor.power': 'Potência',
   'monitor.window': 'Janela', 'monitor.batt': 'Bateria',
+  'monitor.now': 'Agora', 'monitor.min': 'Mín', 'monitor.avg': 'Média', 'monitor.max': 'Máx',
+  'monitor.stats_hint': 'Na janela escolhida', 'monitor.at_hint': 'Valor no ponto sob o cursor',
+  'monitor.toggle': 'Clique para mostrar ou ocultar no gráfico',
 
   'fans.title': 'Ventoinhas', 'fans.sub': 'Controle de cada ventoinha pelo firmware',
   'fan.cpu': 'Ventoinha da CPU', 'fan.gpu': 'Ventoinha da GPU',
@@ -168,6 +171,9 @@ const en: Record<Key, string> = {
   'monitor.title': 'Monitor', 'monitor.sub': 'Live sensors, updated every second',
   'monitor.temps': 'Temperatures', 'monitor.usage': 'Usage', 'monitor.fans': 'Fans', 'monitor.power': 'Power',
   'monitor.window': 'Window', 'monitor.batt': 'Battery',
+  'monitor.now': 'Now', 'monitor.min': 'Min', 'monitor.avg': 'Avg', 'monitor.max': 'Max',
+  'monitor.stats_hint': 'Over the chosen window', 'monitor.at_hint': 'Value at the point under the cursor',
+  'monitor.toggle': 'Click to show or hide it on the chart',
 
   'fans.title': 'Fans', 'fans.sub': 'Firmware control of each fan',
   'fan.cpu': 'CPU fan', 'fan.gpu': 'GPU fan',
