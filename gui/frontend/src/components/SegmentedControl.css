@@ -1,3 +1,4 @@
+@layer components {
 .segmented { display: inline-flex; max-width: 100%; flex-wrap: wrap; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 3px; gap: 3px; }
 .segmented button {
   border: 0; background: none; color: var(--muted); padding: 6px 14px; border-radius: 7px; cursor: pointer; font-weight: 500;
@@ -8,3 +9,4 @@
 .segmented button:disabled { opacity: .4; cursor: not-allowed; }
 .segmented.fill { display: flex; }
 .segmented.fill button { flex: 1 1 auto; }
+}

@@ -1,19 +1,4 @@
-/* the Apps field: chips and the typed-name row */
-.app-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 30px; align-items: center; }
-.app-chip { display: inline-flex; align-items: center; gap: 7px; padding: 3px 4px 3px 6px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; max-width: 100%; }
-.app-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.app-chip.raw > span { font-family: var(--mono); font-size: 12px; }
-.app-chip .app-icon { width: 20px; height: 20px; flex: none; }
-.app-chip button { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; flex: none; }
-.app-chip button:hover { background: var(--surface-3); color: var(--text); }
-.app-chip button svg { width: 13px; height: 13px; }
-.app-add { display: flex; gap: 8px; }
-.app-add input { flex: 1; min-width: 0; }
-.app-icon { object-fit: contain; }
-.app-icon.placeholder { display: grid; place-items: center; border-radius: 22%; background: var(--surface-3); color: var(--muted); }
-.app-icon.placeholder svg { width: 58%; height: 58%; }
-
-/* the picker dialog */
+@layer components {
 .dialog.picker { width: min(780px, 94vw); height: min(640px, 86vh); display: flex; flex-direction: column; overflow: hidden; }
 .picker-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
 .picker-head h2 { margin: 0; }
@@ -44,3 +29,4 @@
 .process .app-icon { width: 28px; height: 28px; flex: none; }
 .process .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .process code { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+}

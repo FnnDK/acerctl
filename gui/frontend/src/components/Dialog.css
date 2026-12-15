@@ -1,5 +1,7 @@
+@layer components {
 .backdrop { position: fixed; inset: var(--win-margin); border-radius: var(--win-radius); background: rgba(5,4,7,.66); display: grid; place-items: center; z-index: 40; animation: fade .15s; }
 .dialog { width: min(620px, 92vw); max-height: 88vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 22px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
 .dialog h2 { margin: 0 0 16px; font-size: 18px; }
 .dialog .foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 @keyframes fade { from { opacity: 0; } }
+}

@@ -1,3 +1,4 @@
+@layer components {
 .keyboard { width: 100%; margin: 0 auto; display: block; } /* max-width set by Keyboard(), per layout */
 .keyboard .key { fill: #26212b; stroke: #36303c; stroke-width: 1; transition: fill .4s, filter .4s; }
 .keyboard.lit .key { fill: color-mix(in srgb, var(--g2) 8%, #26212b); stroke: var(--g2); filter: drop-shadow(0 0 3px color-mix(in srgb, var(--g2) 55%, transparent)); }
@@ -7,3 +8,4 @@
 .keyboard[data-fx=breathing] .keys { animation: fx-breathe var(--fx-dur, 3s) ease-in-out infinite; }
 .keyboard[data-fx=neon] .keys, .keyboard[data-fx=wave] .keys { animation: fx-hue var(--fx-dur, 3s) linear infinite; }
 .keyboard[data-fx] { animation: none; }
+}

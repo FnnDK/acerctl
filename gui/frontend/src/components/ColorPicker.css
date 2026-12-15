@@ -1,3 +1,4 @@
+@layer components {
 /* The colour input stays hidden as the source of truth; the swatch button
    and its panel (a popover, in <body>) follow the flavor. */
 input[type=color][data-color-picker] { display: none; }
@@ -21,3 +22,4 @@ input[type=color][data-color-picker] { display: none; }
 .color-picker-presets button { -webkit-appearance: none; appearance: none; min-width: 0; aspect-ratio: 1; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .18); background: var(--color); cursor: pointer; transition: transform .1s; }
 .color-picker-presets button:hover { transform: scale(1.12); }
 .color-picker-presets button[aria-pressed=true] { box-shadow: 0 0 0 2px var(--surface-2), 0 0 0 4px var(--accent-2); }
+}

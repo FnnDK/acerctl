@@ -1,0 +1,12 @@
+@layer components {
+.app-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 30px; align-items: center; }
+.app-chip { display: inline-flex; align-items: center; gap: 7px; padding: 3px 4px 3px 6px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; max-width: 100%; }
+.app-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-chip.raw > span { font-family: var(--mono); font-size: 12px; }
+.app-chip .app-icon { width: 20px; height: 20px; flex: none; }
+.app-chip button { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; flex: none; }
+.app-chip button:hover { background: var(--surface-3); color: var(--text); }
+.app-chip button svg { width: 13px; height: 13px; }
+.app-add { display: flex; gap: 8px; }
+.app-add input { flex: 1; min-width: 0; }
+}

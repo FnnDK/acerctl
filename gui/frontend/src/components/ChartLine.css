@@ -1,3 +1,4 @@
+@layer components {
 .chart-line { min-height: 250px; }
 .chart-line-plot { width: 100%; }
 .uplot { font-family: var(--font) !important; }
@@ -21,3 +22,4 @@
 .chart-line-readout tbody tr:hover td:first-child { border-top-left-radius: var(--radius-sm); border-bottom-left-radius: var(--radius-sm); }
 .chart-line-readout tbody tr:hover td:last-child { border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); }
 .chart-line-readout tr.off td { opacity: .4; }
+}

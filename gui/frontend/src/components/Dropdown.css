@@ -1,3 +1,4 @@
+@layer components {
 /* The native select stays hidden as the source of truth; the button and its
    list (a popover, in <body>, above dialogs) follow the flavor. */
 select[data-dropdown] { display: none; }
@@ -21,3 +22,4 @@ select[data-dropdown] { display: none; }
 .dropdown-option[aria-selected=true] { color: var(--accent-2); font-weight: 600; }
 .dropdown-option[aria-selected=true] svg { visibility: visible; }
 .dropdown-option[aria-disabled=true] { color: var(--faint); cursor: not-allowed; }
+}

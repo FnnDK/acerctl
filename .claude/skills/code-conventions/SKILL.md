@@ -69,7 +69,7 @@ core.ts          daemon bridge (state, samples, calls), formatting, DOM helpers,
 components/      one component per file, its CSS beside it
 pages/           one page per file; page.ts is the contract main.ts drives
 main.ts          sidebar, page switching, sampling rate, connection overlay
-style.css        palette, shell, layout and page-level styles
+style.css        the layer order; palette, shell, building blocks (base) and page styles (pages)
 ```
 
 ### When something becomes a component
@@ -81,6 +81,22 @@ used in more than one place** (or is big enough to hide from its page):
 that is only CSS (cards, badges, chips, buttons, notes, stat tiles) stays a
 class in `style.css`. Domain helpers that are not UI (`lightDevice.ts`) live
 beside `core.ts`, not in `components/`.
+
+### Complex components get a folder
+
+A component whose parts have responsibilities of their own lives in a folder
+with its name: its own file, its subcomponents and shared helpers, each with
+its CSS, and an `index.ts` that exports only what pages use. `AppPicker/`
+is one: `apps.ts` (the app data, icons, the "applied by" label), `AppsField`
+(the chips field) and `AppPicker` (the dialog). Do it only when there is that
+need: a long component whose parts make no sense apart (`Dropdown`,
+`ColorPicker`, `ChartLine`) stays one file.
+
+The folder's `index.ts` is its public entry and only re-exports. Files inside
+the folder import each other by path, never through `index.ts` (that is how
+import cycles start), and nothing else does either: pages import from the
+folder (`../components/AppPicker`), not from its inner files. There is no
+`index.ts` for `components/` as a whole.
 
 ### Component shape
 
@@ -103,10 +119,17 @@ export function bindName(element, …callbacks): NameHandle // wires behaviour
   keeps the input as the source of truth (`nativeInput.ts`) and shares the
   floating panel logic (`popover.ts`): never a second copy of open/close,
   outside-press or placement code.
-- Each component imports its own CSS **last** among its imports, so the CSS of
-  the components it uses comes first in the bundle. `style.css` loads before
-  all of them: a page-level rule that must win over a component rule needs a
-  more specific selector (`.setting > .dropdown`), not a later position.
+- Each component's CSS is wrapped in `@layer components { … }`. The order
+  `@layer base, components, pages;` is declared once, at the top of
+  `style.css`: `base` (palette, resets, shell, building blocks) < `components`
+  < `pages` (page styles, and rules that place a component in a context, such
+  as `.setting > .dropdown`). A later layer wins whatever the specificity or
+  the load order, so never raise a selector's specificity or reorder imports
+  to win a conflict: put the rule in the right layer. Every rule goes in a
+  layer (unlayered CSS beats them all); third-party CSS (uPlot) is the one
+  unlayered exception and is overridden only with `!important`. Inside the
+  `components` layer, a component imports its CSS last, after the components
+  it uses, so it can refine them.
 - Data attributes are the page's hooks (`data-speed`, `data-win`); classes are
   for styling. Do not select by class from a page.
 
