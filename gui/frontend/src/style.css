@@ -222,6 +222,7 @@ textarea { resize: vertical; min-height: 70px; font-family: var(--mono); font-si
    the flavor. */
 select[data-dd] { display: none; }
 .dd {
+  -webkit-appearance: none; appearance: none;
   display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; text-align: left;
   background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
   padding: 8px 8px 8px 10px; outline: none; cursor: pointer; transition: background .15s, border-color .15s;
