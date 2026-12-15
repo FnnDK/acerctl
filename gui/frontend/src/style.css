@@ -302,11 +302,11 @@ input[type=range]:disabled { opacity: .4; }
 .slider-row output { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
 
 /* ---------- lighting ---------- */
-.kbd-art { width: 100%; max-width: 560px; margin: 0 auto; display: block; }
+.kbd-art { width: 100%; margin: 0 auto; display: block; } /* max-width set by keyboardSvg(), per layout */
 .kbd-art .key { fill: #26212b; stroke: #36303c; stroke-width: 1; transition: fill .4s, filter .4s; }
 .kbd-art.lit .key { fill: color-mix(in srgb, var(--g2) 8%, #26212b); stroke: var(--g2); filter: drop-shadow(0 0 3px color-mix(in srgb, var(--g2) 55%, transparent)); }
 .kbd-art .body { fill: #18151b; stroke: var(--border); }
-.kbd-art.rgb .key { transition: fill .3s, stroke .3s; }
+.kbd-art.rgb .key { transition: fill .3s, stroke .3s, filter .3s; }
 .setting > select { flex: none; min-width: 180px; }
 .light-slider { flex: 0 1 320px; }
 .colors { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }

@@ -40,6 +40,7 @@
       "nvml": false,
       "oc": false
     },
+    "numpad": true,
     "profiles": [
       "low-power",
       "quiet",

@@ -95,6 +95,7 @@
         ],
         "zones": 0
       },
+      "numpad": true,
       "profiles": [
         "low-power",
         "quiet",
@@ -249,6 +250,7 @@ $ acerctl battery calibrate start
         ],
         "zones": 0
       },
+      "numpad": true,
       "profiles": [
         "low-power",
         "quiet",
