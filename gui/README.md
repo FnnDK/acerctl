@@ -28,7 +28,7 @@ frontend/src/       framework-less TypeScript + own CSS; charts with uPlot
   style.css         cascade layer order (base, components, pages); palette, shell, building blocks
                     and page styles (component styles live beside each component, in layer components)
   components/       one .ts per component, with its .css beside it (conventions in
-                    .claude/skills/code-conventions): ChartGauge, ChartLine, ColorPicker,
+                    .claude/skills/gui-frontend): ChartGauge, ChartLine, ColorPicker,
                     Dialog, Dropdown, Keyboard, ProgressBar, SegmentedControl, Slider, Switch,
                     and popover.ts / nativeInput.ts shared by Dropdown and ColorPicker
     AppPicker/      a component with parts of its own: apps.ts (app data, icons), AppsField
