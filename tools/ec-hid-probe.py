@@ -20,12 +20,12 @@ Run as root on the host:
 """
 import argparse, fcntl, glob, os, sys, time
 
-VID, PID = 0x1025, 0x174B
+VENDOR_ID, PRODUCT_ID = 0x1025, 0x174B
 REPORT_ID = 0xA0
-REPORT_LEN = 65      # report ID + 64 bytes
+REPORT_SIZE_BYTES = 65      # report ID + 64 bytes
 STATUS_OK = 0xE000
 
-# (label, command id, sub-function, args).
+# (label, command id, sub-function, arguments).
 QUERIES = [
     ('HID spec version',             0x0000, 0x00, []),
     ('battery boost status',         0x0000, 0x02, [0, 0, 0]),
@@ -50,13 +50,13 @@ QUERIES = [
 ]
 
 # Commands whose sub byte 0x01 is a read selector rather than a set.
-SUB1_READS = {0x0008}
+SUB1_READ_COMMAND_IDS = {0x0008}
 # Commands sent with the unused bytes set to 0xFF instead of 0x00.
-PAD_FF = {0x000B}
+FF_PADDED_COMMAND_IDS = {0x000B}
 
 # Modes offered at each capability level (byte 5 of the capability answer).
 # The byte each mode takes in the set command is not confirmed yet.
-MODE_SETS = {
+MODES_BY_CAPABILITY_LEVEL = {
     0: 'Normal', 1: 'Normal', 2: 'Normal',
     3: 'Silent, Normal, Performance',
     4: 'Silent, Normal, Performance, Turbo',
@@ -64,189 +64,192 @@ MODE_SETS = {
 }
 
 
-def ioc(nr, size):
-    # _IOC(_IOC_READ | _IOC_WRITE, 'H', nr, size)
-    return (3 << 30) | (size << 16) | (ord('H') << 8) | nr
+def build_ioctl_request(number, size_bytes):
+    # _IOC(_IOC_READ | _IOC_WRITE, 'H', number, size_bytes)
+    return (3 << 30) | (size_bytes << 16) | (ord('H') << 8) | number
 
 
-HIDIOCSFEATURE = ioc(0x06, REPORT_LEN)
-HIDIOCGFEATURE = ioc(0x07, REPORT_LEN)
+HIDIOCSFEATURE = build_ioctl_request(0x06, REPORT_SIZE_BYTES)
+HIDIOCGFEATURE = build_ioctl_request(0x07, REPORT_SIZE_BYTES)
 
 
 def find_device():
-    want = 'HID_ID=0018:%08X:%08X' % (VID, PID)
-    for d in sorted(glob.glob('/sys/class/hidraw/hidraw*')):
+    wanted_hid_id = 'HID_ID=0018:%08X:%08X' % (VENDOR_ID, PRODUCT_ID)
+    for hidraw_dir in sorted(glob.glob('/sys/class/hidraw/hidraw*')):
         try:
-            uevent = open(d + '/device/uevent').read()
-            desc = open(d + '/device/report_descriptor', 'rb').read()
+            uevent = open(hidraw_dir + '/device/uevent').read()
+            report_descriptor = open(hidraw_dir + '/device/report_descriptor', 'rb').read()
         except OSError:
             continue
-        if want in uevent.upper().split('\n') and b'\x85' + bytes([REPORT_ID]) in desc:
-            return '/dev/' + os.path.basename(d)
+        if wanted_hid_id in uevent.upper().split('\n') and b'\x85' + bytes([REPORT_ID]) in report_descriptor:
+            return '/dev/' + os.path.basename(hidraw_dir)
     return None
 
 
-def request(cmd_id, sub, args):
-    if sub == 0x01 and cmd_id not in SUB1_READS:
+def build_request(command_id, sub_function, arguments):
+    if sub_function == 0x01 and command_id not in SUB1_READ_COMMAND_IDS:
         raise ValueError('set sub-functions are not allowed')
-    buf = bytearray([0xFF if cmd_id in PAD_FF else 0x00] * REPORT_LEN)
-    body = [REPORT_ID, 0x00, 0xA0, cmd_id & 0xFF, cmd_id >> 8, sub] + args
-    buf[:len(body)] = bytes(body)
-    return buf
+    buffer = bytearray([0xFF if command_id in FF_PADDED_COMMAND_IDS else 0x00] * REPORT_SIZE_BYTES)
+    body = [REPORT_ID, 0x00, 0xA0, command_id & 0xFF, command_id >> 8, sub_function] + arguments
+    buffer[:len(body)] = bytes(body)
+    return buffer
 
 
-def hexs(b):
-    return ' '.join('%02x' % x for x in b)
+def format_hex(data):
+    return ' '.join('%02x' % byte_value for byte_value in data)
 
 
-def le16(b, o):
-    return b[o] | b[o + 1] << 8
+def read_u16_le(data, offset):
+    return data[offset] | data[offset + 1] << 8
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('-d', '--device', help='hidraw node (default: autodetect %04X:%04X)' % (VID, PID))
-    ap.add_argument('-n', '--dry-run', action='store_true', help='print the requests only')
-    ap.add_argument('-o', '--output', help='also write the output to this file')
-    opt = ap.parse_args()
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser.add_argument('-d', '--device', help='hidraw node (default: autodetect %04X:%04X)' % (VENDOR_ID, PRODUCT_ID))
+    parser.add_argument('-n', '--dry-run', action='store_true', help='print the requests only')
+    parser.add_argument('-o', '--output', help='also write the output to this file')
+    options = parser.parse_args()
 
-    lines = []
-    def out(s=''):
-        print(s)
-        lines.append(s)
+    output_lines = []
+    def emit_line(line=''):
+        print(line)
+        output_lines.append(line)
 
-    dev = opt.device or find_device()
-    out('acerctl ec-hid-probe, %s' % time.strftime('%Y-%m-%d %H:%M:%S'))
+    device_path = options.device or find_device()
+    emit_line('acerctl ec-hid-probe, %s' % time.strftime('%Y-%m-%d %H:%M:%S'))
     try:
-        out('model: %s' % open('/sys/class/dmi/id/product_name').read().strip())
+        emit_line('model: %s' % open('/sys/class/dmi/id/product_name').read().strip())
     except OSError:
         pass
-    out('device: %s' % (dev or 'not found'))
-    if not dev and not opt.dry_run:
-        out('no hidraw node for %04X:%04X with report 0x%02X' % (VID, PID, REPORT_ID))
+    emit_line('device: %s' % (device_path or 'not found'))
+    if not device_path and not options.dry_run:
+        emit_line('no hidraw node for %04X:%04X with report 0x%02X' % (VENDOR_ID, PRODUCT_ID, REPORT_ID))
         return 1
 
-    fd = None if opt.dry_run else os.open(dev, os.O_RDWR)
+    file_descriptor = None if options.dry_run else os.open(device_path, os.O_RDWR)
     answers = {}
     try:
-        for label, cmd_id, sub, args in QUERIES:
-            req = request(cmd_id, sub, args)
-            out('\n### %s (id 0x%04X, sub 0x%02X)' % (label, cmd_id, sub))
-            out('  >> %s' % hexs(req[:12]))
-            if fd is None:
+        for label, command_id, sub_function, arguments in QUERIES:
+            request = build_request(command_id, sub_function, arguments)
+            emit_line('\n### %s (id 0x%04X, sub 0x%02X)' % (label, command_id, sub_function))
+            emit_line('  >> %s' % format_hex(request[:12]))
+            if file_descriptor is None:
                 continue
             try:
-                fcntl.ioctl(fd, HIDIOCSFEATURE, bytes(req))
+                fcntl.ioctl(file_descriptor, HIDIOCSFEATURE, bytes(request))
                 time.sleep(0.02)   # give the EC time to prepare the answer
-                rsp = bytearray(REPORT_LEN)
-                rsp[0] = REPORT_ID
-                fcntl.ioctl(fd, HIDIOCGFEATURE, rsp)
-            except OSError as e:
-                out('  error: %s' % e)
+                response = bytearray(REPORT_SIZE_BYTES)
+                response[0] = REPORT_ID
+                fcntl.ioctl(file_descriptor, HIDIOCGFEATURE, response)
+            except OSError as error:
+                emit_line('  error: %s' % error)
                 continue
-            status = rsp[1] | rsp[2] << 8
-            echo = rsp[3] | rsp[4] << 8
-            if cmd_id == 0x0B00:
-                rsp[32:34] = b'\0\0'   # battery serial number, kept out of reports
-            for i in range(0, REPORT_LEN, 24):
-                out('  %s %s' % ('<<' if i == 0 else '  ', hexs(rsp[i:i + 24])))
-            out('  status 0x%04X%s, id echo 0x%04X%s, data[5..]: %s' % (
+            status = response[1] | response[2] << 8
+            echo = response[3] | response[4] << 8
+            if command_id == 0x0B00:
+                response[32:34] = b'\0\0'   # battery serial number, kept out of reports
+            for i in range(0, REPORT_SIZE_BYTES, 24):
+                emit_line('  %s %s' % ('<<' if i == 0 else '  ', format_hex(response[i:i + 24])))
+            emit_line('  status 0x%04X%s, id echo 0x%04X%s, data[5..]: %s' % (
                 status, ' (OK)' if status == STATUS_OK else '',
-                echo, '' if echo == cmd_id else ' (mismatch)', hexs(rsp[5:13])))
+                echo, '' if echo == command_id else ' (mismatch)', format_hex(response[5:13])))
             if status == STATUS_OK:
-                answers[label] = rsp
+                answers[label] = response
             time.sleep(0.05)
     finally:
-        if fd is not None:
-            os.close(fd)
+        if file_descriptor is not None:
+            os.close(file_descriptor)
 
-    cur = answers.get('current system usage mode')
-    bat = answers.get('battery information')
-    bnd = answers.get('battery boundary')
+    current_mode_response = answers.get('current system usage mode')
+    battery_response = answers.get('battery information')
+    battery_boundary_response = answers.get('battery boundary')
     if answers:
-        out('\n## summary')
-    new_layout = False
-    ver = answers.get('HID spec version')
-    if ver:
+        emit_line('\n## summary')
+    is_new_layout = False
+    version_response = answers.get('HID spec version')
+    if version_response:
         # The version is u16 5-6 when bytes 7-8 are 0xFFFF, otherwise u16 7-8
         # (with byte 5 = 0, the sub echo). Shown as low byte . high byte.
         # Expected: from 0.6 on, or with a non-zero low byte, the id 0x0000
         # answers echo the sub in byte 5 and carry the value in bytes 7-8
         # instead of 5-6 (the Aspire AG15-71P, old layout, has 00 04 in 5-6).
-        version = (le16(ver, 5) if le16(ver, 7) == 0xFFFF else
-                   le16(ver, 7) if ver[5] == 0 else None)
+        version = (read_u16_le(version_response, 5) if read_u16_le(version_response, 7) == 0xFFFF else
+                   read_u16_le(version_response, 7) if version_response[5] == 0 else None)
         if version is None:
-            out('data version: unrecognized answer')
+            emit_line('data version: unrecognized answer')
         else:
-            new_layout = (version & 0xFF) != 0 or version >> 8 > 5
-            out('data version: %d.%d (0x%04X) -> %s layout for id 0x0000 answers' % (
-                version & 0xFF, version >> 8, version, 'new' if new_layout else 'old'))
-    sub_of = {q[0]: q[2] for q in QUERIES}
+            is_new_layout = (version & 0xFF) != 0 or version >> 8 > 5
+            emit_line('data version: %d.%d (0x%04X) -> %s layout for id 0x0000 answers' % (
+                version & 0xFF, version >> 8, version, 'new' if is_new_layout else 'old'))
+    sub_function_by_label = {query[0]: query[2] for query in QUERIES}
 
-    def system_value(label):
-        r = answers.get(label)
-        if r is None:
+    def read_system_value(label):
+        system_response = answers.get(label)
+        if system_response is None:
             return None
-        if new_layout:
-            return le16(r, 7) if r[5] == sub_of[label] else None
-        return le16(r, 5)
+        if is_new_layout:
+            return read_u16_le(system_response, 7) if system_response[5] == sub_function_by_label[label] else None
+        return read_u16_le(system_response, 5)
 
-    level = system_value('system usage mode capability')
+    level = read_system_value('system usage mode capability')
     if level is not None:
-        out('mode capability level: %d -> %s' % (level, MODE_SETS.get(level, 'unknown level')))
-    if cur:
-        out('current mode byte: 0x%02X' % cur[5])
+        emit_line('mode capability level: %d -> %s' % (level, MODES_BY_CAPABILITY_LEVEL.get(level, 'unknown level')))
+    if current_mode_response:
+        emit_line('current mode byte: 0x%02X' % current_mode_response[5])
     for label in ('battery boost status', 'AC status', 'OC profile capability',
                   'system usage mode limit', 'PD adaptor capability'):
         # AC status: 0x04 on the charger and 0x00 on battery on the Aspire AG15-71P.
-        v = system_value(label)
-        if v is not None:
-            out('%s: 0x%04X' % (label, v))
-    if bat:
+        value = read_system_value(label)
+        if value is not None:
+            emit_line('%s: 0x%04X' % (label, value))
+    if battery_response:
         # Smart Battery registers as LE u16, offsets matched against
         # /sys/class/power_supply and the WMI battery readings on the Aspire
         # AG15-71P. Byte 32 (serial number) is masked above. The current is
         # positive while discharging (no sign convention seen yet for charging).
-        u16 = lambda o: bat[o] | bat[o + 1] << 8
-        cur_ma = u16(14) - 0x10000 if u16(14) & 0x8000 else u16(14)
-        out('battery: %d mV, %d mA, %d mAh remaining, %d mAh full, %.1f °C' % (
-            u16(12), cur_ma, u16(16), u16(20), u16(10) / 10 - 273.15))
-        out('battery design: %d mAh, %d mV; cells: %s mV' % (
-            u16(26), u16(28), ' '.join(str(u16(o)) for o in (36, 38, 40))))
-    if bnd:
+        read_battery_u16 = lambda offset: battery_response[offset] | battery_response[offset + 1] << 8
+        current_milliamps = read_battery_u16(14) - 0x10000 if read_battery_u16(14) & 0x8000 else read_battery_u16(14)
+        emit_line('battery: %d mV, %d mA, %d mAh remaining, %d mAh full, %.1f °C' % (
+            read_battery_u16(12), current_milliamps, read_battery_u16(16), read_battery_u16(20),
+            read_battery_u16(10) / 10 - 273.15))
+        emit_line('battery design: %d mAh, %d mV; cells: %s mV' % (
+            read_battery_u16(26), read_battery_u16(28), ' '.join(str(read_battery_u16(offset)) for offset in (36, 38, 40))))
+    if battery_boundary_response:
         # Enabled flag, upper and lower limit (only zeros seen so far).
-        out('battery boundary: enabled=%d upper=%d lower=%d' % (bnd[7] == 1, bnd[8], bnd[9]))
+        emit_line('battery boundary: enabled=%d upper=%d lower=%d' % (
+            battery_boundary_response[7] == 1, battery_boundary_response[8], battery_boundary_response[9]))
 
     # Expected layouts below are not confirmed on hardware yet.
-    ocp = answers.get('OC profile')
-    if ocp:
+    oc_profile_response = answers.get('OC profile')
+    if oc_profile_response:
         # Twelve fields of unknown meaning: byte 6, u16 7..15, bytes 17..19, u16 20..24.
-        fields = ([ocp[6]] + [le16(ocp, o) for o in (7, 9, 11, 13, 15)] +
-                  list(ocp[17:20]) + [le16(ocp, o) for o in (20, 22, 24)])
-        out('OC profile fields: %s' % ' '.join(str(f) for f in fields))
-    kb = answers.get('keyboard backlight')
-    if kb and kb[6] == 2:
+        fields = ([oc_profile_response[6]] + [read_u16_le(oc_profile_response, offset) for offset in (7, 9, 11, 13, 15)] +
+                  list(oc_profile_response[17:20]) + [read_u16_le(oc_profile_response, offset) for offset in (20, 22, 24)])
+        emit_line('OC profile fields: %s' % ' '.join(str(field) for field in fields))
+    keyboard_backlight_response = answers.get('keyboard backlight')
+    if keyboard_backlight_response and keyboard_backlight_response[6] == 2:
         # Device 2: u16 7-8 a flag (1 when set), 9-10 brightness, 11-12 auto-off in seconds.
-        out('keyboard backlight: flag=%d brightness=%d auto-off=%d s' % (
-            le16(kb, 7), le16(kb, 9), le16(kb, 11)))
-    dfr = answers.get('panel DFR mode')
-    if dfr and dfr[6] == 3:
+        emit_line('keyboard backlight: flag=%d brightness=%d auto-off=%d s' % (
+            read_u16_le(keyboard_backlight_response, 7), read_u16_le(keyboard_backlight_response, 9),
+            read_u16_le(keyboard_backlight_response, 11)))
+    panel_dfr_response = answers.get('panel DFR mode')
+    if panel_dfr_response and panel_dfr_response[6] == 3:
         # Device 3: u16 7-8 the mode (1 or 2, meaning unknown).
-        out('panel DFR mode: %d' % le16(dfr, 7))
-    for label, off in (('system health 1', 6), ('system health 2', 8)):
-        h = answers.get(label)
-        if h:
-            out('%s: 0x%04X' % (label, le16(h, off)))
-    bsoc = answers.get('BSOC table row 1')
-    if bsoc:
+        emit_line('panel DFR mode: %d' % read_u16_le(panel_dfr_response, 7))
+    for label, offset in (('system health 1', 6), ('system health 2', 8)):
+        health_response = answers.get(label)
+        if health_response:
+            emit_line('%s: 0x%04X' % (label, read_u16_le(health_response, offset)))
+    bsoc_response = answers.get('BSOC table row 1')
+    if bsoc_response:
         # Byte 6 row count and byte 7 row echo (order not certain), then charge
         # in %, current in units of 100 mA and power in units of 1 W.
-        out('BSOC table row 1: bytes 6-7 %s, %d %%, %d mA, %d mW' % (
-            hexs(bsoc[6:8]), bsoc[8], bsoc[9] * 100, bsoc[10] * 1000))
+        emit_line('BSOC table row 1: bytes 6-7 %s, %d %%, %d mA, %d mW' % (
+            format_hex(bsoc_response[6:8]), bsoc_response[8], bsoc_response[9] * 100, bsoc_response[10] * 1000))
 
-    if opt.output:
-        with open(opt.output, 'w') as f:
-            f.write('\n'.join(lines) + '\n')
+    if options.output:
+        with open(options.output, 'w') as output_file:
+            output_file.write('\n'.join(output_lines) + '\n')
     return 0
 
 
