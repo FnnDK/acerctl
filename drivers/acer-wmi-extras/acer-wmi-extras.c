@@ -30,7 +30,7 @@
 #include <linux/sysfs.h>
 #include <linux/version.h>
 /* moved from asm/ to linux/ in 6.12 */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,12,0)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)
 #include <asm/unaligned.h>
 #else
 #include <linux/unaligned.h>
@@ -464,7 +464,7 @@ static int extras_hwmon_read_string(struct device *dev,
 }
 
 /* hwmon_chip_info.info points to const pointers from 6.4 on */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,4,0)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0)
 static const struct hwmon_channel_info *extras_hwmon_info[] = {
 #else
 static const struct hwmon_channel_info *const extras_hwmon_info[] = {
