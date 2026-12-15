@@ -49,6 +49,7 @@
       ],
       "zones": 0
     },
+    "numpad": true,
     "profiles": [
       "low-power",
       "quiet",

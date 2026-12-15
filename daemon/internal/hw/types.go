@@ -182,6 +182,11 @@ func (h *Hardware) Capabilities() map[string]interface{} {
 	caps["gpu"] = map[string]interface{}{"nvml": h.GPU != nil, "oc": false}
 	caps["cpu_power_limit"] = false
 	caps["sense_key"] = h.SenseKey
+	if product, ok := h.Model["product"].(string); ok {
+		if has, known := Numpad(product); known {
+			caps["numpad"] = has
+		}
+	}
 	return caps
 }
 
