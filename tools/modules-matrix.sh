@@ -10,18 +10,20 @@
 # Prints one line per target and keeps the logs in $OUT (default: .ci/modules).
 # Exits 1 when a target fails; with STRICT=1 (CI) code warnings fail it too.
 set -eu
-R=$(cd "$(dirname "$0")/.." && pwd)
+ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
+# $CONTAINER may be a command with arguments, so it is expanded unquoted on purpose.
 if [ -z "${CONTAINER:-}" ]; then
   if command -v podman >/dev/null 2>&1; then CONTAINER=podman
   elif command -v docker >/dev/null 2>&1; then CONTAINER=docker
   elif command -v distrobox-host-exec >/dev/null 2>&1; then CONTAINER="distrobox-host-exec podman"
   else echo "needs podman or docker"; exit 1; fi
 fi
-OUT=${OUT:-$R/.ci/modules}
+OUT=${OUT:-$ROOT_DIR/.ci/modules}
+# MODULES is a list: word splitting is intended where it is expanded.
 MODULES="acer-wmi-extras acer-wmi-battery acer-wmi-lab"
 
-# target: image|setup command|glob of the kernel build directory
-targets() {
+# list_targets: image|setup command|glob of the kernel build directory
+list_targets() {
   cat <<'EOF'
 debian:12|apt-get update -qq && apt-get install -y -qq make gcc linux-headers-amd64|/usr/src/linux-headers-*-amd64
 debian:13|apt-get update -qq && apt-get install -y -qq make gcc linux-headers-amd64|/usr/src/linux-headers-*-amd64
@@ -40,8 +42,8 @@ echo "logs: $OUT"
 : > "$OUT/failed"
 # a copy, so the bind mount does not relabel the checkout (SELinux :z)
 mkdir -p "$OUT/src"
-for m in $MODULES; do cp -r "$R/drivers/$m" "$OUT/src/"; done
-targets | while IFS='|' read -r target setup kdirs; do
+for module in $MODULES; do cp -r "$ROOT_DIR/drivers/$module" "$OUT/src/"; done
+list_targets | while IFS='|' read -r target setup kernel_dirs; do
   if [ $# -gt 0 ]; then
     case " $* " in *" $target "*) ;; *) continue ;; esac
   fi
@@ -53,10 +55,10 @@ targets | while IFS='|' read -r target setup kdirs; do
   log="$OUT/$(echo "$target" | tr ':/' '__').log"
   # the newest kernel build directory the headers package installed; a kernel
   # built with clang needs the LLVM toolchain for its modules (gcc rejects its flags)
-  build="for k in $kdirs; do kdir=\$k; done; k=\${kdir%/build}; llvm=;
-    grep -qs '^CONFIG_CC_IS_CLANG=y' \"\$kdir/.config\" && llvm=LLVM=1;
-    echo \"kernel: \${k##*/}\${llvm:+ (\$llvm)}\";
-    for m in $MODULES; do cp -r /src/\$m /tmp/\$m && make -s -C \"\$kdir\" M=/tmp/\$m \$llvm modules || exit 1; done"
+  build="for candidate in $kernel_dirs; do kernel_dir=\$candidate; done; kernel_path=\${kernel_dir%/build}; llvm=;
+    grep -qs '^CONFIG_CC_IS_CLANG=y' \"\$kernel_dir/.config\" && llvm=LLVM=1;
+    echo \"kernel: \${kernel_path##*/}\${llvm:+ (\$llvm)}\";
+    for module in $MODULES; do cp -r /src/\$module /tmp/\$module && make -s -C \"\$kernel_dir\" M=/tmp/\$module \$llvm modules || exit 1; done"
   if $CONTAINER run --rm -v "$OUT/src:/src:ro,z" "$image" sh -c "$setup >/dev/null 2>&1 && $build" >"$log" 2>&1; then
     printf '%-18s ok    %s\n' "$target" "$(grep -m1 '^kernel:' "$log")"
     # code warnings only; a different compiler or pahole in the container is expected
