@@ -29,11 +29,11 @@ func rooted(path string) string { return Root + path }
 
 // glob is filepath.Glob under Root; it returns real paths.
 func glob(pattern string) []string {
-	m, _ := filepath.Glob(rooted(pattern))
-	for i := range m {
-		m[i] = strings.TrimPrefix(m[i], Root)
+	paths, _ := filepath.Glob(rooted(pattern))
+	for i := range paths {
+		paths[i] = strings.TrimPrefix(paths[i], Root)
 	}
-	return m
+	return paths
 }
 
 // readFile reads a file that is not a WMI attribute, so without wmiMu.
@@ -51,28 +51,28 @@ var ErrAbsent = errors.New("backend absent")
 
 func readStr(path string) (string, error) {
 	wmiMu.Lock()
-	b, err := os.ReadFile(rooted(path))
+	contents, err := os.ReadFile(rooted(path))
 	wmiMu.Unlock()
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(b)), nil
+	return strings.TrimSpace(string(contents)), nil
 }
 
 func readInt(path string) (int64, error) {
-	s, err := readStr(path)
+	text, err := readStr(path)
 	if err != nil {
 		return 0, err
 	}
-	return strconv.ParseInt(s, 0, 64)
+	return strconv.ParseInt(text, 0, 64)
 }
 
 func readUint(path string) (uint64, error) {
-	s, err := readStr(path)
+	text, err := readStr(path)
 	if err != nil {
 		return 0, err
 	}
-	return strconv.ParseUint(s, 0, 64)
+	return strconv.ParseUint(text, 0, 64)
 }
 
 func writeStr(path, value string) error {
@@ -97,9 +97,9 @@ func exists(path string) bool {
 // hwmonByName returns the directory of the hwmon device whose name file
 // matches, or "" if there is none.
 func hwmonByName(name string) string {
-	for _, d := range glob("/sys/class/hwmon/hwmon*") {
-		if n, err := readStr(filepath.Join(d, "name")); err == nil && n == name {
-			return d
+	for _, dir := range glob("/sys/class/hwmon/hwmon*") {
+		if hwmonName, err := readStr(filepath.Join(dir, "name")); err == nil && hwmonName == name {
+			return dir
 		}
 	}
 	return ""
@@ -107,13 +107,13 @@ func hwmonByName(name string) string {
 
 // powerSupplyByType returns the first /sys/class/power_supply entry of the
 // given type (Mains, Battery), skipping HID and USB-C PD entries.
-func powerSupplyByType(typ string) string {
-	for _, d := range glob("/sys/class/power_supply/*") {
-		if strings.HasPrefix(filepath.Base(d), "hid") || strings.HasPrefix(filepath.Base(d), "ucsi") {
+func powerSupplyByType(supplyType string) string {
+	for _, dir := range glob("/sys/class/power_supply/*") {
+		if strings.HasPrefix(filepath.Base(dir), "hid") || strings.HasPrefix(filepath.Base(dir), "ucsi") {
 			continue
 		}
-		if t, err := readStr(filepath.Join(d, "type")); err == nil && t == typ {
-			return d
+		if actualType, err := readStr(filepath.Join(dir, "type")); err == nil && actualType == supplyType {
+			return dir
 		}
 	}
 	return ""

@@ -64,62 +64,62 @@ func trayIcon() []byte {
 var allProfiles = []string{"low-power", "quiet", "balanced", "balanced-performance", "performance"}
 
 func main() {
-	session := flag.Bool("session", os.Getenv("ACERCTL_SESSION") == "1", "talk to a daemon on the session bus (development)")
+	useSessionBus := flag.Bool("session", os.Getenv("ACERCTL_SESSION") == "1", "talk to a daemon on the session bus (development)")
 	flag.Parse()
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 
-	sbus, err := dbus.ConnectSessionBus()
+	sessionBus, err := dbus.ConnectSessionBus()
 	if err != nil {
 		slog.Error("session bus", "err", err)
 		os.Exit(1)
 	}
 	// One agent per session: the GUI starts it again whenever it may be needed.
-	if reply, err := sbus.RequestName(agentName, dbus.NameFlagDoNotQueue); err != nil || reply != dbus.RequestNameReplyPrimaryOwner {
+	if reply, err := sessionBus.RequestName(agentName, dbus.NameFlagDoNotQueue); err != nil || reply != dbus.RequestNameReplyPrimaryOwner {
 		return
 	}
-	a := &agent{session: *session, sbus: sbus, cfg: usercfg.Load(), refresh: make(chan struct{}, 1)}
-	setLang(a.cfg.Lang)
-	if err := sbus.Export(a, agentPath, agentName); err != nil {
+	trayAgent := &agent{useSessionBus: *useSessionBus, sessionBus: sessionBus, config: usercfg.Load(), refresh: make(chan struct{}, 1)}
+	setLang(trayAgent.config.Lang)
+	if err := sessionBus.Export(trayAgent, agentPath, agentName); err != nil {
 		slog.Error("export", "err", err)
 		os.Exit(1)
 	}
 
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
-	go func() { <-sigs; a.quit() }()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	go func() { <-signals; trayAgent.quit() }()
 
-	if a.cfg.TrayHidden {
-		a.daemonLoop() // only for the Sense key
+	if trayAgent.config.TrayHidden {
+		trayAgent.daemonLoop() // only for the Sense key
 		return
 	}
-	systray.Run(a.onReady, nil)
+	systray.Run(trayAgent.onReady, nil)
 }
 
 type agent struct {
-	session bool
-	sbus    *dbus.Conn
-	cfg     usercfg.Settings
+	useSessionBus bool
+	sessionBus    *dbus.Conn
+	config        usercfg.Settings
 
-	mu      sync.Mutex
-	cl      *client.Client
-	keyMode string // System.SenseKey of the daemon, "" until known
+	mu           sync.Mutex
+	daemonClient *client.Client
+	keyMode      string // System.SenseKey of the daemon, "" until known
 
 	menu    *menu // nil without the tray icon
 	refresh chan struct{}
 
-	updState string // Update.State at the last redraw, "" before the first
+	updateState string // Update.State at the last redraw, "" before the first
 }
 
 // Reload is called by the GUI after it changes the user settings.
 func (a *agent) Reload() *dbus.Error {
-	cfg := usercfg.Load()
+	config := usercfg.Load()
 	go func() {
 		time.Sleep(100 * time.Millisecond) // let the reply go out
-		if cfg.TrayHidden != a.cfg.TrayHidden || cfg.Lang != a.cfg.Lang {
+		if config.TrayHidden != a.config.TrayHidden || config.Lang != a.config.Lang {
 			a.restart() // the icon and its texts are set up once, at start
 		}
 		a.mu.Lock()
-		a.cfg = cfg
+		a.config = config
 		a.mu.Unlock()
 		a.exitIfIdle()
 	}()
@@ -146,9 +146,9 @@ func (a *agent) quit() {
 // exitIfIdle ends the agent when it has nothing to do.
 func (a *agent) exitIfIdle() {
 	a.mu.Lock()
-	idle := a.cfg.TrayHidden && a.keyMode != "" && a.keyMode != "app"
+	isIdle := a.config.TrayHidden && a.keyMode != "" && a.keyMode != "app"
 	a.mu.Unlock()
-	if idle {
+	if isIdle {
 		slog.Info("tray hidden and Sense key cycling modes: nothing to do")
 		a.quit()
 	}
@@ -161,7 +161,7 @@ func (a *agent) exitIfIdle() {
 func (a *agent) daemonLoop() {
 	failures := 0
 	for {
-		cl, err := client.Connect(a.session)
+		daemonClient, err := client.Connect(a.useSessionBus)
 		if err != nil {
 			a.setClient(nil)
 			if failures++; a.menu == nil && failures > 15 {
@@ -172,13 +172,13 @@ func (a *agent) daemonLoop() {
 			continue
 		}
 		failures = 0
-		a.serve(cl)
+		a.serve(daemonClient)
 	}
 }
 
-func (a *agent) setClient(cl *client.Client) {
+func (a *agent) setClient(daemonClient *client.Client) {
 	a.mu.Lock()
-	a.cl = cl
+	a.daemonClient = daemonClient
 	a.mu.Unlock()
 	a.poke()
 }
@@ -186,7 +186,7 @@ func (a *agent) setClient(cl *client.Client) {
 func (a *agent) client() *client.Client {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.cl
+	return a.daemonClient
 }
 
 func (a *agent) poke() {
@@ -196,10 +196,10 @@ func (a *agent) poke() {
 	}
 }
 
-func (a *agent) serve(cl *client.Client) {
-	conn := cl.Conn()
-	sigs := make(chan *dbus.Signal, 32)
-	conn.Signal(sigs)
+func (a *agent) serve(daemonClient *client.Client) {
+	conn := daemonClient.Conn()
+	signals := make(chan *dbus.Signal, 32)
+	conn.Signal(signals)
 	_ = conn.AddMatchSignal(dbus.WithMatchObjectPath(client.ObjPath),
 		dbus.WithMatchInterface("org.freedesktop.DBus.Properties"), dbus.WithMatchMember("PropertiesChanged"))
 	// Only acerd itself may send the key press (the bus resolves the name to its owner).
@@ -210,32 +210,32 @@ func (a *agent) serve(cl *client.Client) {
 	owner := ""
 	_ = conn.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, client.BusName).Store(&owner)
 
-	a.setClient(cl)
+	a.setClient(daemonClient)
 	a.update()
-	var pending <-chan time.Time
+	var pendingUpdate <-chan time.Time
 	for {
 		select {
-		case <-pending:
-			pending = nil
+		case <-pendingUpdate:
+			pendingUpdate = nil
 			a.update()
-		case s, ok := <-sigs:
+		case dbusSignal, ok := <-signals:
 			if !ok {
 				a.setClient(nil)
 				return
 			}
-			switch s.Name {
+			switch dbusSignal.Name {
 			case "org.freedesktop.DBus.Properties.PropertiesChanged":
-				if pending == nil {
-					pending = time.After(80 * time.Millisecond)
+				if pendingUpdate == nil {
+					pendingUpdate = time.After(80 * time.Millisecond)
 				}
 			case client.IfSystem + ".SenseKeyPressed":
-				if s.Sender == owner && len(s.Body) == 1 && s.Body[0] == "app" {
+				if dbusSignal.Sender == owner && len(dbusSignal.Body) == 1 && dbusSignal.Body[0] == "app" {
 					openApp()
 				}
 			case "org.freedesktop.DBus.NameOwnerChanged":
-				if len(s.Body) == 3 && s.Body[2] == "" {
-					conn.RemoveSignal(sigs)
-					cl.Close()
+				if len(dbusSignal.Body) == 3 && dbusSignal.Body[2] == "" {
+					conn.RemoveSignal(signals)
+					daemonClient.Close()
 					a.setClient(nil)
 					return
 				}
@@ -246,14 +246,14 @@ func (a *agent) serve(cl *client.Client) {
 
 // update reads what the agent needs and refreshes the menu.
 func (a *agent) update() {
-	cl := a.client()
-	if cl == nil {
+	daemonClient := a.client()
+	if daemonClient == nil {
 		return
 	}
-	if v, err := cl.Property(client.IfSystem, "SenseKey"); err == nil {
-		k, _ := v.Value().(string)
+	if property, err := daemonClient.Property(client.IfSystem, "SenseKey"); err == nil {
+		senseKey, _ := property.Value().(string)
 		a.mu.Lock()
-		a.keyMode = k
+		a.keyMode = senseKey
 		a.mu.Unlock()
 	}
 	a.exitIfIdle()
@@ -262,31 +262,31 @@ func (a *agent) update() {
 
 // openApp starts the GUI; a running instance just comes to the front.
 func openApp() {
-	cmd := exec.Command(brand.Path())
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	command := exec.Command(brand.Path())
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := command.Start(); err != nil {
 		slog.Warn("open app", "err", err)
 		return
 	}
-	go func() { _ = cmd.Wait() }()
+	go func() { _ = command.Wait() }()
 }
 
 // notify shows a desktop notification (daemon refusals).
 func (a *agent) notify(title, body string) {
-	obj := a.sbus.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")
-	obj.Call("org.freedesktop.Notifications.Notify", 0, brand.Name, uint32(0),
+	object := a.sessionBus.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")
+	object.Call("org.freedesktop.Notifications.Notify", 0, brand.Name, uint32(0),
 		brand.AppID, title, body, []string{}, map[string]dbus.Variant{}, int32(5000))
 }
 
-func (a *agent) do(err error) {
+func (a *agent) reportError(err error) {
 	if err == nil {
 		return
 	}
-	title, msg := tr("error"), err.Error()
-	if e, ok := err.(*client.Error); ok {
-		title, msg = errTitle(e.Kind), e.Msg
+	title, message := translate("error"), err.Error()
+	if clientError, ok := err.(*client.Error); ok {
+		title, message = errTitle(clientError.Kind), clientError.Msg
 	}
-	a.notify(title, msg)
+	a.notify(title, message)
 }
 
 // ---- menu ------------------------------------------------------------------
@@ -294,85 +294,85 @@ func (a *agent) do(err error) {
 // layout is which sections the machine's menu has. The menu is built once
 // with it; when the daemon later reports another one (a module loaded after
 // login, a different daemon) the agent restarts to rebuild it.
-type layout struct{ modes, fans, scenarios bool }
+type layout struct{ hasModes, hasFans, hasScenarios bool }
 
-func layoutOf(caps map[string]interface{}) layout {
-	_, f := caps["fans"]
-	_, k := caps["kbd_backlight"]
-	p := len(strList(caps["profiles"])) > 0
+func layoutOf(capabilities map[string]interface{}) layout {
+	_, hasFans := capabilities["fans"]
+	_, hasKeyboardBacklight := capabilities["kbd_backlight"]
+	hasProfiles := len(asStringList(capabilities["profiles"])) > 0
 	// a scenario combines mode, fans and keyboard
-	return layout{modes: p, fans: f, scenarios: p || f || k}
+	return layout{hasModes: hasProfiles, hasFans: hasFans, hasScenarios: hasProfiles || hasFans || hasKeyboardBacklight}
 }
 
 // probeLayout asks the daemon what the machine has; without a daemon the
 // menu starts minimal and is rebuilt once it shows up.
 func (a *agent) probeLayout() layout {
-	cl, err := client.Connect(a.session)
+	daemonClient, err := client.Connect(a.useSessionBus)
 	if err != nil {
 		return layout{}
 	}
-	defer cl.Close()
-	v, err := cl.Property(client.IfSystem, "Capabilities")
+	defer daemonClient.Close()
+	property, err := daemonClient.Property(client.IfSystem, "Capabilities")
 	if err != nil {
 		return layout{}
 	}
-	return layoutOf(client.PlainMap(v))
+	return layoutOf(client.PlainMap(property))
 }
 
 type menu struct {
-	lay                                                layout
-	status, open, update, fansMax, scen, appSync, quit *systray.MenuItem
-	modes                                              map[string]*systray.MenuItem
+	layout                                                     layout
+	status, open, update, fansMax, scenarioItem, appSync, quit *systray.MenuItem
+	modes                                                      map[string]*systray.MenuItem
 
-	scenNames []string
-	scenItems map[string]*systray.MenuItem
+	scenarioNames []string
+	scenarioItems map[string]*systray.MenuItem
 }
 
 func (a *agent) onReady() {
 	systray.SetIcon(trayIcon())
 	systray.SetTooltip(brand.Name)
-	m := &menu{lay: a.probeLayout(), modes: map[string]*systray.MenuItem{}, scenItems: map[string]*systray.MenuItem{}}
-	m.status = systray.AddMenuItem(brand.Name, "")
-	m.status.Disable()
-	m.open = systray.AddMenuItem(fmt.Sprintf(tr("open"), brand.Name), "")
-	m.update = systray.AddMenuItem("", "")
-	m.update.Hide()
-	if m.lay.modes {
+	trayMenu := &menu{layout: a.probeLayout(), modes: map[string]*systray.MenuItem{}, scenarioItems: map[string]*systray.MenuItem{}}
+	trayMenu.status = systray.AddMenuItem(brand.Name, "")
+	trayMenu.status.Disable()
+	trayMenu.open = systray.AddMenuItem(fmt.Sprintf(translate("open"), brand.Name), "")
+	trayMenu.update = systray.AddMenuItem("", "")
+	trayMenu.update.Hide()
+	if trayMenu.layout.hasModes {
 		systray.AddSeparator()
-		for _, p := range allProfiles {
-			it := systray.AddMenuItemCheckbox(profileName(p), "", false)
-			it.Hide()
-			m.modes[p] = it
-			go a.onClick(it, func() error { return a.call(client.IfMode, "Set", p) })
+		for _, profile := range allProfiles {
+			item := systray.AddMenuItemCheckbox(profileName(profile), "", false)
+			item.Hide()
+			trayMenu.modes[profile] = item
+			go a.onClick(item, func() error { return a.call(client.IfMode, "Set", profile) })
 		}
 	}
-	if m.lay.fans || m.lay.scenarios {
+	if trayMenu.layout.hasFans || trayMenu.layout.hasScenarios {
 		systray.AddSeparator()
 	}
-	if m.lay.fans {
-		m.fansMax = systray.AddMenuItemCheckbox(tr("fans_max"), "", false)
-		go a.onClick(m.fansMax, func() error {
+	if trayMenu.layout.hasFans {
+		trayMenu.fansMax = systray.AddMenuItemCheckbox(translate("fans_max"), "", false)
+		go a.onClick(trayMenu.fansMax, func() error {
 			mode := "max"
-			if m.fansMax.Checked() {
+			if trayMenu.fansMax.Checked() {
 				mode = "auto"
 			}
 			return a.call(client.IfFans, "SetMode", "all", mode)
 		})
 	}
-	if m.lay.scenarios {
-		m.scen = systray.AddMenuItem(tr("scenarios"), "")
-		m.appSync = m.scen.AddSubMenuItemCheckbox("App Sync", tr("appsync_hint"), false)
-		m.scen.AddSeparator()
-		go a.onClick(m.appSync, func() error { return a.call(client.IfScenarios, "SetAppSync", !m.appSync.Checked()) })
+	if trayMenu.layout.hasScenarios {
+		trayMenu.scenarioItem = systray.AddMenuItem(translate("scenarios"), "")
+		trayMenu.appSync = trayMenu.scenarioItem.AddSubMenuItemCheckbox("App Sync", translate("appsync_hint"), false)
+		trayMenu.scenarioItem.AddSeparator()
+		go a.onClick(trayMenu.appSync, func() error { return a.call(client.IfScenarios, "SetAppSync", !trayMenu.appSync.Checked()) })
 	}
 	systray.AddSeparator()
-	m.quit = systray.AddMenuItem(tr("quit"), "")
-	a.menu = m
+	trayMenu.quit = systray.AddMenuItem(translate("quit"), "")
+	a.menu = trayMenu
 
-	go a.onClick(m.open, func() error { openApp(); return nil })
-	go a.onClick(m.update, func() error { return a.call(client.IfUpdate, "Apply") })
+	go a.onClick(trayMenu.open, func() error { openApp(); return nil })
+	go a.onClick(trayMenu.update, func() error { return a.call(client.IfUpdate, "Apply") })
 	go func() {
-		for range m.quit.ClickedCh {
+		for range trayMenu.quit.ClickedCh {
 			systray.Quit()
 		}
 	}()
@@ -380,18 +380,18 @@ func (a *agent) onReady() {
 	go a.daemonLoop()
 }
 
-func (a *agent) onClick(it *systray.MenuItem, fn func() error) {
-	for range it.ClickedCh {
-		a.do(fn())
+func (a *agent) onClick(item *systray.MenuItem, action func() error) {
+	for range item.ClickedCh {
+		a.reportError(action())
 	}
 }
 
-func (a *agent) call(iface, method string, args ...interface{}) error {
-	cl := a.client()
-	if cl == nil {
+func (a *agent) call(interfaceName, method string, args ...interface{}) error {
+	daemonClient := a.client()
+	if daemonClient == nil {
 		return &client.Error{Kind: "Disconnected"}
 	}
-	return cl.Call(iface, method, nil, args...)
+	return daemonClient.Call(interfaceName, method, nil, args...)
 }
 
 // menuLoop redraws the menu from the daemon's properties.
@@ -402,213 +402,213 @@ func (a *agent) menuLoop() {
 }
 
 func (a *agent) redraw() {
-	m := a.menu
-	cl := a.client()
-	if cl == nil {
-		m.status.SetTitle(tr("disconnected"))
-		systray.SetTooltip(brand.Name + " — " + tr("disconnected"))
-		for _, it := range m.modes {
-			it.Disable()
+	menu := a.menu
+	daemonClient := a.client()
+	if daemonClient == nil {
+		menu.status.SetTitle(translate("disconnected"))
+		systray.SetTooltip(brand.Name + " — " + translate("disconnected"))
+		for _, item := range menu.modes {
+			item.Disable()
 		}
-		if m.fansMax != nil {
-			m.fansMax.Disable()
+		if menu.fansMax != nil {
+			menu.fansMax.Disable()
 		}
-		if m.scen != nil {
-			m.scen.Disable()
+		if menu.scenarioItem != nil {
+			menu.scenarioItem.Disable()
 		}
-		m.update.Disable()
+		menu.update.Disable()
 		return
 	}
-	sys, _ := cl.Properties(client.IfSystem)
-	mode, _ := cl.Properties(client.IfMode)
-	caps := client.PlainMap(sys["Capabilities"])
-	if layoutOf(caps) != m.lay {
+	system, _ := daemonClient.Properties(client.IfSystem)
+	mode, _ := daemonClient.Properties(client.IfMode)
+	capabilities := client.PlainMap(system["Capabilities"])
+	if layoutOf(capabilities) != menu.layout {
 		slog.Info("menu sections changed, rebuilding")
 		a.restart()
 		return
 	}
-	md := client.PlainMap(mode)
+	plainMode := client.PlainMap(mode)
 
-	current, _ := md["Current"].(string)
-	allowed := strList(md["Allowed"])
-	extras := strList(md["Extras"])
-	supported := strList(caps["profiles"])
-	for _, p := range allProfiles {
-		it, ok := m.modes[p]
+	current, _ := plainMode["Current"].(string)
+	allowed := asStringList(plainMode["Allowed"])
+	extras := asStringList(plainMode["Extras"])
+	supported := asStringList(capabilities["profiles"])
+	for _, profile := range allProfiles {
+		item, ok := menu.modes[profile]
 		if !ok {
 			continue
 		}
-		if !contains(supported, p) {
-			it.Hide()
+		if !contains(supported, profile) {
+			item.Hide()
 			continue
 		}
-		title := profileName(p)
-		if contains(extras, p) {
-			title += " · " + tr("extra")
+		title := profileName(profile)
+		if contains(extras, profile) {
+			title += " · " + translate("extra")
 		}
-		it.SetTitle(title)
-		it.Show()
-		setChecked(it, p == current)
-		if contains(allowed, p) {
-			it.Enable()
+		item.SetTitle(title)
+		item.Show()
+		setChecked(item, profile == current)
+		if contains(allowed, profile) {
+			item.Enable()
 		} else {
-			it.Disable()
+			item.Disable()
 		}
 	}
 
-	pct := fmt.Sprint(md["BatteryPercent"])
-	src := tr("ac")
-	if md["PowerSource"] == "battery" {
-		src = tr("battery")
+	percentText := fmt.Sprint(plainMode["BatteryPercent"])
+	powerSource := translate("ac")
+	if plainMode["PowerSource"] == "battery" {
+		powerSource = translate("battery")
 	}
-	status := fmt.Sprintf("%s %% · %s", pct, src)
+	status := fmt.Sprintf("%s %% · %s", percentText, powerSource)
 	if current != "" {
 		status = profileName(current) + " · " + status
 	}
-	m.status.SetTitle(status)
+	menu.status.SetTitle(status)
 	systray.SetTooltip(brand.Name + " — " + status)
-	a.redrawUpdate(cl)
+	a.redrawUpdate(daemonClient)
 
-	if m.fansMax != nil {
-		st, _ := cl.Property(client.IfFans, "State")
-		fans := client.PlainMap(st)
-		allMax := len(fans) > 0
-		for _, f := range fans {
-			if fm, _ := f.(map[string]interface{}); fm["mode"] != "max" {
-				allMax = false
+	if menu.fansMax != nil {
+		fansProperty, _ := daemonClient.Property(client.IfFans, "State")
+		fans := client.PlainMap(fansProperty)
+		isAllMax := len(fans) > 0
+		for _, fan := range fans {
+			if fanState, _ := fan.(map[string]interface{}); fanState["mode"] != "max" {
+				isAllMax = false
 			}
 		}
-		setChecked(m.fansMax, allMax)
-		m.fansMax.Enable()
+		setChecked(menu.fansMax, isAllMax)
+		menu.fansMax.Enable()
 	}
 
-	if m.scen == nil {
+	if menu.scenarioItem == nil {
 		return
 	}
-	sc, _ := cl.Properties(client.IfScenarios)
-	scp := client.PlainMap(sc)
-	active, _ := scp["Active"].(string)
-	setChecked(m.appSync, scp["AppSync"] == true)
+	scenarioVariants, _ := daemonClient.Properties(client.IfScenarios)
+	scenarioProperties := client.PlainMap(scenarioVariants)
+	active, _ := scenarioProperties["Active"].(string)
+	setChecked(menu.appSync, scenarioProperties["AppSync"] == true)
 	var names []string
-	if list, ok := scp["List"].([]interface{}); ok {
-		for _, x := range list {
-			if xm, ok := x.(map[string]interface{}); ok {
-				if n, ok := xm["name"].(string); ok {
-					names = append(names, n)
+	if scenarioEntries, ok := scenarioProperties["List"].([]interface{}); ok {
+		for _, entry := range scenarioEntries {
+			if scenario, ok := entry.(map[string]interface{}); ok {
+				if name, ok := scenario["name"].(string); ok {
+					names = append(names, name)
 				}
 			}
 		}
 	}
-	if strings.Join(names, "\x00") != strings.Join(m.scenNames, "\x00") {
-		for _, it := range m.scenItems {
-			it.Remove()
+	if strings.Join(names, "\x00") != strings.Join(menu.scenarioNames, "\x00") {
+		for _, item := range menu.scenarioItems {
+			item.Remove()
 		}
-		m.scenItems = map[string]*systray.MenuItem{}
-		for _, n := range names {
-			it := m.scen.AddSubMenuItemCheckbox(n, "", false)
-			m.scenItems[n] = it
-			go a.onClick(it, func() error { // the checked one: leave it
-				if it.Checked() {
+		menu.scenarioItems = map[string]*systray.MenuItem{}
+		for _, name := range names {
+			item := menu.scenarioItem.AddSubMenuItemCheckbox(name, "", false)
+			menu.scenarioItems[name] = item
+			go a.onClick(item, func() error { // the checked one: leave it
+				if item.Checked() {
 					return a.call(client.IfScenarios, "Deactivate")
 				}
-				return a.call(client.IfScenarios, "Apply", n)
+				return a.call(client.IfScenarios, "Apply", name)
 			})
 		}
-		m.scenNames = names
+		menu.scenarioNames = names
 	}
-	for n, it := range m.scenItems {
-		setChecked(it, n == active)
+	for name, item := range menu.scenarioItems {
+		setChecked(item, name == active)
 	}
-	m.scen.Enable()
+	menu.scenarioItem.Enable()
 }
 
 // redrawUpdate shows the update item and announces what changed: a new
 // release (once per version) and the end of an update started here or in
 // the app. After an update with dnf or apt the agent restarts into the new
 // binary; rpm-ostree updates wait for the reboot.
-func (a *agent) redrawUpdate(cl *client.Client) {
-	m := a.menu
-	props, err := cl.Properties(client.IfUpdate)
+func (a *agent) redrawUpdate(daemonClient *client.Client) {
+	menu := a.menu
+	variants, err := daemonClient.Properties(client.IfUpdate)
 	if err != nil { // a daemon without updates
-		m.update.Hide()
+		menu.update.Hide()
 		return
 	}
-	u := client.PlainMap(props)
-	st, _ := u["State"].(string)
-	latest, _ := u["Latest"].(string)
-	detail, _ := u["Detail"].(string)
-	manager, _ := u["Manager"].(string)
-	avail := u["Available"] == true
+	update := client.PlainMap(variants)
+	state, _ := update["State"].(string)
+	latest, _ := update["Latest"].(string)
+	detail, _ := update["Detail"].(string)
+	manager, _ := update["Manager"].(string)
+	isAvailable := update["Available"] == true
 	switch {
-	case st == "downloading":
-		m.update.SetTitle(fmt.Sprintf(tr("updating"), latest))
-		m.update.Disable()
-		m.update.Show()
-	case st == "installing":
-		m.update.SetTitle(fmt.Sprintf(tr("updating"), detail))
-		m.update.Disable()
-		m.update.Show()
-	case st == "reboot":
-		m.update.SetTitle(fmt.Sprintf(tr("update_reboot"), detail))
-		m.update.Disable()
-		m.update.Show()
-	case avail && manager != "" && st != "checking":
-		m.update.SetTitle(fmt.Sprintf(tr("update_to"), latest))
-		m.update.Enable()
-		m.update.Show()
-	case st != "checking":
-		m.update.Hide()
+	case state == "downloading":
+		menu.update.SetTitle(fmt.Sprintf(translate("updating"), latest))
+		menu.update.Disable()
+		menu.update.Show()
+	case state == "installing":
+		menu.update.SetTitle(fmt.Sprintf(translate("updating"), detail))
+		menu.update.Disable()
+		menu.update.Show()
+	case state == "reboot":
+		menu.update.SetTitle(fmt.Sprintf(translate("update_reboot"), detail))
+		menu.update.Disable()
+		menu.update.Show()
+	case isAvailable && manager != "" && state != "checking":
+		menu.update.SetTitle(fmt.Sprintf(translate("update_to"), latest))
+		menu.update.Enable()
+		menu.update.Show()
+	case state != "checking":
+		menu.update.Hide()
 	}
 
 	a.mu.Lock()
-	prev := a.updState
-	a.updState = st
-	notified := a.cfg.UpdateNotified
+	previousState := a.updateState
+	a.updateState = state
+	notifiedVersion := a.config.UpdateNotified
 	a.mu.Unlock()
-	busy := prev == "downloading" || prev == "installing"
+	isBusy := previousState == "downloading" || previousState == "installing"
 	switch {
-	case busy && st == "done":
-		a.notify(tr("updated"), fmt.Sprintf(tr("updated_body"), detail))
+	case isBusy && state == "done":
+		a.notify(translate("updated"), fmt.Sprintf(translate("updated_body"), detail))
 		go func() { time.Sleep(3 * time.Second); a.restart() }()
-	case busy && st == "reboot":
-		a.notify(fmt.Sprintf(tr("update_reboot"), detail), tr("update_reboot_body"))
-	case busy && st == "failed":
-		a.notify(tr("update_failed"), strings.SplitN(detail, "\n", 2)[0])
-	case avail && st == "idle" && latest != notified:
-		body := tr("update_available_body")
+	case isBusy && state == "reboot":
+		a.notify(fmt.Sprintf(translate("update_reboot"), detail), translate("update_reboot_body"))
+	case isBusy && state == "failed":
+		a.notify(translate("update_failed"), strings.SplitN(detail, "\n", 2)[0])
+	case isAvailable && state == "idle" && latest != notifiedVersion:
+		body := translate("update_available_body")
 		if manager == "" {
-			body = tr("update_available_script")
+			body = translate("update_available_script")
 		}
-		a.notify(fmt.Sprintf(tr("update_available"), latest), body)
-		cfg := usercfg.Load()
-		cfg.UpdateNotified = latest
-		if err := usercfg.Save(cfg); err != nil {
+		a.notify(fmt.Sprintf(translate("update_available"), latest), body)
+		config := usercfg.Load()
+		config.UpdateNotified = latest
+		if err := usercfg.Save(config); err != nil {
 			slog.Warn("settings", "err", err)
 		}
 		a.mu.Lock()
-		a.cfg.UpdateNotified = latest
+		a.config.UpdateNotified = latest
 		a.mu.Unlock()
 	}
 }
 
-func setChecked(it *systray.MenuItem, on bool) {
-	if on != it.Checked() {
-		if on {
-			it.Check()
+func setChecked(item *systray.MenuItem, isChecked bool) {
+	if isChecked != item.Checked() {
+		if isChecked {
+			item.Check()
 		} else {
-			it.Uncheck()
+			item.Uncheck()
 		}
 	}
 }
 
-func strList(v interface{}) []string {
-	s, _ := v.([]string)
-	return s
+func asStringList(value interface{}) []string {
+	list, _ := value.([]string)
+	return list
 }
 
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
+func contains(list []string, item string) bool {
+	for _, element := range list {
+		if element == item {
 			return true
 		}
 	}
@@ -617,20 +617,20 @@ func contains(list []string, s string) bool {
 
 // ---- texts -------------------------------------------------------------------
 
-var pt bool
+var isPortuguese bool
 
 // setLang picks the texts: the language chosen in the GUI, else the locale.
 func setLang(lang string) {
 	if lang == "" {
 		lang = firstEnv("LC_ALL", "LC_MESSAGES", "LANG")
 	}
-	pt = strings.HasPrefix(lang, "pt")
+	isPortuguese = strings.HasPrefix(lang, "pt")
 }
 
 func firstEnv(keys ...string) string {
-	for _, k := range keys {
-		if v := os.Getenv(k); v != "" {
-			return v
+	for _, key := range keys {
+		if value := os.Getenv(key); value != "" {
+			return value
 		}
 	}
 	return ""
@@ -671,27 +671,27 @@ var texts = map[string][2]string{ // en, pt
 	"err.Failed":          {"Failed", "Falhou"},
 }
 
-func tr(k string) string {
-	t, ok := texts[k]
+func translate(key string) string {
+	pair, ok := texts[key]
 	if !ok {
-		return k
+		return key
 	}
-	if pt {
-		return t[1]
+	if isPortuguese {
+		return pair[1]
 	}
-	return t[0]
+	return pair[0]
 }
 
-func profileName(p string) string {
-	if _, ok := texts[p]; ok {
-		return tr(p)
+func profileName(profile string) string {
+	if _, ok := texts[profile]; ok {
+		return translate(profile)
 	}
-	return p
+	return profile
 }
 
 func errTitle(kind string) string {
 	if _, ok := texts["err."+kind]; ok {
-		return tr("err." + kind)
+		return translate("err." + kind)
 	}
 	return kind
 }

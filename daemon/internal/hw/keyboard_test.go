@@ -3,9 +3,9 @@ package hw
 import "testing"
 
 func TestNumpad(t *testing.T) {
-	for _, c := range []struct {
-		product    string
-		has, known bool
+	for _, testCase := range []struct {
+		product            string
+		hasNumpad, isKnown bool
 	}{
 		{"Nitro ANV15-52", true, true},
 		{"Nitro AN515-58", true, true},
@@ -27,9 +27,9 @@ func TestNumpad(t *testing.T) {
 		{"To Be Filled By O.E.M.", false, false},
 		{"", false, false},
 	} {
-		has, known := Numpad(c.product)
-		if has != c.has || known != c.known {
-			t.Errorf("Numpad(%q) = %v, %v; want %v, %v", c.product, has, known, c.has, c.known)
+		hasNumpad, isKnown := Numpad(testCase.product)
+		if hasNumpad != testCase.hasNumpad || isKnown != testCase.isKnown {
+			t.Errorf("Numpad(%q) = %v, %v; want %v, %v", testCase.product, hasNumpad, isKnown, testCase.hasNumpad, testCase.isKnown)
 		}
 	}
 }

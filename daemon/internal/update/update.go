@@ -31,9 +31,9 @@ const (
 	SumsName = "SHA256SUMS"
 	SigName  = "SHA256SUMS.sig"
 
-	maxAPI     = 1 << 20   // the latest-release JSON
-	maxSums    = 64 << 10  // SHA256SUMS
-	maxPackage = 256 << 20 // one package
+	maxAPIBytes     = 1 << 20   // the latest-release JSON
+	maxSumsBytes    = 64 << 10  // SHA256SUMS
+	maxPackageBytes = 256 << 20 // one package
 )
 
 // releaseKey is the public half of the key the release workflow signs
@@ -45,12 +45,12 @@ const releaseKey = "zZIqICQ0Wd/ev00Tr+fi1AjJLFSoqiSxcDVgND3VFdk="
 // key, and then Apply refuses every release (TestReleaseKey).
 var PublicKey = parseKey(releaseKey)
 
-func parseKey(s string) ed25519.PublicKey {
-	b, err := base64.StdEncoding.DecodeString(s)
-	if err != nil || len(b) != ed25519.PublicKeySize {
+func parseKey(encoded string) ed25519.PublicKey {
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(raw) != ed25519.PublicKeySize {
 		return nil
 	}
-	return ed25519.PublicKey(b)
+	return ed25519.PublicKey(raw)
 }
 
 // Release is the newest published release.
@@ -83,55 +83,55 @@ func New(userAgent string) *Client {
 	}
 }
 
-var tagRe = regexp.MustCompile(`^v([0-9]+\.[0-9]+\.[0-9]+)$`)
+var tagPattern = regexp.MustCompile(`^v([0-9]+\.[0-9]+\.[0-9]+)$`)
 
 // Latest asks GitHub for the newest release that is neither a draft nor a
 // pre-release (the /releases/latest endpoint).
 func (c *Client) Latest(ctx context.Context) (Release, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	b, err := c.get(ctx, c.API, maxAPI, "application/vnd.github+json")
+	body, err := c.get(ctx, c.API, maxAPIBytes, "application/vnd.github+json")
 	if err != nil {
 		return Release{}, err
 	}
-	return parseRelease(b)
+	return parseRelease(body)
 }
 
-func parseRelease(b []byte) (Release, error) {
-	var r struct {
+func parseRelease(body []byte) (Release, error) {
+	var payload struct {
 		Tag    string `json:"tag_name"`
 		URL    string `json:"html_url"`
 		Assets []struct {
 			Name string `json:"name"`
 		} `json:"assets"`
 	}
-	if err := json.Unmarshal(b, &r); err != nil {
+	if err := json.Unmarshal(body, &payload); err != nil {
 		return Release{}, fmt.Errorf("latest release: %w", err)
 	}
-	m := tagRe.FindStringSubmatch(r.Tag)
-	if m == nil {
-		return Release{}, fmt.Errorf("latest release: unexpected tag %q", r.Tag)
+	tagMatch := tagPattern.FindStringSubmatch(payload.Tag)
+	if tagMatch == nil {
+		return Release{}, fmt.Errorf("latest release: unexpected tag %q", payload.Tag)
 	}
-	var sums, sig bool
-	for _, a := range r.Assets {
-		sums = sums || a.Name == SumsName
-		sig = sig || a.Name == SigName
+	var hasSums, hasSignature bool
+	for _, asset := range payload.Assets {
+		hasSums = hasSums || asset.Name == SumsName
+		hasSignature = hasSignature || asset.Name == SigName
 	}
-	url := r.URL
+	url := payload.URL
 	if !strings.HasPrefix(url, "https://github.com/") {
-		url = "https://github.com/" + Repo + "/releases/tag/" + r.Tag
+		url = "https://github.com/" + Repo + "/releases/tag/" + payload.Tag
 	}
-	return Release{Version: m[1], Tag: r.Tag, URL: url, Signed: sums && sig}, nil
+	return Release{Version: tagMatch[1], Tag: payload.Tag, URL: url, Signed: hasSums && hasSignature}, nil
 }
 
 // Sums downloads the release's SHA256SUMS and its signature, verifies the
 // signature and returns the file names with their hashes.
-func (c *Client) Sums(ctx context.Context, r Release) (map[string]string, error) {
-	sums, err := c.get(ctx, c.Download+r.Tag+"/"+SumsName, maxSums, "")
+func (c *Client) Sums(ctx context.Context, release Release) (map[string]string, error) {
+	sums, err := c.get(ctx, c.Download+release.Tag+"/"+SumsName, maxSumsBytes, "")
 	if err != nil {
 		return nil, err
 	}
-	sig, err := c.get(ctx, c.Download+r.Tag+"/"+SigName, 1024, "")
+	sig, err := c.get(ctx, c.Download+release.Tag+"/"+SigName, 1024, "")
 	if err != nil {
 		return nil, err
 	}
@@ -153,140 +153,140 @@ func Verify(sums, sig []byte, key ed25519.PublicKey) error {
 	return nil
 }
 
-var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+~-]*$`)
+var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+~-]*$`)
 
 // ParseSums reads sha256sum output ("<hex>  <name>" or "<hex> *<name>").
-func ParseSums(b []byte) (map[string]string, error) {
-	out := map[string]string{}
-	for _, line := range strings.Split(string(b), "\n") {
+func ParseSums(content []byte) (map[string]string, error) {
+	hashesByName := map[string]string{}
+	for _, line := range strings.Split(string(content), "\n") {
 		if line == "" {
 			continue
 		}
 		sum, name, ok := strings.Cut(line, " ")
 		name = strings.TrimPrefix(strings.TrimPrefix(name, " "), "*")
-		if _, err := hex.DecodeString(sum); !ok || err != nil || len(sum) != 64 || !nameRe.MatchString(name) {
+		if _, err := hex.DecodeString(sum); !ok || err != nil || len(sum) != 64 || !namePattern.MatchString(name) {
 			return nil, fmt.Errorf("SHA256SUMS: bad line %q", line)
 		}
-		out[name] = strings.ToLower(sum)
+		hashesByName[name] = strings.ToLower(sum)
 	}
-	if len(out) == 0 {
+	if len(hashesByName) == 0 {
 		return nil, errors.New("SHA256SUMS is empty")
 	}
-	return out, nil
+	return hashesByName, nil
 }
 
 // Fetch downloads one release file into dir and checks its hash; a
 // mismatch leaves nothing behind.
-func (c *Client) Fetch(ctx context.Context, r Release, name, sum, dir string) (string, error) {
-	if !nameRe.MatchString(name) {
+func (c *Client) Fetch(ctx context.Context, release Release, name, sum, dir string) (string, error) {
+	if !namePattern.MatchString(name) {
 		return "", fmt.Errorf("bad file name %q", name)
 	}
-	req, err := c.request(ctx, c.Download+r.Tag+"/"+name, "")
+	httpRequest, err := c.request(ctx, c.Download+release.Tag+"/"+name, "")
 	if err != nil {
 		return "", err
 	}
-	resp, err := c.HTTP.Do(req)
+	response, err := c.HTTP.Do(httpRequest)
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s: %s", name, resp.Status)
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("%s: %s", name, response.Status)
 	}
-	dst := filepath.Join(dir, name)
-	f, err := os.OpenFile(dst+".part", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	destination := filepath.Join(dir, name)
+	file, err := os.OpenFile(destination+".part", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
 		return "", err
 	}
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, maxPackage+1))
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	hasher := sha256.New()
+	bytesWritten, err := io.Copy(io.MultiWriter(file, hasher), io.LimitReader(response.Body, maxPackageBytes+1))
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
 	}
-	if err == nil && n > maxPackage {
-		err = fmt.Errorf("%s: larger than %d MiB", name, maxPackage>>20)
+	if err == nil && bytesWritten > maxPackageBytes {
+		err = fmt.Errorf("%s: larger than %d MiB", name, maxPackageBytes>>20)
 	}
-	if err == nil && hex.EncodeToString(h.Sum(nil)) != sum {
+	if err == nil && hex.EncodeToString(hasher.Sum(nil)) != sum {
 		err = fmt.Errorf("%s: checksum mismatch", name)
 	}
 	if err != nil {
-		os.Remove(dst + ".part")
+		os.Remove(destination + ".part")
 		return "", err
 	}
-	return dst, os.Rename(dst+".part", dst)
+	return destination, os.Rename(destination+".part", destination)
 }
 
 func (c *Client) request(ctx context.Context, url, accept string) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", c.UserAgent)
+	httpRequest.Header.Set("User-Agent", c.UserAgent)
 	if accept != "" {
-		req.Header.Set("Accept", accept)
+		httpRequest.Header.Set("Accept", accept)
 	}
-	return req, nil
+	return httpRequest, nil
 }
 
-func (c *Client) get(ctx context.Context, url string, max int64, accept string) ([]byte, error) {
-	req, err := c.request(ctx, url, accept)
+func (c *Client) get(ctx context.Context, url string, maxBytes int64, accept string) ([]byte, error) {
+	httpRequest, err := c.request(ctx, url, accept)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.HTTP.Do(req)
+	response, err := c.HTTP.Do(httpRequest)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: %s", url, resp.Status)
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s: %s", url, response.Status)
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(b)) > max {
+	if int64(len(body)) > maxBytes {
 		return nil, fmt.Errorf("%s: response too large", url)
 	}
-	return b, nil
+	return body, nil
 }
 
-// Newer reports whether version a is newer than b. Both are X.Y.Z; b may
-// carry a suffix ("0.1.0-dev", "0.0.0~ci"), which sorts before the plain
-// version. An unparsable a is never newer.
-func Newer(a, b string) bool {
-	va, ok := parse(a)
-	if !ok || strings.ContainsAny(a, "-~+") {
+// Newer reports whether version candidate is newer than current. Both are
+// X.Y.Z; current may carry a suffix ("0.1.0-dev", "0.0.0~ci"), which sorts
+// before the plain version. An unparsable candidate is never newer.
+func Newer(candidate, current string) bool {
+	candidateParts, ok := parseVersion(candidate)
+	if !ok || strings.ContainsAny(candidate, "-~+") {
 		return false
 	}
-	vb, ok := parse(b)
+	currentParts, ok := parseVersion(current)
 	if !ok {
 		return true
 	}
-	for i := range va {
-		if va[i] != vb[i] {
-			return va[i] > vb[i]
+	for i := range candidateParts {
+		if candidateParts[i] != currentParts[i] {
+			return candidateParts[i] > currentParts[i]
 		}
 	}
-	// equal numbers: a plain version beats b's pre-release suffix
-	return strings.ContainsAny(b, "-~")
+	// equal numbers: a plain version beats current's pre-release suffix
+	return strings.ContainsAny(current, "-~")
 }
 
-func parse(s string) ([3]int, bool) {
-	var v [3]int
-	if i := strings.IndexAny(s, "-~+"); i >= 0 {
-		s = s[:i]
+func parseVersion(version string) ([3]int, bool) {
+	var numbers [3]int
+	if i := strings.IndexAny(version, "-~+"); i >= 0 {
+		version = version[:i]
 	}
-	parts := strings.Split(s, ".")
+	parts := strings.Split(version, ".")
 	if len(parts) != 3 {
-		return v, false
+		return numbers, false
 	}
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return v, false
+	for i, part := range parts {
+		number, err := strconv.Atoi(part)
+		if err != nil || number < 0 {
+			return numbers, false
 		}
-		v[i] = n
+		numbers[i] = number
 	}
-	return v, true
+	return numbers, true
 }

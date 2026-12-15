@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-var testKbd = LightDevice{ID: "keyboard", Effects: []string{"static", "breathing", "neon", "wave", "shifting"},
+var testKeyboard = LightDevice{ID: "keyboard", Effects: []string{"static", "breathing", "neon", "wave", "shifting"},
 	Zones: 4, Speed: Range{1, 9}, Directions: []string{"left", "right"}, Readback: true}
 
 func TestNormalize(t *testing.T) {
@@ -33,14 +33,14 @@ func TestNormalize(t *testing.T) {
 			LightState{Effect: "shifting", Speed: 2, Direction: "right", Brightness: 100},
 			LightState{Effect: "shifting", Speed: 2, Direction: "right", Brightness: 100, Colors: []string{"#ffffff"}}},
 	}
-	for _, c := range cases {
-		got, err := testKbd.Normalize(c.in)
+	for _, testCase := range cases {
+		got, err := testKeyboard.Normalize(testCase.in)
 		if err != nil {
-			t.Errorf("%s: %v", c.name, err)
+			t.Errorf("%s: %v", testCase.name, err)
 			continue
 		}
-		if !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		if !reflect.DeepEqual(got, testCase.want) {
+			t.Errorf("%s: got %+v, want %+v", testCase.name, got, testCase.want)
 		}
 	}
 }
@@ -55,9 +55,9 @@ func TestNormalizeRejects(t *testing.T) {
 		{Effect: "static", Brightness: 50, Colors: []string{"#000001", "#000002", "#000003", "#000004", "#000005"}}, // more colours than zones
 		{Effect: "breathing", Brightness: 50, Colors: []string{"#ff00zz"}},                                          // not hex
 	}
-	for _, st := range bad {
-		if _, err := testKbd.Normalize(st); err == nil {
-			t.Errorf("%+v: accepted", st)
+	for _, state := range bad {
+		if _, err := testKeyboard.Normalize(state); err == nil {
+			t.Errorf("%+v: accepted", state)
 		}
 	}
 }
@@ -71,34 +71,34 @@ func TestNoDirectionsOnDevice(t *testing.T) {
 }
 
 func TestSimulatedModels(t *testing.T) {
-	for _, m := range SimModels() {
-		h, err := Simulate(m)
+	for _, model := range SimModels() {
+		hardware, err := Simulate(model)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if h.Lights == nil {
+		if hardware.Lights == nil {
 			continue
 		}
-		caps := h.Capabilities()["lighting"].(map[string]interface{})
-		for _, dev := range h.Lights.Devices() {
-			if _, ok := caps[dev.ID]; !ok {
-				t.Errorf("%s: %s missing from capabilities", m, dev.ID)
+		capabilities := hardware.Capabilities()["lighting"].(map[string]interface{})
+		for _, device := range hardware.Lights.Devices() {
+			if _, ok := capabilities[device.ID]; !ok {
+				t.Errorf("%s: %s missing from capabilities", model, device.ID)
 			}
-			for _, e := range dev.Effects {
-				if _, ok := Effects[e]; !ok {
-					t.Errorf("%s: %s has unknown effect %q", m, dev.ID, e)
+			for _, effect := range device.Effects {
+				if _, ok := Effects[effect]; !ok {
+					t.Errorf("%s: %s has unknown effect %q", model, device.ID, effect)
 				}
 			}
-			if _, err := dev.Normalize(dev.Default()); err != nil {
-				t.Errorf("%s: %s default: %v", m, dev.ID, err)
+			if _, err := device.Normalize(device.Default()); err != nil {
+				t.Errorf("%s: %s default: %v", model, device.ID, err)
 			}
-			st, err := h.Lights.Get(dev.ID)
-			if dev.Readback != (err == nil) {
-				t.Errorf("%s: %s readback %v but Get: %v", m, dev.ID, dev.Readback, err)
+			state, err := hardware.Lights.Get(device.ID)
+			if device.Readback != (err == nil) {
+				t.Errorf("%s: %s readback %v but Get: %v", model, device.ID, device.Readback, err)
 			}
 			if err == nil {
-				if _, err := dev.Normalize(st); err != nil {
-					t.Errorf("%s: %s initial state: %v", m, dev.ID, err)
+				if _, err := device.Normalize(state); err != nil {
+					t.Errorf("%s: %s initial state: %v", model, device.ID, err)
 				}
 			}
 		}

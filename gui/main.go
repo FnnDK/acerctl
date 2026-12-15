@@ -31,33 +31,33 @@ var iconPredator []byte
 // winMargin is the transparent border around the page where the frontend
 // draws the window shadow (--win-margin in style.css); window sizes include
 // it. Only with client-side decorations.
-const winMargin = 18
+const windowMargin = 18
 
 func main() {
 	// ACERCTL_SESSION=1 does the same as --session under `wails dev`, whose
 	// own flag parser rejects unknown flags.
-	session := flag.Bool("session", os.Getenv("ACERCTL_SESSION") == "1", "talk to a daemon on the session bus (development)")
-	minimized := flag.Bool("minimized", false, "start minimized (autostart)")
+	isSession := flag.Bool("session", os.Getenv("ACERCTL_SESSION") == "1", "talk to a daemon on the session bus (development)")
+	isMinimized := flag.Bool("minimized", false, "start minimized (autostart)")
 	flag.Parse()
 
-	csd := clientDecorations()
-	app := NewApp(*session, csd)
+	hasClientDecorations := shouldUseClientDecorations()
+	app := NewApp(*isSession, hasClientDecorations)
 	margin := 0
-	bg := &options.RGBA{R: 0x0f, G: 0x0d, B: 0x11, A: 255} // --bg in style.css
-	if csd {
-		margin = winMargin
+	backgroundColour := &options.RGBA{R: 0x0f, G: 0x0d, B: 0x11, A: 255} // --bg in style.css
+	if hasClientDecorations {
+		margin = windowMargin
 		// Transparent behind the page so the frontend can round the corners.
-		bg = &options.RGBA{R: 0, G: 0, B: 0, A: 0}
+		backgroundColour = &options.RGBA{R: 0, G: 0, B: 0, A: 0}
 	}
-	start := options.Normal
-	if *minimized {
-		start = options.Minimised
+	startState := options.Normal
+	if *isMinimized {
+		startState = options.Minimised
 	}
 	// Single instance, except for development (--session), so a dev build can
 	// run next to the installed app.
-	var single *options.SingleInstanceLock
-	if !*session {
-		single = &options.SingleInstanceLock{UniqueId: brand.AppID, OnSecondInstanceLaunch: app.secondInstance}
+	var singleInstanceLock *options.SingleInstanceLock
+	if !*isSession {
+		singleInstanceLock = &options.SingleInstanceLock{UniqueId: brand.AppID, OnSecondInstanceLaunch: app.secondInstance}
 	}
 	err := wails.Run(&options.App{
 		Title:              brand.Name,
@@ -65,16 +65,16 @@ func main() {
 		Height:             780 + 2*margin,
 		MinWidth:           960 + 2*margin,
 		MinHeight:          640 + 2*margin,
-		WindowStartState:   start,
-		Frameless:          csd, // title bar drawn by the frontend (titlebar.go)
+		WindowStartState:   startState,
+		Frameless:          hasClientDecorations, // title bar drawn by the frontend (titlebar.go)
 		AssetServer:        &assetserver.Options{Assets: assets, Middleware: assetserver.ChainMiddleware(flavorMiddleware, appIconMiddleware)},
-		BackgroundColour:   bg,
+		BackgroundColour:   backgroundColour,
 		OnStartup:          app.startup,
 		OnShutdown:         app.shutdown,
-		SingleInstanceLock: single,
+		SingleInstanceLock: singleInstanceLock,
 		Linux: &linux.Options{
 			Icon:                appIcon(),
-			WindowIsTranslucent: csd,
+			WindowIsTranslucent: hasClientDecorations,
 			ProgramName:         brand.AppID, // Wayland app_id = .desktop file name
 			WebviewGpuPolicy:    linux.WebviewGpuPolicyOnDemand,
 		},

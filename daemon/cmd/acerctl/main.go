@@ -78,20 +78,20 @@ var acerName = map[string]string{
 }
 
 var (
-	jsonOut    bool
-	sessionBus bool
-	cl         *client.Client
+	isJSONOutput  bool
+	useSessionBus bool
+	daemonClient  *client.Client
 )
 
 func main() {
-	fs := flag.NewFlagSet("acerctl", flag.ContinueOnError)
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
-	session := fs.Bool("session", false, "talk to a daemon on the session bus (development)")
-	fs.BoolVar(&jsonOut, "json", false, "machine-readable output")
-	if err := fs.Parse(os.Args[1:]); err != nil {
+	flagSet := flag.NewFlagSet("acerctl", flag.ContinueOnError)
+	flagSet.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	useSession := flagSet.Bool("session", false, "talk to a daemon on the session bus (development)")
+	flagSet.BoolVar(&isJSONOutput, "json", false, "machine-readable output")
+	if err := flagSet.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
 	}
-	args := fs.Args()
+	args := flagSet.Args()
 	if len(args) == 0 {
 		args = []string{"status"}
 	}
@@ -101,32 +101,32 @@ func main() {
 	}
 
 	var err error
-	sessionBus = *session
-	if cl, err = client.Connect(sessionBus); err != nil {
+	useSessionBus = *useSession
+	if daemonClient, err = client.Connect(useSessionBus); err != nil {
 		fail(err)
 	}
-	defer cl.Close()
+	defer daemonClient.Close()
 
-	cmds := map[string]func([]string) error{
-		"status": cmdStatus, "caps": cmdCaps, "monitor": cmdMonitor,
-		"mode": cmdMode, "fan": cmdFan, "fans": cmdFan, "kbd": cmdKbd, "light": cmdLight,
-		"battery": cmdBattery, "usb-charging": cmdUSB,
-		"scenario": cmdScenario, "scenarios": cmdScenario, "appsync": cmdAppSync,
-		"setup": cmdSetup, "reload": cmdReload, "version": cmdVersion, "update": cmdUpdate,
+	commands := map[string]func([]string) error{
+		"status": runStatusCommand, "caps": runCapabilitiesCommand, "monitor": runMonitorCommand,
+		"mode": runModeCommand, "fan": runFanCommand, "fans": runFanCommand, "kbd": runKeyboardCommand, "light": runLightCommand,
+		"battery": runBatteryCommand, "usb-charging": runUSBChargingCommand,
+		"scenario": runScenarioCommand, "scenarios": runScenarioCommand, "appsync": runAppSyncCommand,
+		"setup": runSetupCommand, "reload": runReloadCommand, "version": runVersionCommand, "update": runUpdateCommand,
 	}
-	run, ok := cmds[args[0]]
+	runCommand, ok := commands[args[0]]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", args[0], usage)
 		os.Exit(2)
 	}
-	if err := run(args[1:]); err != nil {
+	if err := runCommand(args[1:]); err != nil {
 		fail(err)
 	}
 }
 
 func fail(err error) {
-	var ue usageError
-	if errors.As(err, &ue) {
+	var usageErr usageError
+	if errors.As(err, &usageErr) {
 		fmt.Fprintf(os.Stderr, "acerctl: %v\n(see acerctl help)\n", err)
 		os.Exit(2)
 	}
@@ -138,180 +138,182 @@ type usageError string
 
 func (e usageError) Error() string { return string(e) }
 
-func usagef(format string, a ...interface{}) error { return usageError(fmt.Sprintf(format, a...)) }
+func newUsageError(format string, arguments ...interface{}) error {
+	return usageError(fmt.Sprintf(format, arguments...))
+}
 
 // ---- status ----------------------------------------------------------------
 
-func cmdStatus(args []string) error {
-	all := map[string]map[string]dbus.Variant{}
-	for _, iface := range []string{client.IfSystem, client.IfMode, client.IfFans, client.IfLighting, client.IfBattery, client.IfScenarios} {
-		p, err := cl.Properties(iface)
+func runStatusCommand(args []string) error {
+	propertiesByInterface := map[string]map[string]dbus.Variant{}
+	for _, interfaceName := range []string{client.IfSystem, client.IfMode, client.IfFans, client.IfLighting, client.IfBattery, client.IfScenarios} {
+		properties, err := daemonClient.Properties(interfaceName)
 		if err != nil {
 			return err
 		}
-		all[strings.TrimPrefix(iface, client.BusName+".")] = p
+		propertiesByInterface[strings.TrimPrefix(interfaceName, client.BusName+".")] = properties
 	}
-	if jsonOut {
-		return printJSON(plain(all))
+	if isJSONOutput {
+		return printJSON(plain(propertiesByInterface))
 	}
-	sys, mode, fans, light, bat, sc := all["System"], all["Mode"], all["Fans"], all["Lighting"], all["Battery"], all["Scenarios"]
-	caps := plainMap(sys["Capabilities"])
-	model := plainMap(sys["Model"])
+	system, mode, fans, light, battery, scenarios := propertiesByInterface["System"], propertiesByInterface["Mode"], propertiesByInterface["Fans"], propertiesByInterface["Lighting"], propertiesByInterface["Battery"], propertiesByInterface["Scenarios"]
+	capabilities := plainMap(system["Capabilities"])
+	model := plainMap(system["Model"])
 
-	row("Model", fmt.Sprintf("%s %s (BIOS %s), daemon %s", str(model["vendor"]), str(model["product"]), str(model["bios"]), str(sys["Version"].Value())))
-	if line := setupLine(setupItems(sys["Setup"])); line != "" {
-		row("Setup", line)
+	printRow("Model", fmt.Sprintf("%s %s (BIOS %s), daemon %s", asString(model["vendor"]), asString(model["product"]), asString(model["bios"]), asString(system["Version"].Value())))
+	if line := setupLine(setupItems(system["Setup"])); line != "" {
+		printRow("Setup", line)
 	}
-	src := "AC"
-	if str(mode["PowerSource"].Value()) == "battery" {
-		src = "battery"
+	powerSource := "AC"
+	if asString(mode["PowerSource"].Value()) == "battery" {
+		powerSource = "battery"
 	}
-	row("Power", fmt.Sprintf("%s, battery %d %%", src, num(mode["BatteryPercent"].Value())))
-	if _, ok := caps["profiles"]; ok {
-		row("Mode", profileLine(mode))
+	printRow("Power", fmt.Sprintf("%s, battery %d %%", powerSource, asNumber(mode["BatteryPercent"].Value())))
+	if _, ok := capabilities["profiles"]; ok {
+		printRow("Mode", profileLine(mode))
 		if _, ok := mode["PPD"]; ok { // absent on older daemons
-			row("PPD sync", ppdLine(mode))
+			printRow("PPD sync", ppdLine(mode))
 		}
 	}
-	if _, ok := caps["fans"]; ok {
-		row("Fans", fanLine(plainMap(fans["State"])))
+	if _, ok := capabilities["fans"]; ok {
+		printRow("Fans", fanLine(plainMap(fans["State"])))
 	}
-	if _, ok := caps["kbd_backlight"]; ok {
-		k := plainMap(light["Keyboard"])
-		on := "off"
-		if b, _ := k["on"].(bool); b {
-			on = "on"
+	if _, ok := capabilities["kbd_backlight"]; ok {
+		keyboard := plainMap(light["Keyboard"])
+		backlight := "off"
+		if isOn, _ := keyboard["on"].(bool); isOn {
+			backlight = "on"
 		}
-		row("Keyboard", fmt.Sprintf("backlight %s, timeout %s", on, timeout(k["timeout_s"])))
+		printRow("Keyboard", fmt.Sprintf("backlight %s, timeout %s", backlight, timeout(keyboard["timeout_s"])))
 	}
-	if lc, ok := caps["lighting"].(map[string]interface{}); ok {
+	if lightingCapabilities, ok := capabilities["lighting"].(map[string]interface{}); ok {
 		states := plainMap(light["Devices"])
-		for _, id := range sortedKeys(lc) {
-			row(lightLabel(id), lightLine(states[id]))
+		for _, id := range sortedKeys(lightingCapabilities) {
+			printRow(lightLabel(id), lightLine(states[id]))
 		}
 	}
-	row("Battery", batteryLine(caps, bat))
+	printRow("Battery", batteryLine(capabilities, battery))
 	// a scenario combines mode, fans and keyboard: nothing to show without them
-	_, p := caps["profiles"]
-	_, f := caps["fans"]
-	_, k := caps["kbd_backlight"]
-	if !p && !f && !k {
+	_, hasProfiles := capabilities["profiles"]
+	_, hasFans := capabilities["fans"]
+	_, hasKeyboardBacklight := capabilities["kbd_backlight"]
+	if !hasProfiles && !hasFans && !hasKeyboardBacklight {
 		return nil
 	}
-	active := str(sc["Active"].Value())
-	sync := "App Sync off"
-	if b, _ := sc["AppSync"].Value().(bool); b {
-		sync = "App Sync on"
+	active := asString(scenarios["Active"].Value())
+	appSyncText := "App Sync off"
+	if isAppSyncOn, _ := scenarios["AppSync"].Value().(bool); isAppSyncOn {
+		appSyncText = "App Sync on"
 	}
-	switch app := str(sc["ActiveApp"].Value()); {
+	switch app := asString(scenarios["ActiveApp"].Value()); {
 	case active == "":
-		row("Scenario", fmt.Sprintf("none (%s)", sync))
+		printRow("Scenario", fmt.Sprintf("none (%s)", appSyncText))
 	case app != "":
-		row("Scenario", fmt.Sprintf("%s (App Sync, for %s)", active, app))
+		printRow("Scenario", fmt.Sprintf("%s (App Sync, for %s)", active, app))
 	default:
-		row("Scenario", fmt.Sprintf("%s (applied by hand; %s)", active, sync))
+		printRow("Scenario", fmt.Sprintf("%s (applied by hand; %s)", active, appSyncText))
 	}
 	return nil
 }
 
 // ppdLine tells whether the desktop power mode follows the Acer mode.
 func ppdLine(mode map[string]dbus.Variant) string {
-	if p := str(mode["PPD"].Value()); p != "" {
-		return fmt.Sprintf("on (%s): the desktop power mode follows the mode", p)
+	if ppd := asString(mode["PPD"].Value()); ppd != "" {
+		return fmt.Sprintf("on (%s): the desktop power mode follows the mode", ppd)
 	}
 	return "off: no tuned-ppd or power-profiles-daemon on the bus, the desktop power mode does not follow"
 }
 
 func profileLine(mode map[string]dbus.Variant) string {
-	cur := str(mode["Current"].Value())
+	current := asString(mode["Current"].Value())
 	allowed, _ := mode["Allowed"].Value().([]string)
 	extras, _ := mode["Extras"].Value().([]string)
 	var parts []string
-	for _, p := range allowed {
-		if contains(extras, p) {
-			p += " (extra)"
+	for _, profile := range allowed {
+		if contains(extras, profile) {
+			profile += " (extra)"
 		}
-		parts = append(parts, p)
+		parts = append(parts, profile)
 	}
-	return fmt.Sprintf("%s (%s); allowed now: %s", cur, acerName[cur], strings.Join(parts, ", "))
+	return fmt.Sprintf("%s (%s); allowed now: %s", current, acerName[current], strings.Join(parts, ", "))
 }
 
 func fanLine(state map[string]interface{}) string {
 	var parts []string
 	for _, id := range sortedKeys(state) {
-		f, _ := state[id].(map[string]interface{})
-		m := str(f["mode"])
-		if m == "manual" {
-			m = fmt.Sprintf("manual %d %%", num(f["speed"]))
+		fan, _ := state[id].(map[string]interface{})
+		mode := asString(fan["mode"])
+		if mode == "manual" {
+			mode = fmt.Sprintf("manual %d %%", asNumber(fan["speed"]))
 		}
-		parts = append(parts, fmt.Sprintf("%s %d rpm %s", id, num(f["rpm"]), m))
+		parts = append(parts, fmt.Sprintf("%s %d rpm %s", id, asNumber(fan["rpm"]), mode))
 	}
 	return strings.Join(parts, "; ")
 }
 
-func batteryLine(caps map[string]interface{}, bat map[string]dbus.Variant) string {
-	bc, _ := caps["battery"].(map[string]interface{})
+func batteryLine(capabilities map[string]interface{}, battery map[string]dbus.Variant) string {
+	batteryCapabilities, _ := capabilities["battery"].(map[string]interface{})
 	var parts []string
-	if b, _ := bc["charge_limit"].(bool); b {
-		parts = append(parts, "limit 80 % "+onOff(bat["ChargeLimit"].Value()))
+	if hasChargeLimit, _ := batteryCapabilities["charge_limit"].(bool); hasChargeLimit {
+		parts = append(parts, "limit 80 % "+onOff(battery["ChargeLimit"].Value()))
 	}
-	if b, _ := bc["calibration"].(bool); b && bat["Calibrating"].Value() == true {
+	if hasCalibration, _ := batteryCapabilities["calibration"].(bool); hasCalibration && battery["Calibrating"].Value() == true {
 		parts = append(parts, "calibrating")
 	}
-	if _, ok := caps["usb_charging"]; ok {
-		u := num(bat["UsbCharging"].Value())
-		if u == 0 {
+	if _, ok := capabilities["usb_charging"]; ok {
+		usbChargePercent := asNumber(battery["UsbCharging"].Value())
+		if usbChargePercent == 0 {
 			parts = append(parts, "USB charging off")
 		} else {
-			parts = append(parts, fmt.Sprintf("USB charging until %d %%", u))
+			parts = append(parts, fmt.Sprintf("USB charging until %d %%", usbChargePercent))
 		}
 	}
-	h := plainMap(bat["Health"])
-	if _, ok := h["health_pct"]; ok {
-		parts = append(parts, fmt.Sprintf("health %d %%, %d cycles", num(h["health_pct"]), num(h["cycles"])))
+	health := plainMap(battery["Health"])
+	if _, ok := health["health_pct"]; ok {
+		parts = append(parts, fmt.Sprintf("health %d %%, %d cycles", asNumber(health["health_pct"]), asNumber(health["cycles"])))
 	}
-	if t, ok := h["temp"].(float64); ok {
-		parts = append(parts, fmt.Sprintf("%.1f °C", t))
+	if temperature, ok := health["temp"].(float64); ok {
+		parts = append(parts, fmt.Sprintf("%.1f °C", temperature))
 	}
 	return strings.Join(parts, "; ")
 }
 
 // hasCap reports whether the daemon lists name in System.Capabilities.
-func hasCap(name string) (bool, error) {
-	v, err := cl.Property(client.IfSystem, "Capabilities")
+func hasCapability(name string) (bool, error) {
+	capabilities, err := daemonClient.Property(client.IfSystem, "Capabilities")
 	if err != nil {
 		return false, err
 	}
-	_, ok := plainMap(v)[name]
+	_, ok := plainMap(capabilities)[name]
 	return ok, nil
 }
 
-func cmdCaps(args []string) error {
-	v, err := cl.Property(client.IfSystem, "Capabilities")
+func runCapabilitiesCommand(args []string) error {
+	property, err := daemonClient.Property(client.IfSystem, "Capabilities")
 	if err != nil {
 		return err
 	}
-	if jsonOut {
-		return printJSON(plain(v))
+	if isJSONOutput {
+		return printJSON(plain(property))
 	}
-	caps := plainMap(v)
-	for _, k := range sortedKeys(caps) {
-		row(k, compact(caps[k]))
+	capabilities := plainMap(property)
+	for _, name := range sortedKeys(capabilities) {
+		printRow(name, compact(capabilities[name]))
 	}
 	return nil
 }
 
-func cmdVersion(args []string) error {
-	v, err := cl.Property(client.IfSystem, "Version")
+func runVersionCommand(args []string) error {
+	version, err := daemonClient.Property(client.IfSystem, "Version")
 	if err != nil {
 		return err
 	}
-	fmt.Println("daemon", str(v.Value()))
+	fmt.Println("daemon", asString(version.Value()))
 	return nil
 }
 
-func cmdReload(args []string) error {
-	return cl.Call(client.IfSystem, "Reload", nil)
+func runReloadCommand(args []string) error {
+	return daemonClient.Call(client.IfSystem, "Reload", nil)
 }
 
 // ---- setup -----------------------------------------------------------------
@@ -360,45 +362,45 @@ func setupText(id, state, detail string) string {
 // setupFresh reads System.Setup; when it lists something to do, acerd first
 // re-reads it (RefreshSetup), as the system may have changed since it started
 // (DKMS builds the modules once the kernel headers are installed).
-func setupFresh() ([]map[string]string, error) {
-	v, err := cl.Property(client.IfSystem, "Setup")
+func readFreshSetup() ([]map[string]string, error) {
+	property, err := daemonClient.Property(client.IfSystem, "Setup")
 	if err != nil {
 		return nil, err
 	}
-	items := setupItems(v)
-	pending := false
-	for _, it := range items {
-		pending = pending || it["state"] == "needed" || it["state"] == "ask" || it["state"] == "manual"
+	items := setupItems(property)
+	isPending := false
+	for _, item := range items {
+		isPending = isPending || item["state"] == "needed" || item["state"] == "ask" || item["state"] == "manual"
 	}
-	if !pending || cl.Call(client.IfSystem, "RefreshSetup", nil) != nil { // an older acerd lacks it
+	if !isPending || daemonClient.Call(client.IfSystem, "RefreshSetup", nil) != nil { // an older acerd lacks it
 		return items, nil
 	}
-	if v, err = cl.Property(client.IfSystem, "Setup"); err != nil {
+	if property, err = daemonClient.Property(client.IfSystem, "Setup"); err != nil {
 		return nil, err
 	}
-	return setupItems(v), nil
+	return setupItems(property), nil
 }
 
 // setupItems turns the System.Setup property into id/state/detail maps.
-func setupItems(v dbus.Variant) []map[string]string {
+func setupItems(property dbus.Variant) []map[string]string {
 	items := []map[string]string{}
-	list, _ := plain(v).([]interface{})
-	for _, x := range list {
-		m := plainMap(x)
-		items = append(items, map[string]string{"id": str(m["id"]), "state": str(m["state"]), "detail": str(m["detail"])})
+	list, _ := plain(property).([]interface{})
+	for _, element := range list {
+		setupItem := plainMap(element)
+		items = append(items, map[string]string{"id": asString(setupItem["id"]), "state": asString(setupItem["state"]), "detail": asString(setupItem["detail"])})
 	}
 	return items
 }
 
 // setupLine is the status row: what is left to do, or the restart that finishes it.
 func setupLine(items []map[string]string) string {
-	todo, reboot := 0, false
-	for _, it := range items {
-		switch it["state"] {
+	todo, needsReboot := 0, false
+	for _, item := range items {
+		switch item["state"] {
 		case "needed", "manual":
 			todo++
 		case "reboot":
-			reboot = true
+			needsReboot = true
 		}
 	}
 	switch {
@@ -406,47 +408,47 @@ func setupLine(items []map[string]string) string {
 		return "1 step left: acerctl setup"
 	case todo > 1:
 		return fmt.Sprintf("%d steps left: acerctl setup", todo)
-	case reboot:
+	case needsReboot:
 		return "restart to finish the setup"
 	}
 	return ""
 }
 
-func cmdSetup(args []string) error {
+func runSetupCommand(args []string) error {
 	if len(args) > 0 && args[0] == "apply" {
-		return setupApply(args[1:])
+		return applySetup(args[1:])
 	}
 	if len(args) > 0 {
-		return usagef("setup takes apply [id...]")
+		return newUsageError("setup takes apply [id...]")
 	}
-	items, err := setupFresh()
+	items, err := readFreshSetup()
 	if err != nil {
 		return err
 	}
-	if jsonOut {
+	if isJSONOutput {
 		return printJSON(items)
 	}
 	if len(items) == 0 {
 		fmt.Println("nothing to do: everything the firmware offers is set up")
 		return nil
 	}
-	needed, ask := false, false
-	for i, it := range items {
+	isNeeded, shouldAsk := false, false
+	for i, item := range items {
 		if i > 0 {
 			fmt.Println()
 		}
-		name := setupNames[it["id"]]
+		name := setupNames[item["id"]]
 		if name == "" {
-			name = it["id"]
+			name = item["id"]
 		}
-		fmt.Printf("%s (%s): %s\n  %s\n", name, it["id"], it["state"], setupText(it["id"], it["state"], it["detail"]))
-		needed = needed || it["state"] == "needed"
-		ask = ask || it["state"] == "ask"
+		fmt.Printf("%s (%s): %s\n  %s\n", name, item["id"], item["state"], setupText(item["id"], item["state"], item["detail"]))
+		isNeeded = isNeeded || item["state"] == "needed"
+		shouldAsk = shouldAsk || item["state"] == "ask"
 	}
-	if needed {
+	if isNeeded {
 		fmt.Println("\nacerctl setup apply makes the changes marked needed, with one administrator password; they take effect after a restart.")
 	}
-	if ask {
+	if shouldAsk {
 		fmt.Println("\nThe ones marked ask are only made when named: acerctl setup apply <id>.")
 	}
 	return nil
@@ -455,28 +457,28 @@ func cmdSetup(args []string) error {
 // setupApply calls ApplySetup with the given ids, or every item in the
 // "needed" state (an "ask" one only when named), and shows the code the
 // firmware's enrollment screen asks for.
-func setupApply(ids []string) error {
-	var ask []string
+func applySetup(ids []string) error {
+	var askedIDs []string
 	if len(ids) == 0 {
-		items, err := setupFresh()
+		items, err := readFreshSetup()
 		if err != nil {
 			return err
 		}
-		reboot := false
-		for _, it := range items {
-			switch it["state"] {
+		needsReboot := false
+		for _, item := range items {
+			switch item["state"] {
 			case "needed":
-				ids = append(ids, it["id"])
+				ids = append(ids, item["id"])
 			case "ask":
-				ask = append(ask, it["id"])
+				askedIDs = append(askedIDs, item["id"])
 			case "reboot":
-				reboot = true
+				needsReboot = true
 			}
 		}
 		if len(ids) == 0 {
-			if len(ask) > 0 {
-				fmt.Printf("nothing applied: %s only when named (acerctl setup lists why: acerctl setup apply %s)\n", strings.Join(ask, ", "), strings.Join(ask, " "))
-			} else if reboot {
+			if len(askedIDs) > 0 {
+				fmt.Printf("nothing applied: %s only when named (acerctl setup lists why: acerctl setup apply %s)\n", strings.Join(askedIDs, ", "), strings.Join(askedIDs, " "))
+			} else if needsReboot {
 				fmt.Println("nothing to apply: restart to finish what was applied (systemctl reboot)")
 			} else {
 				fmt.Println("nothing to apply (acerctl setup lists what is left)")
@@ -485,15 +487,15 @@ func setupApply(ids []string) error {
 		}
 	}
 	var code string
-	if err := cl.Call(client.IfSystem, "ApplySetup", []interface{}{&code}, ids); err != nil {
+	if err := daemonClient.Call(client.IfSystem, "ApplySetup", []interface{}{&code}, ids); err != nil {
 		return err
 	}
-	if jsonOut {
+	if isJSONOutput {
 		return printJSON(map[string]interface{}{"applied": ids, "code": code})
 	}
 	fmt.Printf("applied: %s. Restart to finish (systemctl reboot).\n", strings.Join(ids, ", "))
-	if len(ask) > 0 {
-		fmt.Printf("not applied: %s, only when named (acerctl setup lists why).\n", strings.Join(ask, ", "))
+	if len(askedIDs) > 0 {
+		fmt.Printf("not applied: %s, only when named (acerctl setup lists why).\n", strings.Join(askedIDs, ", "))
 	}
 	if code != "" {
 		fmt.Printf("\nCode for the blue screen: %s\n", code)
@@ -506,16 +508,16 @@ func setupApply(ids []string) error {
 
 // ---- mode ------------------------------------------------------------------
 
-func cmdMode(args []string) error {
+func runModeCommand(args []string) error {
 	if len(args) == 0 {
-		mode, err := cl.Properties(client.IfMode)
+		mode, err := daemonClient.Properties(client.IfMode)
 		if err != nil {
 			return err
 		}
-		if jsonOut {
+		if isJSONOutput {
 			return printJSON(plain(mode))
 		}
-		if ok, err := hasCap("profiles"); err != nil {
+		if ok, err := hasCapability("profiles"); err != nil {
 			return err
 		} else if !ok {
 			fmt.Println("no thermal profiles: the firmware exposes none on this machine")
@@ -526,19 +528,19 @@ func cmdMode(args []string) error {
 	}
 	if args[0] == "cycle" {
 		var next string
-		if err := cl.Call(client.IfMode, "Cycle", []interface{}{&next}); err != nil {
+		if err := daemonClient.Call(client.IfMode, "Cycle", []interface{}{&next}); err != nil {
 			return err
 		}
 		fmt.Printf("%s (%s)\n", next, acerName[next])
 		return nil
 	}
-	p := map[string]string{"eco": "low-power", "turbo": "performance"}[strings.ToLower(args[0])]
-	if p == "" {
-		p = strings.ToLower(args[0])
+	profile := map[string]string{"eco": "low-power", "turbo": "performance"}[strings.ToLower(args[0])]
+	if profile == "" {
+		profile = strings.ToLower(args[0])
 	}
-	err := cl.Call(client.IfMode, "Set", nil, p)
-	var ce *client.Error
-	if p == "performance" && errors.As(err, &ce) && ce.Kind == "NotSupported" {
+	err := daemonClient.Call(client.IfMode, "Set", nil, profile)
+	var clientError *client.Error
+	if profile == "performance" && errors.As(err, &clientError) && clientError.Kind == "NotSupported" {
 		return fmt.Errorf("%w (performance is Acer's Turbo; Acer's Performance mode is balanced-performance)", err)
 	}
 	return err
@@ -546,99 +548,99 @@ func cmdMode(args []string) error {
 
 // ---- fans ------------------------------------------------------------------
 
-func cmdFan(args []string) error {
+func runFanCommand(args []string) error {
 	if len(args) == 0 {
-		v, err := cl.Property(client.IfFans, "State")
+		state, err := daemonClient.Property(client.IfFans, "State")
 		if err != nil {
 			return err
 		}
-		if jsonOut {
-			return printJSON(plain(v))
+		if isJSONOutput {
+			return printJSON(plain(state))
 		}
-		if ok, err := hasCap("fans"); err != nil {
+		if ok, err := hasCapability("fans"); err != nil {
 			return err
 		} else if !ok {
 			fmt.Println("no fan control: the firmware exposes none on this machine")
 			return nil
 		}
-		fmt.Println(fanLine(plainMap(v)))
+		fmt.Println(fanLine(plainMap(state)))
 		return nil
 	}
 	if len(args) != 2 {
-		return usagef("fan <cpu|gpu|all> auto|max|<percent>")
+		return newUsageError("fan <cpu|gpu|all> auto|max|<percent>")
 	}
-	id, what := args[0], strings.TrimSuffix(args[1], "%")
-	if what == "auto" || what == "max" || what == "manual" {
-		return cl.Call(client.IfFans, "SetMode", nil, id, what)
+	id, setting := args[0], strings.TrimSuffix(args[1], "%")
+	if setting == "auto" || setting == "max" || setting == "manual" {
+		return daemonClient.Call(client.IfFans, "SetMode", nil, id, setting)
 	}
-	pct, err := strconv.ParseUint(what, 10, 32)
+	percent, err := strconv.ParseUint(setting, 10, 32)
 	if err != nil {
-		return usagef("fan speed must be auto, max or a percentage, not %q", args[1])
+		return newUsageError("fan speed must be auto, max or a percentage, not %q", args[1])
 	}
-	return cl.Call(client.IfFans, "SetSpeed", nil, id, uint32(pct))
+	return daemonClient.Call(client.IfFans, "SetSpeed", nil, id, uint32(percent))
 }
 
 // ---- keyboard, battery, USB ------------------------------------------------
 
-func cmdKbd(args []string) error {
+func runKeyboardCommand(args []string) error {
 	if len(args) == 0 {
-		v, err := cl.Property(client.IfLighting, "Keyboard")
+		property, err := daemonClient.Property(client.IfLighting, "Keyboard")
 		if err != nil {
 			return err
 		}
-		if jsonOut {
-			return printJSON(plain(v))
+		if isJSONOutput {
+			return printJSON(plain(property))
 		}
-		if ok, err := hasCap("kbd_backlight"); err != nil {
+		if ok, err := hasCapability("kbd_backlight"); err != nil {
 			return err
 		} else if !ok {
 			fmt.Println("no keyboard backlight control: the firmware exposes none on this machine")
 			return nil
 		}
-		k := plainMap(v)
-		fmt.Printf("backlight %s, timeout %s\n", onOff(k["on"]), timeout(k["timeout_s"]))
+		keyboard := plainMap(property)
+		fmt.Printf("backlight %s, timeout %s\n", onOff(keyboard["on"]), timeout(keyboard["timeout_s"]))
 		return nil
 	}
 	if len(args) != 2 || args[0] != "timeout" {
-		return usagef("kbd timeout <seconds>")
+		return newUsageError("kbd timeout <seconds>")
 	}
-	s, err := strconv.ParseUint(strings.TrimSuffix(args[1], "s"), 10, 32)
+	timeoutSeconds, err := strconv.ParseUint(strings.TrimSuffix(args[1], "s"), 10, 32)
 	if err != nil {
-		return usagef("timeout must be a number of seconds, not %q", args[1])
+		return newUsageError("timeout must be a number of seconds, not %q", args[1])
 	}
-	return cl.Call(client.IfLighting, "SetKeyboardTimeout", nil, uint32(s))
+	return daemonClient.Call(client.IfLighting, "SetKeyboardTimeout", nil, uint32(timeoutSeconds))
 }
 
 // ---- lighting --------------------------------------------------------------
 
-func cmdLight(args []string) error {
+func runLightCommand(args []string) error {
 	if len(args) == 0 {
-		v, err := cl.Property(client.IfLighting, "Devices")
+		devices, err := daemonClient.Property(client.IfLighting, "Devices")
 		if err != nil {
 			return err
 		}
-		if jsonOut {
-			return printJSON(plain(v))
+		if isJSONOutput {
+			return printJSON(plain(devices))
 		}
-		c, err := cl.Property(client.IfSystem, "Capabilities")
+		capabilitiesProperty, err := daemonClient.Property(client.IfSystem, "Capabilities")
 		if err != nil {
 			return err
 		}
-		lc, ok := plainMap(c)["lighting"].(map[string]interface{})
+		lightingCapabilities, ok := plainMap(capabilitiesProperty)["lighting"].(map[string]interface{})
 		if !ok {
 			fmt.Println("no RGB lighting: the firmware exposes none on this machine")
 			return nil
 		}
-		states := plainMap(v)
-		for _, id := range sortedKeys(lc) {
-			dc, _ := lc[id].(map[string]interface{})
-			row(id, lightLine(states[id]))
-			fmt.Printf("%-10s effects %s\n", "", compact(dc["effects"]))
+		states := plainMap(devices)
+		for _, id := range sortedKeys(lightingCapabilities) {
+			deviceCapabilities, _ := lightingCapabilities[id].(map[string]interface{})
+			printRow(id, lightLine(states[id]))
+			fmt.Printf("%-10s effects %s\n", "", compact(deviceCapabilities["effects"]))
 		}
 		return nil
 	}
 	if strings.HasPrefix(args[0], "-") {
-		return usagef("light <device> [effect] [options]")
+		return newUsageError("light <device> [effect] [options]")
 	}
 	id, rest := args[0], args[1:]
 	fields := map[string]dbus.Variant{}
@@ -646,41 +648,41 @@ func cmdLight(args []string) error {
 		fields["effect"] = dbus.MakeVariant(rest[0])
 		rest = rest[1:]
 	}
-	fs := flag.NewFlagSet("light", flag.ContinueOnError)
-	color := fs.String("color", "", "#rrggbb, or one per zone separated by commas")
-	speed := fs.Uint("speed", 0, "effect speed (range in caps)")
-	bright := fs.Uint("brightness", 0, "brightness in percent")
-	dir := fs.String("direction", "", "left or right")
-	if err := fs.Parse(rest); err != nil {
+	flagSet := flag.NewFlagSet("light", flag.ContinueOnError)
+	color := flagSet.String("color", "", "#rrggbb, or one per zone separated by commas")
+	speed := flagSet.Uint("speed", 0, "effect speed (range in caps)")
+	brightness := flagSet.Uint("brightness", 0, "brightness in percent")
+	dir := flagSet.String("direction", "", "left or right")
+	if err := flagSet.Parse(rest); err != nil {
 		return usageError(err.Error())
 	}
-	if fs.NArg() > 0 {
-		return usagef("unexpected %q", fs.Arg(0))
+	if flagSet.NArg() > 0 {
+		return newUsageError("unexpected %q", flagSet.Arg(0))
 	}
-	fs.Visit(func(f *flag.Flag) {
-		switch f.Name {
+	flagSet.Visit(func(visitedFlag *flag.Flag) {
+		switch visitedFlag.Name {
 		case "color":
 			fields["colors"] = dbus.MakeVariant(strings.Split(*color, ","))
 		case "speed":
 			fields["speed"] = dbus.MakeVariant(uint32(*speed))
 		case "brightness":
-			fields["brightness"] = dbus.MakeVariant(uint32(*bright))
+			fields["brightness"] = dbus.MakeVariant(uint32(*brightness))
 		case "direction":
 			fields["direction"] = dbus.MakeVariant(*dir)
 		}
 	})
 	if len(fields) == 0 {
-		v, err := cl.Property(client.IfLighting, "Devices")
+		devices, err := daemonClient.Property(client.IfLighting, "Devices")
 		if err != nil {
 			return err
 		}
-		if jsonOut {
-			return printJSON(plain(plainMap(v)[id]))
+		if isJSONOutput {
+			return printJSON(plain(plainMap(devices)[id]))
 		}
-		fmt.Println(lightLine(plainMap(v)[id]))
+		fmt.Println(lightLine(plainMap(devices)[id]))
 		return nil
 	}
-	return cl.Call(client.IfLighting, "SetLight", nil, id, fields)
+	return daemonClient.Call(client.IfLighting, "SetLight", nil, id, fields)
 }
 
 func lightLabel(id string) string {
@@ -695,48 +697,48 @@ func lightLabel(id string) string {
 
 // lightLine is one device's state; nil when the daemon does not know it yet
 // (a USB keyboard nothing was applied to).
-func lightLine(v interface{}) string {
-	st, ok := v.(map[string]interface{})
+func lightLine(value interface{}) string {
+	state, ok := value.(map[string]interface{})
 	if !ok {
 		return "unknown (not set since the daemon started using it)"
 	}
-	parts := []string{str(st["effect"])}
-	if c, ok := st["colors"].([]string); ok {
-		parts[0] += " " + strings.Join(c, " ")
+	parts := []string{asString(state["effect"])}
+	if colors, ok := state["colors"].([]string); ok {
+		parts[0] += " " + strings.Join(colors, " ")
 	}
-	if st["speed"] != nil {
-		parts = append(parts, fmt.Sprintf("speed %d", num(st["speed"])))
+	if state["speed"] != nil {
+		parts = append(parts, fmt.Sprintf("speed %d", asNumber(state["speed"])))
 	}
-	if d := str(st["direction"]); d != "" {
-		parts = append(parts, d)
+	if direction := asString(state["direction"]); direction != "" {
+		parts = append(parts, direction)
 	}
-	parts = append(parts, fmt.Sprintf("%d %%", num(st["brightness"])))
+	parts = append(parts, fmt.Sprintf("%d %%", asNumber(state["brightness"])))
 	line := strings.Join(parts, ", ")
-	if b, _ := st["readback"].(bool); !b {
+	if isReadback, _ := state["readback"].(bool); !isReadback {
 		line += " (last applied)"
 	}
 	return line
 }
 
-func cmdBattery(args []string) error {
+func runBatteryCommand(args []string) error {
 	if len(args) == 0 {
-		bat, err := cl.Properties(client.IfBattery)
+		battery, err := daemonClient.Properties(client.IfBattery)
 		if err != nil {
 			return err
 		}
-		if jsonOut {
-			return printJSON(plain(bat))
+		if isJSONOutput {
+			return printJSON(plain(battery))
 		}
-		caps, err := cl.Property(client.IfSystem, "Capabilities")
+		capabilitiesProperty, err := daemonClient.Property(client.IfSystem, "Capabilities")
 		if err != nil {
 			return err
 		}
-		fmt.Println(batteryLine(plainMap(caps), bat))
-		h := plainMap(bat["Health"])
-		if _, ok := h["design"]; ok {
-			fmt.Printf("capacity %.1f of %.1f Wh, %s", float64(num(h["full"]))/1e6, float64(num(h["design"]))/1e6, str(h["status"]))
-			if v := num(h["voltage"]); v > 0 {
-				fmt.Printf(", %.2f V, %d mA", float64(v)/1000, h["current"])
+		fmt.Println(batteryLine(plainMap(capabilitiesProperty), battery))
+		health := plainMap(battery["Health"])
+		if _, ok := health["design"]; ok {
+			fmt.Printf("capacity %.1f of %.1f Wh, %s", float64(asNumber(health["full"]))/1e6, float64(asNumber(health["design"]))/1e6, asString(health["status"]))
+			if voltage := asNumber(health["voltage"]); voltage > 0 {
+				fmt.Printf(", %.2f V, %d mA", float64(voltage)/1000, health["current"])
 			}
 			fmt.Println()
 		}
@@ -744,279 +746,279 @@ func cmdBattery(args []string) error {
 	}
 	switch {
 	case len(args) == 2 && args[0] == "limit" && (args[1] == "on" || args[1] == "off"):
-		return cl.Call(client.IfBattery, "SetChargeLimit", nil, args[1] == "on")
+		return daemonClient.Call(client.IfBattery, "SetChargeLimit", nil, args[1] == "on")
 	case len(args) == 2 && args[0] == "calibrate" && args[1] == "start":
-		return cl.Call(client.IfBattery, "StartCalibration", nil)
+		return daemonClient.Call(client.IfBattery, "StartCalibration", nil)
 	case len(args) == 2 && args[0] == "calibrate" && args[1] == "stop":
-		return cl.Call(client.IfBattery, "StopCalibration", nil)
+		return daemonClient.Call(client.IfBattery, "StopCalibration", nil)
 	}
-	return usagef("battery [limit on|off | calibrate start|stop]")
+	return newUsageError("battery [limit on|off | calibrate start|stop]")
 }
 
-func cmdUSB(args []string) error {
+func runUSBChargingCommand(args []string) error {
 	if len(args) != 1 {
-		return usagef("usb-charging <percent> (0 = off)")
+		return newUsageError("usb-charging <percent> (0 = off)")
 	}
-	a := strings.TrimSuffix(args[0], "%")
-	if a == "off" {
-		a = "0"
+	value := strings.TrimSuffix(args[0], "%")
+	if value == "off" {
+		value = "0"
 	}
-	p, err := strconv.ParseUint(a, 10, 32)
+	percent, err := strconv.ParseUint(value, 10, 32)
 	if err != nil {
-		return usagef("usb-charging takes a percentage or off, not %q", args[0])
+		return newUsageError("usb-charging takes a percentage or off, not %q", args[0])
 	}
-	return cl.Call(client.IfBattery, "SetUsbCharging", nil, uint32(p))
+	return daemonClient.Call(client.IfBattery, "SetUsbCharging", nil, uint32(percent))
 }
 
 // ---- scenarios -------------------------------------------------------------
 
-func cmdScenario(args []string) error {
+func runScenarioCommand(args []string) error {
 	if len(args) == 0 || args[0] == "list" {
-		return scenarioList()
+		return listScenarios()
 	}
 	switch args[0] {
 	case "off", "deactivate":
-		return cl.Call(client.IfScenarios, "Deactivate", nil)
+		return daemonClient.Call(client.IfScenarios, "Deactivate", nil)
 	case "apply", "delete":
 		if len(args) != 2 {
-			return usagef("scenario %s <name>", args[0])
+			return newUsageError("scenario %s <name>", args[0])
 		}
-		return cl.Call(client.IfScenarios, map[string]string{"apply": "Apply", "delete": "Delete"}[args[0]], nil, args[1])
+		return daemonClient.Call(client.IfScenarios, map[string]string{"apply": "Apply", "delete": "Delete"}[args[0]], nil, args[1])
 	case "save":
-		return scenarioSave(args[1:])
+		return saveScenario(args[1:])
 	}
-	return usagef("unknown scenario command %q", args[0])
+	return newUsageError("unknown scenario command %q", args[0])
 }
 
-func scenarioList() error {
-	p, err := cl.Properties(client.IfScenarios)
+func listScenarios() error {
+	properties, err := daemonClient.Properties(client.IfScenarios)
 	if err != nil {
 		return err
 	}
-	if jsonOut {
-		return printJSON(plain(p))
+	if isJSONOutput {
+		return printJSON(plain(properties))
 	}
-	list, _ := plain(p["List"]).([]interface{})
-	active := str(p["Active"].Value())
-	if len(list) == 0 {
+	scenarios, _ := plain(properties["List"]).([]interface{})
+	active := asString(properties["Active"].Value())
+	if len(scenarios) == 0 {
 		fmt.Println("no scenarios (create one with: acerctl scenario save <name> --from-current)")
 	}
-	for _, x := range list {
-		sc, _ := x.(map[string]interface{})
-		name := str(sc["name"])
+	for _, element := range scenarios {
+		scenario, _ := element.(map[string]interface{})
+		name := asString(scenario["name"])
 		mark := " "
 		if name == active {
 			mark = "*"
 		}
 		var parts []string
-		if m := str(sc["mode_ac"]); m != "" {
-			parts = append(parts, "AC "+m)
+		if profile := asString(scenario["mode_ac"]); profile != "" {
+			parts = append(parts, "AC "+profile)
 		}
-		if m := str(sc["mode_battery"]); m != "" {
-			parts = append(parts, "battery "+m)
+		if profile := asString(scenario["mode_battery"]); profile != "" {
+			parts = append(parts, "battery "+profile)
 		}
-		if f, ok := sc["fans"].(map[string]interface{}); ok {
-			for _, id := range sortedKeys(f) {
-				fm, _ := f[id].(map[string]interface{})
-				m := str(fm["mode"])
-				if m == "manual" {
-					m = fmt.Sprintf("%d %%", num(fm["speed"]))
+		if fans, ok := scenario["fans"].(map[string]interface{}); ok {
+			for _, id := range sortedKeys(fans) {
+				fanSetting, _ := fans[id].(map[string]interface{})
+				mode := asString(fanSetting["mode"])
+				if mode == "manual" {
+					mode = fmt.Sprintf("%d %%", asNumber(fanSetting["speed"]))
 				}
-				parts = append(parts, "fan "+id+" "+m)
+				parts = append(parts, "fan "+id+" "+mode)
 			}
 		}
-		if t, ok := sc["kbd_timeout_s"]; ok {
-			parts = append(parts, "kbd "+timeout(t))
+		if keyboardTimeout, ok := scenario["kbd_timeout_s"]; ok {
+			parts = append(parts, "kbd "+timeout(keyboardTimeout))
 		}
-		if apps, ok := sc["apps"].([]string); ok && len(apps) > 0 {
+		if apps, ok := scenario["apps"].([]string); ok && len(apps) > 0 {
 			parts = append(parts, "apps "+strings.Join(apps, ","))
 		}
 		fmt.Printf("%s %-16s %s\n", mark, name, strings.Join(parts, "; "))
 	}
-	if b, _ := p["AppSync"].Value().(bool); !b && len(list) > 0 {
+	if isAppSyncOn, _ := properties["AppSync"].Value().(bool); !isAppSyncOn && len(scenarios) > 0 {
 		fmt.Println("(App Sync is off)")
 	}
 	return nil
 }
 
-type multi []string
+type multiFlag []string
 
-func (m *multi) String() string     { return strings.Join(*m, ",") }
-func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
+func (mf *multiFlag) String() string         { return strings.Join(*mf, ",") }
+func (mf *multiFlag) Set(value string) error { *mf = append(*mf, value); return nil }
 
-func scenarioSave(args []string) error {
+func saveScenario(args []string) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return usagef("scenario save <name> [options]")
+		return newUsageError("scenario save <name> [options]")
 	}
 	name := args[0]
-	fs := flag.NewFlagSet("scenario save", flag.ContinueOnError)
-	fromCurrent := fs.Bool("from-current", false, "start from the current profile, fans and keyboard timeout")
-	modeAC := fs.String("mode-ac", "", "profile on AC")
-	modeBat := fs.String("mode-battery", "", "profile on battery")
-	kbd := fs.Int("kbd-timeout", -1, "keyboard backlight timeout in seconds")
-	var fans, apps multi
-	fs.Var(&fans, "fan", "id=auto|max|PERCENT (repeatable; id may be all)")
-	fs.Var(&apps, "app", "executable that triggers the scenario (repeatable)")
-	if err := fs.Parse(args[1:]); err != nil {
+	flagSet := flag.NewFlagSet("scenario save", flag.ContinueOnError)
+	useCurrent := flagSet.Bool("from-current", false, "start from the current profile, fans and keyboard timeout")
+	modeAC := flagSet.String("mode-ac", "", "profile on AC")
+	modeBattery := flagSet.String("mode-battery", "", "profile on battery")
+	keyboardTimeout := flagSet.Int("kbd-timeout", -1, "keyboard backlight timeout in seconds")
+	var fans, apps multiFlag
+	flagSet.Var(&fans, "fan", "id=auto|max|PERCENT (repeatable; id may be all)")
+	flagSet.Var(&apps, "app", "executable that triggers the scenario (repeatable)")
+	if err := flagSet.Parse(args[1:]); err != nil {
 		return usageError(err.Error())
 	}
-	if fs.NArg() > 0 {
-		return usagef("unexpected %q", fs.Arg(0))
+	if flagSet.NArg() > 0 {
+		return newUsageError("unexpected %q", flagSet.Arg(0))
 	}
 
-	sc := map[string]dbus.Variant{"name": dbus.MakeVariant(name)}
-	fanSet := map[string]map[string]dbus.Variant{}
-	if *fromCurrent {
-		mode, err := cl.Properties(client.IfMode)
+	scenario := map[string]dbus.Variant{"name": dbus.MakeVariant(name)}
+	fanSettings := map[string]map[string]dbus.Variant{}
+	if *useCurrent {
+		mode, err := daemonClient.Properties(client.IfMode)
 		if err != nil {
 			return err
 		}
 		key := "mode_ac"
-		if str(mode["PowerSource"].Value()) == "battery" {
+		if asString(mode["PowerSource"].Value()) == "battery" {
 			key = "mode_battery"
 		}
-		sc[key] = mode["Current"]
-		if st, err := cl.Property(client.IfFans, "State"); err == nil {
-			for id, f := range plainMap(st) {
-				fm, _ := f.(map[string]interface{})
-				m := map[string]dbus.Variant{"mode": dbus.MakeVariant(str(fm["mode"]))}
-				if str(fm["mode"]) == "manual" {
-					m["speed"] = dbus.MakeVariant(uint32(num(fm["speed"])))
+		scenario[key] = mode["Current"]
+		if state, err := daemonClient.Property(client.IfFans, "State"); err == nil {
+			for id, fan := range plainMap(state) {
+				fanState, _ := fan.(map[string]interface{})
+				setting := map[string]dbus.Variant{"mode": dbus.MakeVariant(asString(fanState["mode"]))}
+				if asString(fanState["mode"]) == "manual" {
+					setting["speed"] = dbus.MakeVariant(uint32(asNumber(fanState["speed"])))
 				}
-				fanSet[id] = m
+				fanSettings[id] = setting
 			}
 		}
-		if k, err := cl.Property(client.IfLighting, "Keyboard"); err == nil {
-			if t, ok := plainMap(k)["timeout_s"]; ok {
-				sc["kbd_timeout_s"] = dbus.MakeVariant(uint32(num(t)))
+		if keyboard, err := daemonClient.Property(client.IfLighting, "Keyboard"); err == nil {
+			if timeoutSeconds, ok := plainMap(keyboard)["timeout_s"]; ok {
+				scenario["kbd_timeout_s"] = dbus.MakeVariant(uint32(asNumber(timeoutSeconds)))
 			}
 		}
 	}
 	if *modeAC != "" {
-		sc["mode_ac"] = dbus.MakeVariant(*modeAC)
+		scenario["mode_ac"] = dbus.MakeVariant(*modeAC)
 	}
-	if *modeBat != "" {
-		sc["mode_battery"] = dbus.MakeVariant(*modeBat)
+	if *modeBattery != "" {
+		scenario["mode_battery"] = dbus.MakeVariant(*modeBattery)
 	}
-	if *kbd >= 0 {
-		sc["kbd_timeout_s"] = dbus.MakeVariant(uint32(*kbd))
+	if *keyboardTimeout >= 0 {
+		scenario["kbd_timeout_s"] = dbus.MakeVariant(uint32(*keyboardTimeout))
 	}
-	for _, f := range fans {
-		id, v, ok := strings.Cut(f, "=")
+	for _, fanArgument := range fans {
+		id, value, ok := strings.Cut(fanArgument, "=")
 		if !ok {
-			return usagef("--fan takes id=auto|max|PERCENT, not %q", f)
+			return newUsageError("--fan takes id=auto|max|PERCENT, not %q", fanArgument)
 		}
-		m := map[string]dbus.Variant{}
-		switch v = strings.TrimSuffix(v, "%"); v {
+		setting := map[string]dbus.Variant{}
+		switch value = strings.TrimSuffix(value, "%"); value {
 		case "auto", "max":
-			m["mode"] = dbus.MakeVariant(v)
+			setting["mode"] = dbus.MakeVariant(value)
 		default:
-			p, err := strconv.ParseUint(v, 10, 32)
+			percent, err := strconv.ParseUint(value, 10, 32)
 			if err != nil {
-				return usagef("--fan %s: speed must be auto, max or a percentage", f)
+				return newUsageError("--fan %s: speed must be auto, max or a percentage", fanArgument)
 			}
-			m["mode"] = dbus.MakeVariant("manual")
-			m["speed"] = dbus.MakeVariant(uint32(p))
+			setting["mode"] = dbus.MakeVariant("manual")
+			setting["speed"] = dbus.MakeVariant(uint32(percent))
 		}
 		ids := []string{id}
 		if id == "all" {
-			st, err := cl.Property(client.IfFans, "State")
+			state, err := daemonClient.Property(client.IfFans, "State")
 			if err != nil {
 				return err
 			}
-			ids = sortedKeys(plainMap(st))
+			ids = sortedKeys(plainMap(state))
 		}
-		for _, x := range ids {
-			fanSet[x] = m
+		for _, fanID := range ids {
+			fanSettings[fanID] = setting
 		}
 	}
-	if len(fanSet) > 0 {
-		sc["fans"] = dbus.MakeVariant(fanSet)
+	if len(fanSettings) > 0 {
+		scenario["fans"] = dbus.MakeVariant(fanSettings)
 	}
 	if len(apps) > 0 {
-		sc["apps"] = dbus.MakeVariant([]string(apps))
+		scenario["apps"] = dbus.MakeVariant([]string(apps))
 	}
-	if len(sc) == 1 {
-		return usagef("an empty scenario does nothing; pass --from-current or some options")
+	if len(scenario) == 1 {
+		return newUsageError("an empty scenario does nothing; pass --from-current or some options")
 	}
-	return cl.Call(client.IfScenarios, "Save", nil, sc)
+	return daemonClient.Call(client.IfScenarios, "Save", nil, scenario)
 }
 
-func cmdAppSync(args []string) error {
+func runAppSyncCommand(args []string) error {
 	if len(args) == 0 {
-		v, err := cl.Property(client.IfScenarios, "AppSync")
+		property, err := daemonClient.Property(client.IfScenarios, "AppSync")
 		if err != nil {
 			return err
 		}
-		fmt.Println("App Sync", onOff(v.Value()))
+		fmt.Println("App Sync", onOff(property.Value()))
 		return nil
 	}
 	if args[0] != "on" && args[0] != "off" {
-		return usagef("appsync [on|off]")
+		return newUsageError("appsync [on|off]")
 	}
-	return cl.Call(client.IfScenarios, "SetAppSync", nil, args[0] == "on")
+	return daemonClient.Call(client.IfScenarios, "SetAppSync", nil, args[0] == "on")
 }
 
 // ---- monitor ---------------------------------------------------------------
 
-func cmdMonitor(args []string) error {
-	fs := flag.NewFlagSet("monitor", flag.ContinueOnError)
-	iv := fs.Uint("i", 1000, "interval in ms (minimum 500)")
-	count := fs.Int("n", 0, "stop after this many samples (0 = until Ctrl-C)")
-	if err := fs.Parse(args); err != nil {
+func runMonitorCommand(args []string) error {
+	flagSet := flag.NewFlagSet("monitor", flag.ContinueOnError)
+	intervalMs := flagSet.Uint("i", 1000, "interval in ms (minimum 500)")
+	count := flagSet.Int("n", 0, "stop after this many samples (0 = until Ctrl-C)")
+	if err := flagSet.Parse(args); err != nil {
 		return usageError(err.Error())
 	}
-	samples, stop, err := cl.Subscribe(uint32(*iv))
+	samples, stop, err := daemonClient.Subscribe(uint32(*intervalMs))
 	if err != nil {
 		return err
 	}
 	defer stop()
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	for n := 0; *count == 0 || n < *count; n++ {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	for sampleCount := 0; *count == 0 || sampleCount < *count; sampleCount++ {
 		select {
-		case <-sig:
+		case <-signals:
 			return nil
-		case s, ok := <-samples:
+		case sample, ok := <-samples:
 			if !ok {
 				return nil
 			}
-			if jsonOut {
-				b, _ := json.Marshal(plain(s))
-				fmt.Println(string(b))
+			if isJSONOutput {
+				data, _ := json.Marshal(plain(sample))
+				fmt.Println(string(data))
 				continue
 			}
-			fmt.Println(sampleLine(plain(s).(map[string]interface{})))
+			fmt.Println(sampleLine(plain(sample).(map[string]interface{})))
 		}
 	}
 	return nil
 }
 
-func sampleLine(s map[string]interface{}) string {
+func sampleLine(sample map[string]interface{}) string {
 	parts := []string{time.Now().Format("15:04:05")}
-	if c, ok := s["cpu"].(map[string]interface{}); ok {
-		parts = append(parts, fmt.Sprintf("cpu %s %3d%% %4d MHz %s", temp(c["temp"]), num(c["usage"]), num(c["freq"]), watts(c["power"])))
+	if cpu, ok := sample["cpu"].(map[string]interface{}); ok {
+		parts = append(parts, fmt.Sprintf("cpu %s %3d%% %4d MHz %s", temp(cpu["temp"]), asNumber(cpu["usage"]), asNumber(cpu["freq"]), watts(cpu["power"])))
 	}
-	if g, ok := s["gpu"].(map[string]interface{}); ok && g["active"] == false {
+	if gpu, ok := sample["gpu"].(map[string]interface{}); ok && gpu["active"] == false {
 		parts = append(parts, "gpu off (suspended)")
 	} else if ok {
-		parts = append(parts, fmt.Sprintf("gpu %s %3d%% %4d MHz %s", temp(g["temp"]), num(g["usage"]), num(g["clock"]), watts(g["power"])))
+		parts = append(parts, fmt.Sprintf("gpu %s %3d%% %4d MHz %s", temp(gpu["temp"]), asNumber(gpu["usage"]), asNumber(gpu["clock"]), watts(gpu["power"])))
 	}
-	if f, ok := s["fans"].(map[string]interface{}); ok {
+	if fans, ok := sample["fans"].(map[string]interface{}); ok {
 		var rpm []string
-		for _, id := range sortedKeys(f) {
-			rpm = append(rpm, fmt.Sprintf("%d", num(f[id])))
+		for _, id := range sortedKeys(fans) {
+			rpm = append(rpm, fmt.Sprintf("%d", asNumber(fans[id])))
 		}
 		parts = append(parts, "fans "+strings.Join(rpm, "/")+" rpm")
 	}
-	if r, ok := s["ram"].(map[string]interface{}); ok {
-		parts = append(parts, fmt.Sprintf("ram %.1f/%.1f GiB", gib(r["used"]), gib(r["total"])))
+	if ram, ok := sample["ram"].(map[string]interface{}); ok {
+		parts = append(parts, fmt.Sprintf("ram %.1f/%.1f GiB", gib(ram["used"]), gib(ram["total"])))
 	}
-	if n, ok := s["net"].(map[string]interface{}); ok {
-		parts = append(parts, fmt.Sprintf("net ↓%s ↑%s", rate(n["rx"]), rate(n["tx"])))
+	if net, ok := sample["net"].(map[string]interface{}); ok {
+		parts = append(parts, fmt.Sprintf("net ↓%s ↑%s", rate(net["rx"]), rate(net["tx"])))
 	}
-	if b, ok := s["battery"].(map[string]interface{}); ok {
-		parts = append(parts, fmt.Sprintf("bat %d%% %d mA", num(b["percent"]), b["current"]))
+	if battery, ok := sample["battery"].(map[string]interface{}); ok {
+		parts = append(parts, fmt.Sprintf("bat %d%% %d mA", asNumber(battery["percent"]), battery["current"]))
 	}
 	return strings.Join(parts, " | ")
 }
@@ -1024,105 +1026,105 @@ func sampleLine(s map[string]interface{}) string {
 // ---- formatting helpers ----------------------------------------------------
 
 // plain unwraps variants recursively into maps, slices and scalars.
-func plain(v interface{}) interface{}               { return client.Plain(v) }
-func plainMap(v interface{}) map[string]interface{} { return client.PlainMap(v) }
+func plain(value interface{}) interface{}               { return client.Plain(value) }
+func plainMap(value interface{}) map[string]interface{} { return client.PlainMap(value) }
 
-func printJSON(v interface{}) error {
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+func printJSON(value interface{}) error {
+	encoder := json.NewEncoder(os.Stdout)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(value)
 }
 
-func row(k, v string) { fmt.Printf("%-10s %s\n", k, v) }
+func printRow(label, value string) { fmt.Printf("%-10s %s\n", label, value) }
 
-func str(v interface{}) string { s, _ := v.(string); return s }
+func asString(value interface{}) string { text, _ := value.(string); return text }
 
-func num(v interface{}) uint64 {
-	switch n := v.(type) {
+func asNumber(value interface{}) uint64 {
+	switch typed := value.(type) {
 	case uint32:
-		return uint64(n)
+		return uint64(typed)
 	case uint64:
-		return n
+		return typed
 	case int32:
-		return uint64(n)
+		return uint64(typed)
 	case int64:
-		return uint64(n)
+		return uint64(typed)
 	case float64:
-		return uint64(n)
+		return uint64(typed)
 	}
 	return 0
 }
 
-func onOff(v interface{}) string {
-	if b, _ := v.(bool); b {
+func onOff(value interface{}) string {
+	if isOn, _ := value.(bool); isOn {
 		return "on"
 	}
 	return "off"
 }
 
-func timeout(v interface{}) string {
-	if v == nil {
+func timeout(value interface{}) string {
+	if value == nil {
 		return "?"
 	}
-	if num(v) == 0 {
+	if asNumber(value) == 0 {
 		return "never"
 	}
-	return fmt.Sprintf("%d s", num(v))
+	return fmt.Sprintf("%d s", asNumber(value))
 }
 
-func temp(v interface{}) string {
-	if t, ok := v.(float64); ok {
-		return fmt.Sprintf("%3.0f°C", t)
+func temp(value interface{}) string {
+	if celsius, ok := value.(float64); ok {
+		return fmt.Sprintf("%3.0f°C", celsius)
 	}
 	return "  -°C"
 }
 
-func watts(v interface{}) string {
-	if w, ok := v.(float64); ok {
-		return fmt.Sprintf("%5.1f W", w)
+func watts(value interface{}) string {
+	if power, ok := value.(float64); ok {
+		return fmt.Sprintf("%5.1f W", power)
 	}
 	return "    - W"
 }
 
-func gib(v interface{}) float64 { return float64(num(v)) / (1 << 30) }
+func gib(value interface{}) float64 { return float64(asNumber(value)) / (1 << 30) }
 
-func rate(v interface{}) string {
-	b := float64(num(v))
+func rate(value interface{}) string {
+	bytesPerSecond := float64(asNumber(value))
 	switch {
-	case b >= 1<<20:
-		return fmt.Sprintf("%.1f MiB/s", b/(1<<20))
-	case b >= 1<<10:
-		return fmt.Sprintf("%.0f KiB/s", b/(1<<10))
+	case bytesPerSecond >= 1<<20:
+		return fmt.Sprintf("%.1f MiB/s", bytesPerSecond/(1<<20))
+	case bytesPerSecond >= 1<<10:
+		return fmt.Sprintf("%.0f KiB/s", bytesPerSecond/(1<<10))
 	}
-	return fmt.Sprintf("%.0f B/s", b)
+	return fmt.Sprintf("%.0f B/s", bytesPerSecond)
 }
 
-func compact(v interface{}) string {
-	switch t := v.(type) {
+func compact(value interface{}) string {
+	switch typed := value.(type) {
 	case map[string]interface{}:
 		var parts []string
-		for _, k := range sortedKeys(t) {
-			parts = append(parts, k+"="+compact(t[k]))
+		for _, key := range sortedKeys(typed) {
+			parts = append(parts, key+"="+compact(typed[key]))
 		}
 		return strings.Join(parts, " ")
 	case []string:
-		return strings.Join(t, ",")
+		return strings.Join(typed, ",")
 	}
-	return fmt.Sprint(v)
+	return fmt.Sprint(value)
 }
 
-func sortedKeys(m map[string]interface{}) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
+func sortedKeys(values map[string]interface{}) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	return keys
 }
 
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
+func contains(list []string, item string) bool {
+	for _, element := range list {
+		if element == item {
 			return true
 		}
 	}
@@ -1131,102 +1133,102 @@ func contains(list []string, s string) bool {
 
 // ---- update ----------------------------------------------------------------
 
-func cmdUpdate(args []string) error {
-	sub := ""
+func runUpdateCommand(args []string) error {
+	subcommand := ""
 	if len(args) > 0 {
-		sub = args[0]
+		subcommand = args[0]
 	}
 	switch {
-	case sub == "" && len(args) == 0:
-	case sub == "check" && len(args) == 1:
-		if err := cl.Call(client.IfUpdate, "Check", nil); err != nil {
+	case subcommand == "" && len(args) == 0:
+	case subcommand == "check" && len(args) == 1:
+		if err := daemonClient.Call(client.IfUpdate, "Check", nil); err != nil {
 			return err
 		}
-	case sub == "apply" && len(args) == 1:
-		return updateApply()
-	case sub == "auto" && len(args) == 2 && (args[1] == "on" || args[1] == "off"):
-		return cl.Call(client.IfUpdate, "SetAutoCheck", nil, args[1] == "on")
+	case subcommand == "apply" && len(args) == 1:
+		return applyUpdate()
+	case subcommand == "auto" && len(args) == 2 && (args[1] == "on" || args[1] == "off"):
+		return daemonClient.Call(client.IfUpdate, "SetAutoCheck", nil, args[1] == "on")
 	default:
-		return usagef("update [check | apply | auto on|off]")
+		return newUsageError("update [check | apply | auto on|off]")
 	}
-	upd, err := cl.Properties(client.IfUpdate)
+	update, err := daemonClient.Properties(client.IfUpdate)
 	if err != nil {
 		return err
 	}
-	if jsonOut {
-		return printJSON(client.PlainMap(upd))
+	if isJSONOutput {
+		return printJSON(client.PlainMap(update))
 	}
-	ver, _ := cl.Property(client.IfSystem, "Version")
-	fmt.Println(updateLine(str(ver.Value()), client.PlainMap(upd)))
+	versionProperty, _ := daemonClient.Property(client.IfSystem, "Version")
+	fmt.Println(updateLine(asString(versionProperty.Value()), client.PlainMap(update)))
 	return nil
 }
 
 // updateLine words the Update properties for one installed version.
-func updateLine(installed string, u map[string]interface{}) string {
-	latest, _ := u["Latest"].(string)
-	detail, _ := u["Detail"].(string)
-	manager, _ := u["Manager"].(string)
-	var s string
-	switch u["State"] {
+func updateLine(installed string, update map[string]interface{}) string {
+	latest, _ := update["Latest"].(string)
+	detail, _ := update["Detail"].(string)
+	manager, _ := update["Manager"].(string)
+	var status string
+	switch update["State"] {
 	case "checking":
-		s = "checking for a new release"
+		status = "checking for a new release"
 	case "downloading":
-		s = "downloading " + latest + " " + detail
+		status = "downloading " + latest + " " + detail
 	case "installing":
-		s = "installing " + detail
+		status = "installing " + detail
 	case "done":
-		s = "updated to " + detail + " (reopen the app if it is open)"
+		status = "updated to " + detail + " (reopen the app if it is open)"
 	case "reboot":
-		s = detail + " is installed: restart to use it (systemctl reboot)"
+		status = detail + " is installed: restart to use it (systemctl reboot)"
 	case "failed":
-		s = "the update failed: " + detail
+		status = "the update failed: " + detail
 	default:
 		switch {
-		case u["Available"] == true && manager == "":
-			s = latest + " is out: acerctl was not installed from the release packages, update it with install.sh"
-		case u["Available"] == true:
-			s = latest + " is out: acerctl update apply installs it"
+		case update["Available"] == true && manager == "":
+			status = latest + " is out: acerctl was not installed from the release packages, update it with install.sh"
+		case update["Available"] == true:
+			status = latest + " is out: acerctl update apply installs it"
 		case latest == "":
-			s = "no newer release known"
+			status = "no newer release known"
 		default:
-			s = "up to date"
+			status = "up to date"
 		}
 	}
-	line := "acerctl " + installed + ", " + s
-	if checked, _ := u["LastCheck"].(int64); checked > 0 {
+	line := "acerctl " + installed + ", " + status
+	if checked, _ := update["LastCheck"].(int64); checked > 0 {
 		line += "\nlast checked " + time.Unix(checked, 0).Format("2006-01-02 15:04")
 	}
-	if u["AutoCheck"] == false {
+	if update["AutoCheck"] == false {
 		line += "; daily check off (acerctl update auto on)"
 	}
 	return line
 }
 
 // updateApply starts the update and follows it to its end.
-func updateApply() error {
-	if err := cl.Call(client.IfUpdate, "Apply", nil); err != nil {
+func applyUpdate() error {
+	if err := daemonClient.Call(client.IfUpdate, "Apply", nil); err != nil {
 		return err
 	}
-	ver, _ := cl.Property(client.IfSystem, "Version")
-	installed, last := str(ver.Value()), ""
+	versionProperty, _ := daemonClient.Property(client.IfSystem, "Version")
+	installed, last := asString(versionProperty.Value()), ""
 	for {
 		// acerd restarts in the middle when the new acerctl package goes
 		// in: wait for it to come back
-		upd, err := cl.Properties(client.IfUpdate)
+		properties, err := daemonClient.Properties(client.IfUpdate)
 		if err != nil {
-			cl.Close()
+			daemonClient.Close()
 			time.Sleep(time.Second)
-			if cl, err = client.Connect(sessionBus); err != nil {
+			if daemonClient, err = client.Connect(useSessionBus); err != nil {
 				return err
 			}
 			continue
 		}
-		u := client.PlainMap(upd)
-		if line := updateLine(installed, u); line != last {
+		update := client.PlainMap(properties)
+		if line := updateLine(installed, update); line != last {
 			fmt.Println(strings.SplitN(line, "\n", 2)[0])
 			last = line
 		}
-		switch u["State"] {
+		switch update["State"] {
 		case "done", "reboot":
 			return nil
 		case "failed":

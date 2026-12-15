@@ -41,9 +41,9 @@ func TestVerifyOpenSSLSignature(t *testing.T) {
 }
 
 func TestNewer(t *testing.T) {
-	for _, c := range []struct {
-		a, b string
-		want bool
+	for _, testCase := range []struct {
+		candidate, current string
+		want               bool
 	}{
 		{"0.1.11", "0.1.10", true},
 		{"0.1.10", "0.1.9", true},
@@ -58,21 +58,21 @@ func TestNewer(t *testing.T) {
 		{"0.1.11-rc1", "0.1.10", false},
 		{"x", "0.1.10", false},
 	} {
-		if got := Newer(c.a, c.b); got != c.want {
-			t.Errorf("Newer(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		if got := Newer(testCase.candidate, testCase.current); got != testCase.want {
+			t.Errorf("Newer(%q, %q) = %v, want %v", testCase.candidate, testCase.current, got, testCase.want)
 		}
 	}
 }
 
 func TestParseRelease(t *testing.T) {
-	r, err := parseRelease([]byte(`{"tag_name":"v0.1.11","html_url":"https://github.com/FnnDK/acerctl/releases/tag/v0.1.11",
+	release, err := parseRelease([]byte(`{"tag_name":"v0.1.11","html_url":"https://github.com/FnnDK/acerctl/releases/tag/v0.1.11",
 		"assets":[{"name":"SHA256SUMS"},{"name":"SHA256SUMS.sig"},{"name":"acerctl-0.1.11.tar.gz"}]}`))
-	if err != nil || r.Version != "0.1.11" || r.Tag != "v0.1.11" || !r.Signed {
-		t.Fatalf("got %+v, %v", r, err)
+	if err != nil || release.Version != "0.1.11" || release.Tag != "v0.1.11" || !release.Signed {
+		t.Fatalf("got %+v, %v", release, err)
 	}
-	r, _ = parseRelease([]byte(`{"tag_name":"v0.1.10","html_url":"https://evil.example/","assets":[{"name":"SHA256SUMS"}]}`))
-	if r.Signed || r.URL != "https://github.com/FnnDK/acerctl/releases/tag/v0.1.10" {
-		t.Fatalf("unsigned release or foreign URL: %+v", r)
+	release, _ = parseRelease([]byte(`{"tag_name":"v0.1.10","html_url":"https://evil.example/","assets":[{"name":"SHA256SUMS"}]}`))
+	if release.Signed || release.URL != "https://github.com/FnnDK/acerctl/releases/tag/v0.1.10" {
+		t.Fatalf("unsigned release or foreign URL: %+v", release)
 	}
 	if _, err := parseRelease([]byte(`{"tag_name":"v0.1.11/../x"}`)); err == nil {
 		t.Fatal("odd tag accepted")
@@ -80,31 +80,31 @@ func TestParseRelease(t *testing.T) {
 }
 
 func TestParseSums(t *testing.T) {
-	h := strings.Repeat("ab", 32)
-	m, err := ParseSums([]byte(h + "  a.rpm\n" + h + " *b_1_all.deb\n"))
-	if err != nil || m["a.rpm"] != h || m["b_1_all.deb"] != h {
-		t.Fatalf("got %v, %v", m, err)
+	hash := strings.Repeat("ab", 32)
+	hashesByName, err := ParseSums([]byte(hash + "  a.rpm\n" + hash + " *b_1_all.deb\n"))
+	if err != nil || hashesByName["a.rpm"] != hash || hashesByName["b_1_all.deb"] != hash {
+		t.Fatalf("got %v, %v", hashesByName, err)
 	}
-	for _, bad := range []string{h + "  ../etc/passwd\n", h + "  a/b.rpm\n", "zz  a.rpm\n", ""} {
+	for _, bad := range []string{hash + "  ../etc/passwd\n", hash + "  a/b.rpm\n", "zz  a.rpm\n", ""} {
 		if _, err := ParseSums([]byte(bad)); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}
 }
 
-func releaseFiles(v string) map[string]string {
-	m := map[string]string{}
-	for _, n := range []string{
-		"acerctl-" + v + "-1.fc44.x86_64.rpm", "acerctl-" + v + "-1.fc44.src.rpm",
-		"acerctl-tray-" + v + "-1.fc44.x86_64.rpm", "akmod-acerctl-" + v + "-1.fc44.x86_64.rpm",
-		"acerctl-kmod-common-" + v + "-1.fc44.noarch.rpm", "acerctl-kmod-" + v + "-1.fc44.src.rpm",
-		"nitro-control-center-" + v + "-1.fc44.x86_64.rpm", "acer-control-center-" + v + "-1.fc44.x86_64.rpm",
-		"acerctl_" + v + "_amd64.deb", "acerctl-dkms_" + v + "_all.deb", "acerctl-tray_" + v + "_amd64.deb",
-		"nitro-control-center_" + v + "_amd64.deb", "acerctl-" + v + ".tar.gz",
+func releaseFiles(version string) map[string]string {
+	hashesByName := map[string]string{}
+	for _, name := range []string{
+		"acerctl-" + version + "-1.fc44.x86_64.rpm", "acerctl-" + version + "-1.fc44.src.rpm",
+		"acerctl-tray-" + version + "-1.fc44.x86_64.rpm", "akmod-acerctl-" + version + "-1.fc44.x86_64.rpm",
+		"acerctl-kmod-common-" + version + "-1.fc44.noarch.rpm", "acerctl-kmod-" + version + "-1.fc44.src.rpm",
+		"nitro-control-center-" + version + "-1.fc44.x86_64.rpm", "acer-control-center-" + version + "-1.fc44.x86_64.rpm",
+		"acerctl_" + version + "_amd64.deb", "acerctl-dkms_" + version + "_all.deb", "acerctl-tray_" + version + "_amd64.deb",
+		"nitro-control-center_" + version + "_amd64.deb", "acerctl-" + version + ".tar.gz",
 	} {
-		m[n] = strings.Repeat("0", 64)
+		hashesByName[name] = strings.Repeat("0", 64)
 	}
-	return m
+	return hashesByName
 }
 
 func TestFiles(t *testing.T) {
@@ -126,8 +126,8 @@ func TestFiles(t *testing.T) {
 }
 
 func TestCommand(t *testing.T) {
-	in := Install{Manager: RPMOSTree, Packages: []string{"acerctl", "akmod-acerctl"}}
-	got := Command(in, []string{"/d/a.rpm", "/d/b.rpm"})
+	install := Install{Manager: RPMOSTree, Packages: []string{"acerctl", "akmod-acerctl"}}
+	got := Command(install, []string{"/d/a.rpm", "/d/b.rpm"})
 	want := []string{"rpm-ostree", "install", "--idempotent", "--uninstall=acerctl", "--uninstall=akmod-acerctl", "/d/a.rpm", "/d/b.rpm"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("rpm-ostree: %v", got)
@@ -141,38 +141,38 @@ func TestCommand(t *testing.T) {
 }
 
 func TestDetect(t *testing.T) {
-	defer func(s, l func(string) bool, o func(string, ...string) ([]byte, error)) {
-		statPath, lookPath, output = s, l, o
-	}(statPath, lookPath, output)
-	statPath = func(p string) bool { return p == "/run/ostree-booted" }
-	lookPath = func(string) bool { return true }
-	output = func(name string, args ...string) ([]byte, error) {
+	defer func(originalHasPath, originalHasCommand func(string) bool, originalReadOutput func(string, ...string) ([]byte, error)) {
+		hasPath, hasCommand, readOutput = originalHasPath, originalHasCommand, originalReadOutput
+	}(hasPath, hasCommand, readOutput)
+	hasPath = func(path string) bool { return path == "/run/ostree-booted" }
+	hasCommand = func(string) bool { return true }
+	readOutput = func(name string, args ...string) ([]byte, error) {
 		return []byte("acerctl\npackage acerctl-tray is not installed\nakmod-acerctl\nnitro-control-center\n"), errors.New("exit status 1")
 	}
 	if got := Detect(); got.Manager != RPMOSTree || !reflect.DeepEqual(got.Packages, []string{"acerctl", "akmod-acerctl", "nitro-control-center"}) {
 		t.Fatalf("rpm-ostree: %+v", got)
 	}
-	statPath = func(string) bool { return false }
-	lookPath = func(n string) bool { return n == "apt-get" }
-	output = func(name string, args ...string) ([]byte, error) {
+	hasPath = func(string) bool { return false }
+	hasCommand = func(name string) bool { return name == "apt-get" }
+	readOutput = func(name string, args ...string) ([]byte, error) {
 		return []byte("acerctl ii \nacerctl-dkms ii \nacerctl-tray un \n"), nil
 	}
 	if got := Detect(); got.Manager != APT || !reflect.DeepEqual(got.Packages, []string{"acerctl", "acerctl-dkms"}) {
 		t.Fatalf("apt: %+v", got)
 	}
 	// the tray alone (or a script install) is not an install acerd updates
-	output = func(name string, args ...string) ([]byte, error) { return []byte("acerctl-tray ii \n"), nil }
+	readOutput = func(name string, args ...string) ([]byte, error) { return []byte("acerctl-tray ii \n"), nil }
 	if got := Detect(); got.Manager != "" {
 		t.Fatalf("without the acerctl package: %+v", got)
 	}
 }
 
-// A release server: latest-release JSON, SHA256SUMS signed by key, packages.
-func server(t *testing.T, key ed25519.PrivateKey, files map[string][]byte, tamper string) *httptest.Server {
+// startReleaseServer runs a release server: latest-release JSON, SHA256SUMS signed by key, packages.
+func startReleaseServer(t *testing.T, key ed25519.PrivateKey, files map[string][]byte, tamper string) *httptest.Server {
 	var sums strings.Builder
-	for n, b := range files {
-		h := sha256.Sum256(b)
-		fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(h[:]), n)
+	for name, content := range files {
+		hash := sha256.Sum256(content)
+		fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(hash[:]), name)
 	}
 	sig := ed25519.Sign(key, []byte(sums.String()))
 	mux := http.NewServeMux()
@@ -184,60 +184,60 @@ func server(t *testing.T, key ed25519.PrivateKey, files map[string][]byte, tampe
 		fmt.Fprint(w, `{"tag_name":"v0.1.11","assets":[{"name":"SHA256SUMS"},{"name":"SHA256SUMS.sig"}]}`)
 	})
 	mux.HandleFunc("/download/v0.1.11/", func(w http.ResponseWriter, r *http.Request) {
-		n := filepath.Base(r.URL.Path)
+		name := filepath.Base(r.URL.Path)
 		switch {
-		case n == SumsName:
+		case name == SumsName:
 			fmt.Fprint(w, sums.String())
-		case n == SigName:
+		case name == SigName:
 			w.Write(sig)
-		case files[n] != nil:
-			b := files[n]
-			if n == tamper {
-				b = append([]byte("x"), b...)
+		case files[name] != nil:
+			content := files[name]
+			if name == tamper {
+				content = append([]byte("x"), content...)
 			}
-			w.Write(b)
+			w.Write(content)
 		default:
 			http.NotFound(w, r)
 		}
 	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return srv
+	testServer := httptest.NewServer(mux)
+	t.Cleanup(testServer.Close)
+	return testServer
 }
 
 func TestClientEndToEnd(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	files := map[string][]byte{"acerctl-0.1.11-1.fc44.x86_64.rpm": []byte("rpm"), "acerctl-kmod-common-0.1.11-1.fc44.noarch.rpm": []byte("common")}
-	srv := server(t, priv, files, "acerctl-kmod-common-0.1.11-1.fc44.noarch.rpm")
-	c := New("acerd-test")
-	c.API, c.Download, c.Key = srv.URL+"/latest", srv.URL+"/download/", pub
+	srv := startReleaseServer(t, priv, files, "acerctl-kmod-common-0.1.11-1.fc44.noarch.rpm")
+	client := New("acerd-test")
+	client.API, client.Download, client.Key = srv.URL+"/latest", srv.URL+"/download/", pub
 	ctx := context.Background()
 
-	r, err := c.Latest(ctx)
-	if err != nil || r.Version != "0.1.11" || !r.Signed {
-		t.Fatalf("latest: %+v, %v", r, err)
+	release, err := client.Latest(ctx)
+	if err != nil || release.Version != "0.1.11" || !release.Signed {
+		t.Fatalf("latest: %+v, %v", release, err)
 	}
-	sums, err := c.Sums(ctx, r)
+	sums, err := client.Sums(ctx, release)
 	if err != nil || len(sums) != 2 {
 		t.Fatalf("sums: %v, %v", sums, err)
 	}
 	dir := t.TempDir()
-	p, err := c.Fetch(ctx, r, "acerctl-0.1.11-1.fc44.x86_64.rpm", sums["acerctl-0.1.11-1.fc44.x86_64.rpm"], dir)
-	if b, _ := os.ReadFile(p); err != nil || string(b) != "rpm" {
-		t.Fatalf("fetch: %q, %v", b, err)
+	path, err := client.Fetch(ctx, release, "acerctl-0.1.11-1.fc44.x86_64.rpm", sums["acerctl-0.1.11-1.fc44.x86_64.rpm"], dir)
+	if content, _ := os.ReadFile(path); err != nil || string(content) != "rpm" {
+		t.Fatalf("fetch: %q, %v", content, err)
 	}
-	n := "acerctl-kmod-common-0.1.11-1.fc44.noarch.rpm"
-	if _, err := c.Fetch(ctx, r, n, sums[n], dir); err == nil || !strings.Contains(err.Error(), "checksum") {
+	name := "acerctl-kmod-common-0.1.11-1.fc44.noarch.rpm"
+	if _, err := client.Fetch(ctx, release, name, sums[name], dir); err == nil || !strings.Contains(err.Error(), "checksum") {
 		t.Fatalf("tampered package: %v", err)
 	}
-	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
-		t.Fatalf("a bad download stayed behind: %v", ents)
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("a bad download stayed behind: %v", entries)
 	}
 
 	// another key signed it: nothing is trusted
 	other, _, _ := ed25519.GenerateKey(nil)
-	c.Key = other
-	if _, err := c.Sums(ctx, r); err == nil || !strings.Contains(err.Error(), "signature") {
+	client.Key = other
+	if _, err := client.Sums(ctx, release); err == nil || !strings.Contains(err.Error(), "signature") {
 		t.Fatalf("foreign signature: %v", err)
 	}
 }
@@ -251,11 +251,11 @@ func TestStatusFiles(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, statusFile), []byte("1\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, logFile), []byte("a\n\nb\nc\nError: nothing provides x\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "acerctl-0.1.11-1.fc44.x86_64.rpm"), nil, 0o644)
-	if p, ok := ReadPending(dir); !ok || p.Version != "0.1.11" || p.Manager != DNF {
-		t.Fatalf("pending: %+v", p)
+	if pending, ok := ReadPending(dir); !ok || pending.Version != "0.1.11" || pending.Manager != DNF {
+		t.Fatalf("pending: %+v", pending)
 	}
-	if n, ok := ReadStatus(dir); !ok || n != 1 {
-		t.Fatalf("status: %d %v", n, ok)
+	if status, ok := ReadStatus(dir); !ok || status != 1 {
+		t.Fatalf("status: %d %v", status, ok)
 	}
 	if got := LogTail(dir, 2); got != "c\nError: nothing provides x" {
 		t.Fatalf("log tail: %q", got)
@@ -265,9 +265,9 @@ func TestStatusFiles(t *testing.T) {
 		t.Fatal("Clean(false) removed the status")
 	}
 	Clean(dir, true)
-	ents, _ := os.ReadDir(dir)
-	if len(ents) != 1 || ents[0].Name() != logFile {
-		t.Fatalf("after Clean(true): %v", ents)
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 || entries[0].Name() != logFile {
+		t.Fatalf("after Clean(true): %v", entries)
 	}
 }
 

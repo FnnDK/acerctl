@@ -19,86 +19,86 @@ type subscriber struct {
 
 // ---- io.github.fnndk.Acerd1.Monitor ----------------------------------------
 
-type monitorIface struct{ d *Daemon }
+type monitorIface struct{ daemon *Daemon }
 
 // Get returns one sample.
 func (m *monitorIface) Get() (map[string]dbus.Variant, *dbus.Error) {
-	return variants(m.d.sampler.Sample()), nil
+	return toVariants(m.daemon.sampler.Sample()), nil
 }
 
 // Subscribe starts unicast Sample signals to the caller every interval_ms.
 func (m *monitorIface) Subscribe(sender dbus.Sender, intervalMs uint32) *dbus.Error {
-	d := m.d
-	iv := time.Duration(intervalMs) * time.Millisecond
-	if iv < minInterval {
-		iv = minInterval
+	daemon := m.daemon
+	interval := time.Duration(intervalMs) * time.Millisecond
+	if interval < minInterval {
+		interval = minInterval
 	}
-	d.subMu.Lock()
-	defer d.subMu.Unlock()
-	if old, ok := d.subs[string(sender)]; ok {
+	daemon.subMu.Lock()
+	defer daemon.subMu.Unlock()
+	if old, ok := daemon.subscribers[string(sender)]; ok {
 		close(old.stop)
 	}
-	s := &subscriber{interval: iv, stop: make(chan struct{})}
-	d.subs[string(sender)] = s
-	go d.stream(string(sender), s)
-	slog.Debug("monitor subscribe", "sender", sender, "interval", iv)
+	subscription := &subscriber{interval: interval, stop: make(chan struct{})}
+	daemon.subscribers[string(sender)] = subscription
+	go daemon.streamSamples(string(sender), subscription)
+	slog.Debug("monitor subscribe", "sender", sender, "interval", interval)
 	return nil
 }
 
 // Unsubscribe stops the caller's stream.
 func (m *monitorIface) Unsubscribe(sender dbus.Sender) *dbus.Error {
-	m.d.removeSubscriber(string(sender))
+	m.daemon.removeSubscriber(string(sender))
 	return nil
 }
 
 func (d *Daemon) removeSubscriber(name string) {
 	d.subMu.Lock()
 	defer d.subMu.Unlock()
-	if s, ok := d.subs[name]; ok {
-		close(s.stop)
-		delete(d.subs, name)
+	if subscription, ok := d.subscribers[name]; ok {
+		close(subscription.stop)
+		delete(d.subscribers, name)
 	}
 }
 
 func (d *Daemon) stopAllSubscribers() {
 	d.subMu.Lock()
 	defer d.subMu.Unlock()
-	for name, s := range d.subs {
-		close(s.stop)
-		delete(d.subs, name)
+	for name, subscription := range d.subscribers {
+		close(subscription.stop)
+		delete(d.subscribers, name)
 	}
 }
 
-func (d *Daemon) stream(dest string, s *subscriber) {
-	t := time.NewTicker(s.interval)
-	defer t.Stop()
+func (d *Daemon) streamSamples(destination string, subscription *subscriber) {
+	ticker := time.NewTicker(subscription.interval)
+	defer ticker.Stop()
 	for {
 		select {
-		case <-s.stop:
+		case <-subscription.stop:
 			return
-		case <-t.C:
-			d.emitTo(dest, ifMonitor, "Sample", variants(d.sampler.Sample()))
+		case <-ticker.C:
+			d.emitTo(destination, ifMonitor, "Sample", toVariants(d.sampler.Sample()))
 		}
 	}
 }
 
 // emitTo sends a signal to one bus name instead of broadcasting it.
-func (d *Daemon) emitTo(dest, iface, member string, args ...interface{}) {
-	msg := &dbus.Message{
+func (d *Daemon) emitTo(destination, iface, member string, args ...interface{}) {
+	message := &dbus.Message{
 		Type: dbus.TypeSignal,
 		Headers: map[dbus.HeaderField]dbus.Variant{
-			dbus.FieldPath:        dbus.MakeVariant(objPath),
+			dbus.FieldPath:        dbus.MakeVariant(objectPath),
 			dbus.FieldInterface:   dbus.MakeVariant(iface),
 			dbus.FieldMember:      dbus.MakeVariant(member),
-			dbus.FieldDestination: dbus.MakeVariant(dest),
+			dbus.FieldDestination: dbus.MakeVariant(destination),
 		},
 		Body: args,
 	}
 	if len(args) > 0 {
-		msg.Headers[dbus.FieldSignature] = dbus.MakeVariant(dbus.SignatureOf(args...))
+		message.Headers[dbus.FieldSignature] = dbus.MakeVariant(dbus.SignatureOf(args...))
 	}
-	if call := d.conn.Send(msg, nil); call.Err != nil {
-		slog.Warn("signal send failed", "dest", dest, "err", call.Err)
+	if call := d.conn.Send(message, nil); call.Err != nil {
+		slog.Warn("signal send failed", "dest", destination, "err", call.Err)
 	}
 }
 
@@ -112,8 +112,8 @@ func (d *Daemon) watchNameOwners(ctx context.Context) {
 		slog.Warn("cannot watch NameOwnerChanged", "err", err)
 		return
 	}
-	ch := make(chan *dbus.Signal, 32)
-	d.conn.Signal(ch)
+	signals := make(chan *dbus.Signal, 32)
+	d.conn.Signal(signals)
 	// A PPD that took its name before the match was in place sent no signal.
 	if d.ppd.Load() == nil && ppd.Present(d.conn) {
 		go d.ppdAppeared(ctx)
@@ -122,12 +122,12 @@ func (d *Daemon) watchNameOwners(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case s := <-ch:
-			if s == nil || s.Name != "org.freedesktop.DBus.NameOwnerChanged" || len(s.Body) < 3 {
+		case signal := <-signals:
+			if signal == nil || signal.Name != "org.freedesktop.DBus.NameOwnerChanged" || len(signal.Body) < 3 {
 				continue
 			}
-			name, _ := s.Body[0].(string)
-			newOwner, _ := s.Body[2].(string)
+			name, _ := signal.Body[0].(string)
+			newOwner, _ := signal.Body[2].(string)
 			switch {
 			case name == ppd.BusName && newOwner == "":
 				d.setProp(ifMode, "PPD", "") // the PPD left: no sync until it is back

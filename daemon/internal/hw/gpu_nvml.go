@@ -9,46 +9,46 @@ import (
 
 // nvmlGPU reads the discrete GPU through libnvidia-ml.so (loaded at run
 // time by go-nvml); without the library or the driver it is simply absent.
-type nvmlGPU struct{ dev nvml.Device }
+type nvmlGPU struct{ device nvml.Device }
 
 func probeNVML() *nvmlGPU {
 	if ret := nvml.Init(); ret != nvml.SUCCESS {
 		slog.Info("NVML unavailable", "ret", nvml.ErrorString(ret))
 		return nil
 	}
-	n, ret := nvml.DeviceGetCount()
-	if ret != nvml.SUCCESS || n == 0 {
+	count, ret := nvml.DeviceGetCount()
+	if ret != nvml.SUCCESS || count == 0 {
 		nvml.Shutdown()
 		return nil
 	}
-	dev, ret := nvml.DeviceGetHandleByIndex(0)
+	device, ret := nvml.DeviceGetHandleByIndex(0)
 	if ret != nvml.SUCCESS {
 		nvml.Shutdown()
 		return nil
 	}
-	name, _ := dev.GetName()
+	name, _ := device.GetName()
 	slog.Info("NVML ready", "gpu", name)
-	return &nvmlGPU{dev: dev}
+	return &nvmlGPU{device: device}
 }
 
-func (g *nvmlGPU) Sample() (GPUSample, error) {
-	var s GPUSample
-	temp, ret := g.dev.GetTemperature(nvml.TEMPERATURE_GPU)
+func (ng *nvmlGPU) Sample() (GPUSample, error) {
+	var sample GPUSample
+	temp, ret := ng.device.GetTemperature(nvml.TEMPERATURE_GPU)
 	if ret != nvml.SUCCESS {
-		return s, fmt.Errorf("nvml temperature: %s", nvml.ErrorString(ret))
+		return sample, fmt.Errorf("nvml temperature: %s", nvml.ErrorString(ret))
 	}
-	s.Temp = float64(temp)
-	if u, ret := g.dev.GetUtilizationRates(); ret == nvml.SUCCESS {
-		s.Usage = u.Gpu
+	sample.Temp = float64(temp)
+	if rates, ret := ng.device.GetUtilizationRates(); ret == nvml.SUCCESS {
+		sample.Usage = rates.Gpu
 	}
-	if c, ret := g.dev.GetClockInfo(nvml.CLOCK_GRAPHICS); ret == nvml.SUCCESS {
-		s.Clock = c
+	if clock, ret := ng.device.GetClockInfo(nvml.CLOCK_GRAPHICS); ret == nvml.SUCCESS {
+		sample.Clock = clock
 	}
-	if c, ret := g.dev.GetClockInfo(nvml.CLOCK_MEM); ret == nvml.SUCCESS {
-		s.MemClock = c
+	if clock, ret := ng.device.GetClockInfo(nvml.CLOCK_MEM); ret == nvml.SUCCESS {
+		sample.MemClock = clock
 	}
-	if mw, ret := g.dev.GetPowerUsage(); ret == nvml.SUCCESS {
-		s.Power = float64(mw) / 1000
+	if milliwatts, ret := ng.device.GetPowerUsage(); ret == nvml.SUCCESS {
+		sample.Power = float64(milliwatts) / 1000
 	}
-	return s, nil
+	return sample, nil
 }

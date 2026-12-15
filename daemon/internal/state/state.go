@@ -66,32 +66,32 @@ type Store struct {
 
 // Load reads the file if it exists; a missing file is an empty state.
 func Load(path string) *Store {
-	s := &Store{path: path}
-	b, err := os.ReadFile(path)
+	store := &Store{path: path}
+	contents, err := os.ReadFile(path)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			slog.Warn("state: cannot read", "path", path, "err", err)
 		}
-		return s
+		return store
 	}
-	if err := json.Unmarshal(b, &s.Data); err != nil {
+	if err := json.Unmarshal(contents, &store.Data); err != nil {
 		slog.Warn("state: ignoring corrupt file", "path", path, "err", err)
-		s.Data = Data{}
+		store.Data = Data{}
 	}
-	if s.Data.LegacyNitroKey != "" {
-		if s.Data.SenseKey == "" {
-			s.Data.SenseKey = s.Data.LegacyNitroKey
+	if store.Data.LegacyNitroKey != "" {
+		if store.Data.SenseKey == "" {
+			store.Data.SenseKey = store.Data.LegacyNitroKey
 		}
-		s.Data.LegacyNitroKey = ""
+		store.Data.LegacyNitroKey = ""
 	}
-	return s
+	return store
 }
 
-// Update applies fn under the lock and writes the file.
-func (s *Store) Update(fn func(d *Data)) {
+// Update applies change under the lock and writes the file.
+func (s *Store) Update(change func(data *Data)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	fn(&s.Data)
+	change(&s.Data)
 	if s.path == "" {
 		return
 	}
@@ -99,13 +99,13 @@ func (s *Store) Update(fn func(d *Data)) {
 		slog.Warn("state: mkdir", "err", err)
 		return
 	}
-	b, _ := json.MarshalIndent(s.Data, "", "  ")
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	encoded, _ := json.MarshalIndent(s.Data, "", "  ")
+	tempPath := s.path + ".tmp"
+	if err := os.WriteFile(tempPath, encoded, 0o644); err != nil {
 		slog.Warn("state: write", "err", err)
 		return
 	}
-	if err := os.Rename(tmp, s.path); err != nil {
+	if err := os.Rename(tempPath, s.path); err != nil {
 		slog.Warn("state: rename", "err", err)
 	}
 }
@@ -125,8 +125,8 @@ func (s *Store) FansSnapshot() map[string]Fan {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make(map[string]Fan, len(s.Data.Fans))
-	for id, f := range s.Data.Fans {
-		out[id] = f
+	for id, fan := range s.Data.Fans {
+		out[id] = fan
 	}
 	return out
 }
@@ -136,15 +136,15 @@ func (s *Store) LightsSnapshot() map[string]hw.LightState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make(map[string]hw.LightState, len(s.Data.Lights))
-	for id, l := range s.Data.Lights {
-		out[id] = l
+	for id, light := range s.Data.Lights {
+		out[id] = light
 	}
 	return out
 }
 
-// View runs fn on a copy of the data under the lock.
-func (s *Store) View(fn func(d Data)) {
+// View runs read on a copy of the data under the lock.
+func (s *Store) View(read func(data Data)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	fn(s.Data)
+	read(s.Data)
 }

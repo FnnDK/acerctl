@@ -11,45 +11,45 @@ import (
 
 // ---- io.github.fnndk.Acerd1.System -----------------------------------------
 
-type systemIface struct{ d *Daemon }
+type systemIface struct{ daemon *Daemon }
 
 // Reload re-probes the kernel interfaces (after insmod or an update).
 func (s *systemIface) Reload(sender dbus.Sender) *dbus.Error {
-	d := s.d
-	if err := d.authorize(sender, actionControl); err != nil {
+	daemon := s.daemon
+	if err := daemon.authorize(sender, actionControl); err != nil {
 		return err
 	}
-	if d.cfg.Reprobe == nil {
+	if daemon.config.Reprobe == nil {
 		return nil
 	}
-	d.hw = d.cfg.Reprobe()
-	d.setProp(ifSystem, "Capabilities", variants(d.hw.Capabilities()))
-	d.setProp(ifSystem, "Model", variants(d.hw.Model))
-	d.readInitial()
-	d.setProp(ifMode, "Current", d.current)
-	d.refreshLights()
-	d.refreshSetup()
+	daemon.hw = daemon.config.Reprobe()
+	daemon.setProp(ifSystem, "Capabilities", toVariants(daemon.hw.Capabilities()))
+	daemon.setProp(ifSystem, "Model", toVariants(daemon.hw.Model))
+	daemon.readInitial()
+	daemon.setProp(ifMode, "Current", daemon.current)
+	daemon.refreshLights()
+	daemon.refreshSetup()
 	return nil
 }
 
 // SetSenseKey chooses what the Sense key does: "cycle" the thermal profile
 // or "app" (the session agent opens the app on SenseKeyPressed).
 func (s *systemIface) SetSenseKey(sender dbus.Sender, action string) *dbus.Error {
-	d := s.d
-	if !d.hw.SenseKey {
-		return errNotSupported("Sense key")
+	daemon := s.daemon
+	if !daemon.hw.SenseKey {
+		return newNotSupportedError("Sense key")
 	}
 	if action != "app" && action != "cycle" {
-		return errInvalid("sense key action %q: use app or cycle", action)
+		return newInvalidError("sense key action %q: use app or cycle", action)
 	}
-	if action == "cycle" && d.hw.Profiles == nil {
-		return errNotSupported("cycling thermal profiles")
+	if action == "cycle" && daemon.hw.Profiles == nil {
+		return newNotSupportedError("cycling thermal profiles")
 	}
-	if err := d.authorize(sender, actionControl); err != nil {
+	if err := daemon.authorize(sender, actionControl); err != nil {
 		return err
 	}
-	d.st.Update(func(s *state.Data) { s.SenseKey = action })
-	d.setProp(ifSystem, "SenseKey", action)
+	daemon.stateStore.Update(func(data *state.Data) { data.SenseKey = action })
+	daemon.setProp(ifSystem, "SenseKey", action)
 	return nil
 }
 
@@ -57,22 +57,22 @@ func (s *systemIface) SetSenseKey(sender dbus.Sender, action string) *dbus.Error
 // on models without thermal profiles (nothing to cycle, e.g. the Aspire
 // AG15-71P), as the key does in the original app.
 func (d *Daemon) senseKey() string {
-	var k string
-	d.st.View(func(s state.Data) { k = s.SenseKey })
-	if k == "" {
-		k = d.cfg.SenseKey
+	var key string
+	d.stateStore.View(func(data state.Data) { key = data.SenseKey })
+	if key == "" {
+		key = d.config.SenseKey
 	}
-	if k == "none" || (k == "cycle" && d.hw.Profiles == nil) {
-		k = "app"
+	if key == "none" || (key == "cycle" && d.hw.Profiles == nil) {
+		key = "app"
 	}
-	return k
+	return key
 }
 
 // onSenseKey runs on every press: the signal always goes out (the session
 // agent decides with SenseKey), the cycle only in "cycle" mode.
 func (d *Daemon) onSenseKey() {
 	action := d.senseKey()
-	if err := d.conn.Emit(objPath, ifSystem+".SenseKeyPressed", action); err != nil {
+	if err := d.conn.Emit(objectPath, ifSystem+".SenseKeyPressed", action); err != nil {
 		slog.Warn("sense key: signal", "err", err)
 	}
 	if action != "cycle" {
@@ -88,78 +88,78 @@ func (d *Daemon) onSenseKey() {
 
 // ---- io.github.fnndk.Acerd1.Mode -------------------------------------------
 
-type modeIface struct{ d *Daemon }
+type modeIface struct{ daemon *Daemon }
 
 func (m *modeIface) Set(sender dbus.Sender, profile string) *dbus.Error {
-	d := m.d
-	if d.hw.Profiles == nil {
-		return errNotSupported("thermal profiles")
+	daemon := m.daemon
+	if daemon.hw.Profiles == nil {
+		return newNotSupportedError("thermal profiles")
 	}
-	if err := d.authorize(sender, actionControl); err != nil {
+	if err := daemon.authorize(sender, actionControl); err != nil {
 		return err
 	}
-	if !rules.Contains(d.hw.Profiles.Supported(), profile) {
-		return errNotSupported("profile " + profile)
+	if !rules.Contains(daemon.hw.Profiles.Supported(), profile) {
+		return newNotSupportedError("profile " + profile)
 	}
-	d.mu.Lock()
-	allowed, power := d.allowed, d.power
-	d.mu.Unlock()
+	daemon.mu.Lock()
+	allowed, power := daemon.allowed, daemon.power
+	daemon.mu.Unlock()
 	if !rules.Contains(allowed, profile) {
-		return errNotAllowed("%s is not allowed on %s at %d%% (allowed: %v)", profile, power.Source, power.Percent, allowed)
+		return newNotAllowedError("%s is not allowed on %s at %d%% (allowed: %v)", profile, power.Source, power.Percent, allowed)
 	}
-	if err := d.applyMode(profile, true); err != nil {
-		return errHardware(err)
+	if err := daemon.applyMode(profile, true); err != nil {
+		return newHardwareError(err)
 	}
 	return nil
 }
 
 func (m *modeIface) Cycle(sender dbus.Sender) (string, *dbus.Error) {
-	d := m.d
-	if d.hw.Profiles == nil {
-		return "", errNotSupported("thermal profiles")
+	daemon := m.daemon
+	if daemon.hw.Profiles == nil {
+		return "", newNotSupportedError("thermal profiles")
 	}
-	if err := d.authorize(sender, actionControl); err != nil {
+	if err := daemon.authorize(sender, actionControl); err != nil {
 		return "", err
 	}
-	next, err := d.cycle()
+	next, err := daemon.cycle()
 	if err != nil {
-		return "", errHardware(err)
+		return "", newHardwareError(err)
 	}
 	return next, nil
 }
 
 // ---- io.github.fnndk.Acerd1.Fans -------------------------------------------
 
-type fansIface struct{ d *Daemon }
+type fansIface struct{ daemon *Daemon }
 
 func (f *fansIface) check(sender dbus.Sender, fan string) *dbus.Error {
-	d := f.d
-	if d.hw.Fans == nil || !d.hw.Fans.Controllable() {
-		return errNotSupported("fan control")
+	daemon := f.daemon
+	if daemon.hw.Fans == nil || !daemon.hw.Fans.Controllable() {
+		return newNotSupportedError("fan control")
 	}
-	if err := d.authorize(sender, actionControl); err != nil {
+	if err := daemon.authorize(sender, actionControl); err != nil {
 		return err
 	}
-	if fan != "all" && !rules.Contains(d.hw.Fans.IDs(), fan) {
-		return errInvalid("unknown fan %q (ids: %v, or all)", fan, d.hw.Fans.IDs())
+	if fan != "all" && !rules.Contains(daemon.hw.Fans.IDs(), fan) {
+		return newInvalidError("unknown fan %q (ids: %v, or all)", fan, daemon.hw.Fans.IDs())
 	}
 	return nil
 }
 
-func (f *fansIface) remember(fan string, fn func(*state.Fan)) {
-	f.d.leaveScenario()
+func (f *fansIface) remember(fan string, applyChange func(*state.Fan)) {
+	f.daemon.leaveScenario()
 	ids := []string{fan}
 	if fan == "all" {
-		ids = f.d.hw.Fans.IDs()
+		ids = f.daemon.hw.Fans.IDs()
 	}
-	f.d.st.Update(func(s *state.Data) {
-		if s.Fans == nil {
-			s.Fans = map[string]state.Fan{}
+	f.daemon.stateStore.Update(func(data *state.Data) {
+		if data.Fans == nil {
+			data.Fans = map[string]state.Fan{}
 		}
 		for _, id := range ids {
-			st := s.Fans[id]
-			fn(&st)
-			s.Fans[id] = st
+			fanState := data.Fans[id]
+			applyChange(&fanState)
+			data.Fans[id] = fanState
 		}
 	})
 }
@@ -171,18 +171,18 @@ func (f *fansIface) SetMode(sender dbus.Sender, fan, mode string) *dbus.Error {
 	switch mode {
 	case "auto", "max", "manual":
 	default:
-		return errInvalid("unknown fan mode %q (auto, max, manual)", mode)
+		return newInvalidError("unknown fan mode %q (auto, max, manual)", mode)
 	}
-	if err := f.d.hw.Fans.SetMode(fan, mode); err != nil {
-		return errHardware(err)
+	if err := f.daemon.hw.Fans.SetMode(fan, mode); err != nil {
+		return newHardwareError(err)
 	}
-	f.remember(fan, func(s *state.Fan) {
-		s.Mode = mode
+	f.remember(fan, func(fanState *state.Fan) {
+		fanState.Mode = mode
 		if mode != "manual" {
-			s.Speed = 0
+			fanState.Speed = 0
 		}
 	})
-	f.d.refreshFans(true)
+	f.daemon.refreshFans(true)
 	return nil
 }
 
@@ -192,65 +192,65 @@ func (f *fansIface) SetSpeed(sender dbus.Sender, fan string, percent uint32) *db
 	}
 	ids := []string{fan}
 	if fan == "all" {
-		ids = f.d.hw.Fans.IDs()
+		ids = f.daemon.hw.Fans.IDs()
 	}
 	for _, id := range ids {
-		r := f.d.hw.Fans.Range(id)
-		if percent < r.Min || percent > r.Max {
-			return errInvalid("%d%% is outside the %s range %d-%d", percent, id, r.Min, r.Max)
+		speedRange := f.daemon.hw.Fans.Range(id)
+		if percent < speedRange.Min || percent > speedRange.Max {
+			return newInvalidError("%d%% is outside the %s range %d-%d", percent, id, speedRange.Min, speedRange.Max)
 		}
 	}
-	if err := f.d.hw.Fans.SetSpeed(fan, percent); err != nil {
-		return errHardware(err)
+	if err := f.daemon.hw.Fans.SetSpeed(fan, percent); err != nil {
+		return newHardwareError(err)
 	}
-	f.remember(fan, func(s *state.Fan) { s.Mode = "manual"; s.Speed = percent })
-	f.d.refreshFans(true)
+	f.remember(fan, func(fanState *state.Fan) { fanState.Mode = "manual"; fanState.Speed = percent })
+	f.daemon.refreshFans(true)
 	return nil
 }
 
 // ---- io.github.fnndk.Acerd1.Lighting ---------------------------------------
 
-type lightingIface struct{ d *Daemon }
+type lightingIface struct{ daemon *Daemon }
 
 func (l *lightingIface) SetKeyboardTimeout(sender dbus.Sender, seconds uint32) *dbus.Error {
-	d := l.d
-	if d.hw.Keyboard == nil {
-		return errNotSupported("keyboard backlight timeout")
+	daemon := l.daemon
+	if daemon.hw.Keyboard == nil {
+		return newNotSupportedError("keyboard backlight timeout")
 	}
-	if err := d.authorize(sender, actionControl); err != nil {
+	if err := daemon.authorize(sender, actionControl); err != nil {
 		return err
 	}
-	ok := false
-	for _, t := range d.hw.Keyboard.Timeouts() {
-		ok = ok || t == seconds
+	isListed := false
+	for _, timeout := range daemon.hw.Keyboard.Timeouts() {
+		isListed = isListed || timeout == seconds
 	}
-	if !ok {
-		return errInvalid("timeout %d not in %v", seconds, d.hw.Keyboard.Timeouts())
+	if !isListed {
+		return newInvalidError("timeout %d not in %v", seconds, daemon.hw.Keyboard.Timeouts())
 	}
-	if err := d.hw.Keyboard.SetTimeout(seconds); err != nil {
-		return errHardware(err)
+	if err := daemon.hw.Keyboard.SetTimeout(seconds); err != nil {
+		return newHardwareError(err)
 	}
-	d.leaveScenario()
-	d.setProp(ifLighting, "Keyboard", d.keyboardState())
+	daemon.leaveScenario()
+	daemon.setProp(ifLighting, "Keyboard", daemon.keyboardState())
 	return nil
 }
 
 // ---- io.github.fnndk.Acerd1.Battery ----------------------------------------
 
-type batteryIface struct{ d *Daemon }
+type batteryIface struct{ daemon *Daemon }
 
-func (b *batteryIface) SetChargeLimit(sender dbus.Sender, on bool) *dbus.Error {
-	d := b.d
-	if d.hw.BatteryCtl == nil || !d.hw.BatteryCtl.HasChargeLimit() {
-		return errNotSupported("charge limit")
+func (b *batteryIface) SetChargeLimit(sender dbus.Sender, isEnabled bool) *dbus.Error {
+	daemon := b.daemon
+	if daemon.hw.BatteryCtl == nil || !daemon.hw.BatteryCtl.HasChargeLimit() {
+		return newNotSupportedError("charge limit")
 	}
-	if err := d.authorize(sender, actionSettings); err != nil {
+	if err := daemon.authorize(sender, actionSettings); err != nil {
 		return err
 	}
-	if err := d.hw.BatteryCtl.SetChargeLimit(on); err != nil {
-		return errHardware(err)
+	if err := daemon.hw.BatteryCtl.SetChargeLimit(isEnabled); err != nil {
+		return newHardwareError(err)
 	}
-	d.setProp(ifBattery, "ChargeLimit", d.chargeLimit())
+	daemon.setProp(ifBattery, "ChargeLimit", daemon.isChargeLimitOn())
 	return nil
 }
 
@@ -262,42 +262,42 @@ func (b *batteryIface) StopCalibration(sender dbus.Sender) *dbus.Error {
 	return b.setCalibration(sender, false)
 }
 
-func (b *batteryIface) setCalibration(sender dbus.Sender, on bool) *dbus.Error {
-	d := b.d
-	if d.hw.BatteryCtl == nil || !d.hw.BatteryCtl.HasCalibration() {
-		return errNotSupported("battery calibration")
+func (b *batteryIface) setCalibration(sender dbus.Sender, shouldCalibrate bool) *dbus.Error {
+	daemon := b.daemon
+	if daemon.hw.BatteryCtl == nil || !daemon.hw.BatteryCtl.HasCalibration() {
+		return newNotSupportedError("battery calibration")
 	}
-	if err := d.authorize(sender, actionSettings); err != nil {
+	if err := daemon.authorize(sender, actionSettings); err != nil {
 		return err
 	}
-	if on && d.readPower().Source != "ac" {
-		return errNotAllowed("calibration needs the AC adapter connected")
+	if shouldCalibrate && daemon.readPower().Source != "ac" {
+		return newNotAllowedError("calibration needs the AC adapter connected")
 	}
-	if err := d.hw.BatteryCtl.SetCalibrating(on); err != nil {
-		return errHardware(err)
+	if err := daemon.hw.BatteryCtl.SetCalibrating(shouldCalibrate); err != nil {
+		return newHardwareError(err)
 	}
-	d.updateCalibrating()
+	daemon.updateCalibrating()
 	return nil
 }
 
 func (b *batteryIface) SetUsbCharging(sender dbus.Sender, percent uint32) *dbus.Error {
-	d := b.d
-	if d.hw.USB == nil {
-		return errNotSupported("USB charging")
+	daemon := b.daemon
+	if daemon.hw.USB == nil {
+		return newNotSupportedError("USB charging")
 	}
-	if err := d.authorize(sender, actionSettings); err != nil {
+	if err := daemon.authorize(sender, actionSettings); err != nil {
 		return err
 	}
-	ok := false
-	for _, v := range d.hw.USB.Values() {
-		ok = ok || v == percent
+	isListed := false
+	for _, value := range daemon.hw.USB.Values() {
+		isListed = isListed || value == percent
 	}
-	if !ok {
-		return errInvalid("%d not in %v", percent, d.hw.USB.Values())
+	if !isListed {
+		return newInvalidError("%d not in %v", percent, daemon.hw.USB.Values())
 	}
-	if err := d.hw.USB.Set(percent); err != nil {
-		return errHardware(err)
+	if err := daemon.hw.USB.Set(percent); err != nil {
+		return newHardwareError(err)
 	}
-	d.setProp(ifBattery, "UsbCharging", d.usbCharging())
+	daemon.setProp(ifBattery, "UsbCharging", daemon.usbCharging())
 	return nil
 }

@@ -29,26 +29,26 @@ func TestModels(t *testing.T) {
 	if len(roots) == 0 {
 		t.Fatal("no fixtures in testdata/models")
 	}
-	for _, src := range roots {
-		model := filepath.Base(filepath.Dir(src))
+	for _, source := range roots {
+		model := filepath.Base(filepath.Dir(source))
 		t.Run(model, func(t *testing.T) {
 			dir := t.TempDir()
-			copyTree(t, src, dir)
+			copyTree(t, source, dir)
 			before := snapshot(t, dir)
 			Root = dir
 			defer func() { Root = "" }()
 
 			got := exercise(Probe())
 			got["writes"] = changed(before, snapshot(t, dir))
-			b, err := json.MarshalIndent(got, "", "  ")
+			encoded, err := json.MarshalIndent(got, "", "  ")
 			if err != nil {
 				t.Fatal(err)
 			}
-			b = append(b, '\n')
+			encoded = append(encoded, '\n')
 
-			golden := filepath.Join(filepath.Dir(src), "expected.json")
+			golden := filepath.Join(filepath.Dir(source), "expected.json")
 			if *update {
-				if err := os.WriteFile(golden, b, 0o644); err != nil {
+				if err := os.WriteFile(golden, encoded, 0o644); err != nil {
 					t.Fatal(err)
 				}
 				return
@@ -57,8 +57,8 @@ func TestModels(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v (create it with -update)", err)
 			}
-			if string(want) != string(b) {
-				t.Errorf("%s differs from what the code gives now (-update accepts it):\n%s", golden, lineDiff(string(want), string(b)))
+			if string(want) != string(encoded) {
+				t.Errorf("%s differs from what the code gives now (-update accepts it):\n%s", golden, lineDiff(string(want), string(encoded)))
 			}
 		})
 	}
@@ -76,20 +76,20 @@ func TestModelsKbdDMI(t *testing.T) {
 	if len(tables) == 0 {
 		t.Fatal("no dmi-170.txt in testdata/models")
 	}
-	for _, f := range tables {
-		dir := filepath.Dir(f)
+	for _, tablePath := range tables {
+		dir := filepath.Dir(tablePath)
 		t.Run(filepath.Base(dir), func(t *testing.T) {
-			text, err := os.ReadFile(f)
+			text, err := os.ReadFile(tablePath)
 			if err != nil {
 				t.Fatal(err)
 			}
-			listed, present, err := kbdBacklightInDMI(string(text))
+			isListed, isPresent, err := kbdBacklightInDMI(string(text))
 			if err != nil {
-				t.Fatalf("%s: %v", f, err)
+				t.Fatalf("%s: %v", tablePath, err)
 			}
-			attrs, _ := filepath.Glob(filepath.Join(dir, "root/sys/devices/platform/acer-wmi-extras/kbd_backlight_*"))
-			if listed && !present && len(attrs) > 0 {
-				t.Errorf("the DMI table lists no keyboard backlight, so acer-wmi-extras hides %v", attrs)
+			attributes, _ := filepath.Glob(filepath.Join(dir, "root/sys/devices/platform/acer-wmi-extras/kbd_backlight_*"))
+			if isListed && !isPresent && len(attributes) > 0 {
+				t.Errorf("the DMI table lists no keyboard backlight, so acer-wmi-extras hides %v", attributes)
 			}
 		})
 	}
@@ -98,112 +98,112 @@ func TestModelsKbdDMI(t *testing.T) {
 // kbdBacklightInDMI decodes a DMI type 0xAA structure as acer-wmi-extras does:
 // after the header, five u16 bitmaps of the functions present (communication,
 // application, media, display, others), then { code, 2, u16 bit } entries.
-func kbdBacklightInDMI(dmidecode string) (listed, present bool, err error) {
-	var b []byte
-	in := false
+func kbdBacklightInDMI(dmidecode string) (isListed, isPresent bool, err error) {
+	var data []byte
+	isInData := false
 	for _, line := range strings.Split(dmidecode, "\n") {
 		if strings.TrimSpace(line) == "Header and Data:" {
-			in = true
+			isInData = true
 			continue
 		}
-		if !in {
+		if !isInData {
 			continue
 		}
 		if !strings.HasPrefix(line, "\t\t") {
 			break
 		}
-		for _, tok := range strings.Fields(line) {
-			v, err := strconv.ParseUint(tok, 16, 8)
+		for _, token := range strings.Fields(line) {
+			value, err := strconv.ParseUint(token, 16, 8)
 			if err != nil {
-				return false, false, fmt.Errorf("byte %q: %v", tok, err)
+				return false, false, fmt.Errorf("byte %q: %v", token, err)
 			}
-			b = append(b, byte(v))
+			data = append(data, byte(value))
 		}
 	}
-	if len(b) < 14 || b[0] != 0xAA || int(b[1]) != len(b) {
-		return false, false, fmt.Errorf("not a complete type 170 structure (%d bytes)", len(b))
+	if len(data) < 14 || data[0] != 0xAA || int(data[1]) != len(data) {
+		return false, false, fmt.Errorf("not a complete type 170 structure (%d bytes)", len(data))
 	}
-	le16 := func(i int) uint16 { return uint16(b[i]) | uint16(b[i+1])<<8 }
-	for i := 14; i+4 <= len(b); i += 4 {
-		if b[i+1] != 2 {
-			return false, false, fmt.Errorf("entry at byte %d has size %d, not 2", i, b[i+1])
+	littleEndian16 := func(i int) uint16 { return uint16(data[i]) | uint16(data[i+1])<<8 }
+	for i := 14; i+4 <= len(data); i += 4 {
+		if data[i+1] != 2 {
+			return false, false, fmt.Errorf("entry at byte %d has size %d, not 2", i, data[i+1])
 		}
-		if b[i] == 0x84 {
-			return true, le16(12)&le16(i+2) != 0, nil
+		if data[i] == 0x84 {
+			return true, littleEndian16(12)&littleEndian16(i+2) != 0, nil
 		}
 	}
 	return false, false, nil
 }
 
 // exercise reads every backend of h, then changes each once, in a fixed order.
-func exercise(h *Hardware) map[string]interface{} {
+func exercise(hardware *Hardware) map[string]interface{} {
 	out := map[string]interface{}{
-		"capabilities": h.Capabilities(),
-		"model":        h.Model,
-		"setup":        h.Setup.Items(),
+		"capabilities": hardware.Capabilities(),
+		"model":        hardware.Model,
+		"setup":        hardware.Setup.Items(),
 	}
 	read := map[string]interface{}{}
 	var actions []string
-	do := func(what string, err error) {
+	record := func(what string, err error) {
 		if err != nil {
 			what += ": " + err.Error()
 		}
 		actions = append(actions, what)
 	}
 
-	if h.Profiles != nil {
-		read["profile"], _ = h.Profiles.Current()
-		sup := h.Profiles.Supported()
-		p := sup[len(sup)-1]
-		do("profile "+p, h.Profiles.Set(p))
+	if hardware.Profiles != nil {
+		read["profile"], _ = hardware.Profiles.Current()
+		supported := hardware.Profiles.Supported()
+		profile := supported[len(supported)-1]
+		record("profile "+profile, hardware.Profiles.Set(profile))
 	}
-	if h.Fans != nil {
-		read["fans"], _ = h.Fans.State()
-		if h.Fans.Controllable() {
-			do("fans all max", h.Fans.SetMode("all", "max"))
-			do("fan cpu 40%", h.Fans.SetSpeed("cpu", 40))
+	if hardware.Fans != nil {
+		read["fans"], _ = hardware.Fans.State()
+		if hardware.Fans.Controllable() {
+			record("fans all max", hardware.Fans.SetMode("all", "max"))
+			record("fan cpu 40%", hardware.Fans.SetSpeed("cpu", 40))
 		}
 	}
-	if h.Thermal != nil {
-		read["temps"], _ = h.Thermal.Temps()
+	if hardware.Thermal != nil {
+		read["temps"], _ = hardware.Thermal.Temps()
 	}
-	if h.Keyboard != nil {
-		t, _ := h.Keyboard.Timeout()
-		on, _ := h.Keyboard.On()
-		read["keyboard"] = map[string]interface{}{"timeout": t, "on": on}
-		do("keyboard timeout 0", h.Keyboard.SetTimeout(0))
+	if hardware.Keyboard != nil {
+		timeout, _ := hardware.Keyboard.Timeout()
+		isOn, _ := hardware.Keyboard.On()
+		read["keyboard"] = map[string]interface{}{"timeout": timeout, "on": isOn}
+		record("keyboard timeout 0", hardware.Keyboard.SetTimeout(0))
 	}
-	if h.USB != nil {
-		read["usb_charging"], _ = h.USB.Get()
-		do("usb charging 20%", h.USB.Set(20))
+	if hardware.USB != nil {
+		read["usb_charging"], _ = hardware.USB.Get()
+		record("usb charging 20%", hardware.USB.Set(20))
 	}
-	if h.BatteryCtl != nil {
-		limit, _ := h.BatteryCtl.ChargeLimit()
-		calib, _ := h.BatteryCtl.Calibrating()
-		read["battery_control"] = map[string]interface{}{"charge_limit": limit, "calibrating": calib}
-		if h.BatteryCtl.HasChargeLimit() {
-			do(fmt.Sprintf("charge limit %v", !limit), h.BatteryCtl.SetChargeLimit(!limit))
+	if hardware.BatteryCtl != nil {
+		isLimited, _ := hardware.BatteryCtl.ChargeLimit()
+		isCalibrating, _ := hardware.BatteryCtl.Calibrating()
+		read["battery_control"] = map[string]interface{}{"charge_limit": isLimited, "calibrating": isCalibrating}
+		if hardware.BatteryCtl.HasChargeLimit() {
+			record(fmt.Sprintf("charge limit %v", !isLimited), hardware.BatteryCtl.SetChargeLimit(!isLimited))
 		}
-		if h.BatteryCtl.HasCalibration() {
-			do("calibration on", h.BatteryCtl.SetCalibrating(true))
+		if hardware.BatteryCtl.HasCalibration() {
+			record("calibration on", hardware.BatteryCtl.SetCalibrating(true))
 		}
 	}
-	if h.Battery != nil {
-		read["power"], _ = h.Battery.Power()
-		hl, err := h.Battery.Health()
+	if hardware.Battery != nil {
+		read["power"], _ = hardware.Battery.Power()
+		healthInfo, err := hardware.Battery.Health()
 		if err == nil {
-			health := map[string]interface{}{"cycles": hl.Cycles, "full_uwh": hl.Full, "design_uwh": hl.Design,
-				"status": hl.Status, "voltage_mv": hl.Voltage, "current_ma": hl.Current}
-			if !math.IsNaN(hl.Temp) {
-				health["temp"] = hl.Temp
+			health := map[string]interface{}{"cycles": healthInfo.Cycles, "full_uwh": healthInfo.Full, "design_uwh": healthInfo.Design,
+				"status": healthInfo.Status, "voltage_mv": healthInfo.Voltage, "current_ma": healthInfo.Current}
+			if !math.IsNaN(healthInfo.Temp) {
+				health["temp"] = healthInfo.Temp
 			}
 			read["health"] = health
 		}
 	}
-	for _, it := range h.Setup.Items() {
+	for _, it := range hardware.Setup.Items() {
 		if it.State == "needed" && it.ID != "signing_key" {
-			_, err := h.Setup.Apply(it.ID)
-			do("setup "+it.ID, err)
+			_, err := hardware.Setup.Apply(it.ID)
+			record("setup "+it.ID, err)
 		}
 	}
 	out["read"] = read
@@ -211,22 +211,22 @@ func exercise(h *Hardware) map[string]interface{} {
 	return out
 }
 
-func copyTree(t *testing.T, src, dst string) {
+func copyTree(t *testing.T, source, destination string) {
 	t.Helper()
-	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(src, p)
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
+		relativePath, _ := filepath.Rel(source, path)
+		target := filepath.Join(destination, relativePath)
+		if entry.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		b, err := os.ReadFile(p)
+		contents, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(target, b, 0o644)
+		return os.WriteFile(target, contents, 0o644)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -237,15 +237,15 @@ func copyTree(t *testing.T, src, dst string) {
 func snapshot(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
 			return err
 		}
-		b, err := os.ReadFile(p)
+		contents, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		files[strings.TrimPrefix(p, dir)] = string(b)
+		files[strings.TrimPrefix(path, dir)] = string(contents)
 		return nil
 	})
 	if err != nil {
@@ -257,9 +257,9 @@ func snapshot(t *testing.T, dir string) map[string]string {
 // changed lists the files that are new or different after the actions.
 func changed(before, after map[string]string) map[string]string {
 	out := map[string]string{}
-	for p, v := range after {
-		if old, ok := before[p]; !ok || old != v {
-			out[p] = v
+	for path, contents := range after {
+		if previous, ok := before[path]; !ok || previous != contents {
+			out[path] = contents
 		}
 	}
 	return out
@@ -267,19 +267,19 @@ func changed(before, after map[string]string) map[string]string {
 
 // lineDiff prints the lines that differ, with their line numbers.
 func lineDiff(want, got string) string {
-	w, g := strings.Split(want, "\n"), strings.Split(got, "\n")
-	var b strings.Builder
-	for i := 0; i < len(w) || i < len(g); i++ {
-		var wl, gl string
-		if i < len(w) {
-			wl = w[i]
+	wantLines, gotLines := strings.Split(want, "\n"), strings.Split(got, "\n")
+	var diff strings.Builder
+	for i := 0; i < len(wantLines) || i < len(gotLines); i++ {
+		var wantLine, gotLine string
+		if i < len(wantLines) {
+			wantLine = wantLines[i]
 		}
-		if i < len(g) {
-			gl = g[i]
+		if i < len(gotLines) {
+			gotLine = gotLines[i]
 		}
-		if wl != gl {
-			fmt.Fprintf(&b, "%4d - %s\n     + %s\n", i+1, wl, gl)
+		if wantLine != gotLine {
+			fmt.Fprintf(&diff, "%4d - %s\n     + %s\n", i+1, wantLine, gotLine)
 		}
 	}
-	return b.String()
+	return diff.String()
 }

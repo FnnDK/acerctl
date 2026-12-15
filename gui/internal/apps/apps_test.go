@@ -11,24 +11,24 @@ import (
 
 func fakeResolver(files map[string]string) *resolver {
 	return &resolver{
-		lookPath: func(n string) (string, error) {
-			if _, ok := files["/usr/bin/"+n]; ok {
-				return "/usr/bin/" + n, nil
+		lookPath: func(name string) (string, error) {
+			if _, ok := files["/usr/bin/"+name]; ok {
+				return "/usr/bin/" + name, nil
 			}
 			return "", errors.New("not found")
 		},
-		readFile: func(p string) ([]byte, error) {
-			if s, ok := files[p]; ok {
-				return []byte(s), nil
+		readFile: func(path string) ([]byte, error) {
+			if content, ok := files[path]; ok {
+				return []byte(content), nil
 			}
 			return nil, os.ErrNotExist
 		},
-		flatpakRoot: []string{"/var/lib/flatpak"},
+		flatpakRoots: []string{"/var/lib/flatpak"},
 	}
 }
 
 func TestNames(t *testing.T) {
-	r := fakeResolver(map[string]string{
+	testResolver := fakeResolver(map[string]string{
 		"/var/lib/flatpak/app/com.discordapp.Discord/current/active/metadata":                         "[Application]\nname=com.discordapp.Discord\ncommand=com.discordapp.Discord\n",
 		"/var/lib/flatpak/app/com.discordapp.Discord/current/active/files/bin/com.discordapp.Discord": "#!/bin/sh\nexport FOO=1\nexec zypak-wrapper /app/discord/Discord \"$@\"\n",
 		"/var/lib/flatpak/app/org.example.Tool/current/active/metadata":                               "[Application]\ncommand=tool-launcher\n",
@@ -66,10 +66,10 @@ func TestNames(t *testing.T) {
 		{`/opt/phpstorm/bin/phpstorm.sh %f`, "phpstorm.sh", "", ""},
 		{`luanti`, "luanti", "", ""},
 	}
-	for _, c := range cases {
-		names, via, kind := r.names(splitExec(unescape(c.exec)), "")
-		if got := strings.Join(names, " "); got != c.names || via != c.via || kind != c.kind {
-			t.Errorf("%s:\n got %q via %q (%s)\nwant %q via %q (%s)", c.exec, got, via, kind, c.names, c.via, c.kind)
+	for _, testCase := range cases {
+		names, via, kind := testResolver.resolveNames(splitExec(unescape(testCase.exec)), "")
+		if got := strings.Join(names, " "); got != testCase.names || via != testCase.via || kind != testCase.kind {
+			t.Errorf("%s:\n got %q via %q (%s)\nwant %q via %q (%s)", testCase.exec, got, via, kind, testCase.names, testCase.via, testCase.kind)
 		}
 	}
 }
@@ -82,18 +82,18 @@ func TestSplitExec(t *testing.T) {
 	}
 }
 
-func write(t *testing.T, path, s string) {
+func write(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestScan(t *testing.T) {
-	home, sys := t.TempDir(), t.TempDir()
+	home, systemDir := t.TempDir(), t.TempDir()
 	t.Setenv("LANG", "pt_BR.UTF-8")
 	t.Setenv("LC_ALL", "")
 	t.Setenv("LC_MESSAGES", "")
@@ -101,50 +101,50 @@ func TestScan(t *testing.T) {
 		return "[Desktop Entry]\nType=Application\n" + extra + "\n[Desktop Action new]\nName=Other\nExec=other\n"
 	}
 	write(t, home+"/applications/hidden.desktop", entry("Name=Hidden\nExec=hidden\nHidden=true"))
-	write(t, sys+"/applications/hidden.desktop", entry("Name=Shown below\nExec=hidden"))
+	write(t, systemDir+"/applications/hidden.desktop", entry("Name=Shown below\nExec=hidden"))
 	write(t, home+"/applications/files.desktop", entry("Name=Files\nName[pt_BR]=Arquivos\nName[pt]=Ficheiros\nExec=nautilus --new-window %U\nIcon=org.gnome.Nautilus\nKeywords=folder;manager;"))
-	write(t, sys+"/applications/files.desktop", entry("Name=Old files\nExec=old"))
-	write(t, sys+"/applications/kde4/kwrite.desktop", entry("Name=KWrite\nExec=kwrite %U\nIcon=/abs/missing.png"))
-	write(t, sys+"/applications/nodisplay.desktop", entry("Name=Helper\nExec=helper\nNoDisplay=true"))
-	write(t, sys+"/applications/kdeonly.desktop", entry("Name=KDE thing\nExec=kthing\nOnlyShowIn=KDE;"))
-	write(t, sys+"/applications/notgnome.desktop", entry("Name=Not GNOME\nExec=ng\nNotShowIn=GNOME;"))
-	write(t, sys+"/applications/tryexec.desktop", entry("Name=Missing\nExec=missing\nTryExec=/nonexistent/missing"))
-	write(t, sys+"/applications/game.desktop", entry("Name=Some Game\nExec=steam steam://rungameid/1\nIcon=steam_icon_1"))
-	write(t, sys+"/applications/org.example.Maps.desktop", entry("Name=Maps\nExec=gapplication launch org.example.Maps\nDBusActivatable=true"))
-	write(t, sys+"/dbus-1/services/org.example.Maps.service", "[D-BUS Service]\nName=org.example.Maps\nExec=/usr/libexec/example-maps --gapplication-service\n")
-	write(t, sys+"/applications/link.desktop", "[Desktop Entry]\nType=Link\nName=Site\nURL=https://example.com\n")
+	write(t, systemDir+"/applications/files.desktop", entry("Name=Old files\nExec=old"))
+	write(t, systemDir+"/applications/kde4/kwrite.desktop", entry("Name=KWrite\nExec=kwrite %U\nIcon=/abs/missing.png"))
+	write(t, systemDir+"/applications/nodisplay.desktop", entry("Name=Helper\nExec=helper\nNoDisplay=true"))
+	write(t, systemDir+"/applications/kdeonly.desktop", entry("Name=KDE thing\nExec=kthing\nOnlyShowIn=KDE;"))
+	write(t, systemDir+"/applications/notgnome.desktop", entry("Name=Not GNOME\nExec=ng\nNotShowIn=GNOME;"))
+	write(t, systemDir+"/applications/tryexec.desktop", entry("Name=Missing\nExec=missing\nTryExec=/nonexistent/missing"))
+	write(t, systemDir+"/applications/game.desktop", entry("Name=Some Game\nExec=steam steam://rungameid/1\nIcon=steam_icon_1"))
+	write(t, systemDir+"/applications/org.example.Maps.desktop", entry("Name=Maps\nExec=gapplication launch org.example.Maps\nDBusActivatable=true"))
+	write(t, systemDir+"/dbus-1/services/org.example.Maps.service", "[D-BUS Service]\nName=org.example.Maps\nExec=/usr/libexec/example-maps --gapplication-service\n")
+	write(t, systemDir+"/applications/link.desktop", "[Desktop Entry]\nType=Link\nName=Site\nURL=https://example.com\n")
 	// Icons: a theme inheriting hicolor, and a pixmap.
-	write(t, sys+"/icons/hicolor/index.theme", "[Icon Theme]\nName=Hicolor\nDirectories=48x48/apps,scalable/apps\n\n[48x48/apps]\nSize=48\nType=Threshold\n\n[scalable/apps]\nSize=128\nMinSize=8\nMaxSize=512\nType=Scalable\n")
-	write(t, sys+"/icons/hicolor/48x48/apps/org.gnome.Nautilus.png", "png")
-	write(t, sys+"/icons/hicolor/scalable/apps/org.gnome.Nautilus.svg", "<svg/>")
-	write(t, sys+"/icons/Mine/index.theme", "[Icon Theme]\nName=Mine\nInherits=hicolor\nDirectories=64x64/apps\n\n[64x64/apps]\nSize=64\nType=Fixed\n")
-	write(t, sys+"/icons/Mine/64x64/apps/steam_icon_1.png", "png")
-	write(t, sys+"/pixmaps/kwrite.xpm", "xpm")
+	write(t, systemDir+"/icons/hicolor/index.theme", "[Icon Theme]\nName=Hicolor\nDirectories=48x48/apps,scalable/apps\n\n[48x48/apps]\nSize=48\nType=Threshold\n\n[scalable/apps]\nSize=128\nMinSize=8\nMaxSize=512\nType=Scalable\n")
+	write(t, systemDir+"/icons/hicolor/48x48/apps/org.gnome.Nautilus.png", "png")
+	write(t, systemDir+"/icons/hicolor/scalable/apps/org.gnome.Nautilus.svg", "<svg/>")
+	write(t, systemDir+"/icons/Mine/index.theme", "[Icon Theme]\nName=Mine\nInherits=hicolor\nDirectories=64x64/apps\n\n[64x64/apps]\nSize=64\nType=Fixed\n")
+	write(t, systemDir+"/icons/Mine/64x64/apps/steam_icon_1.png", "png")
+	write(t, systemDir+"/pixmaps/kwrite.xpm", "xpm")
 
-	o := Options{Lang: "pt", Desktops: []string{"GNOME"}, DataDirs: []string{home, sys}}
-	o.Icons = NewIconTheme("Mine", 128, o.DataDirs)
-	got := map[string]Entry{}
+	scanOptions := Options{Lang: "pt", Desktops: []string{"GNOME"}, DataDirs: []string{home, systemDir}}
+	scanOptions.Icons = NewIconTheme("Mine", 128, scanOptions.DataDirs)
+	entriesByID := map[string]Entry{}
 	var order []string
-	for _, e := range Scan(o) {
-		got[e.ID] = e
-		order = append(order, e.Name)
+	for _, scanned := range Scan(scanOptions) {
+		entriesByID[scanned.ID] = scanned
+		order = append(order, scanned.Name)
 	}
 	if want := []string{"Arquivos", "KWrite", "Maps", "Some Game"}; !reflect.DeepEqual(order, want) {
 		t.Fatalf("entries %q, want %q", order, want)
 	}
-	f := got["files.desktop"]
-	if !reflect.DeepEqual(f.Match, []string{"nautilus"}) || f.IconPath != sys+"/icons/hicolor/scalable/apps/org.gnome.Nautilus.svg" ||
-		!reflect.DeepEqual(f.Keywords, []string{"folder", "manager"}) {
-		t.Errorf("files: %+v", f)
+	filesEntry := entriesByID["files.desktop"]
+	if !reflect.DeepEqual(filesEntry.Match, []string{"nautilus"}) || filesEntry.IconPath != systemDir+"/icons/hicolor/scalable/apps/org.gnome.Nautilus.svg" ||
+		!reflect.DeepEqual(filesEntry.Keywords, []string{"folder", "manager"}) {
+		t.Errorf("files: %+v", filesEntry)
 	}
-	if k := got["kde4-kwrite.desktop"]; k.IconPath != "" || !reflect.DeepEqual(k.Match, []string{"kwrite"}) {
-		t.Errorf("kwrite: %+v", k)
+	if kwriteEntry := entriesByID["kde4-kwrite.desktop"]; kwriteEntry.IconPath != "" || !reflect.DeepEqual(kwriteEntry.Match, []string{"kwrite"}) {
+		t.Errorf("kwrite: %+v", kwriteEntry)
 	}
-	if m := got["org.example.Maps.desktop"]; !reflect.DeepEqual(m.Match, []string{"example-maps"}) || m.Via != "" {
-		t.Errorf("maps: %+v", m)
+	if mapsEntry := entriesByID["org.example.Maps.desktop"]; !reflect.DeepEqual(mapsEntry.Match, []string{"example-maps"}) || mapsEntry.Via != "" {
+		t.Errorf("maps: %+v", mapsEntry)
 	}
-	if g := got["game.desktop"]; len(g.Match) != 0 || g.Via != "steam" || g.IconPath != sys+"/icons/Mine/64x64/apps/steam_icon_1.png" {
-		t.Errorf("game: %+v", g)
+	if gameEntry := entriesByID["game.desktop"]; len(gameEntry.Match) != 0 || gameEntry.Via != "steam" || gameEntry.IconPath != systemDir+"/icons/Mine/64x64/apps/steam_icon_1.png" {
+		t.Errorf("game: %+v", gameEntry)
 	}
 }
 
@@ -153,11 +153,11 @@ func TestProcesses(t *testing.T) {
 	proc := func(pid, uid, comm string, argv ...string) {
 		write(t, root+"/"+pid+"/status", "Name:\t"+comm+"\nUid:\t"+uid+"\t"+uid+"\t"+uid+"\t"+uid+"\n")
 		write(t, root+"/"+pid+"/comm", comm+"\n")
-		cmd := ""
-		for _, a := range argv {
-			cmd += a + "\x00"
+		cmdline := ""
+		for _, arg := range argv {
+			cmdline += arg + "\x00"
 		}
-		write(t, root+"/"+pid+"/cmdline", cmd)
+		write(t, root+"/"+pid+"/cmdline", cmdline)
 	}
 	proc("100", "1000", "firefox", "/usr/lib/firefox/firefox")
 	proc("101", "1000", "firefox", "/usr/lib/firefox/firefox", "-contentproc")
@@ -175,8 +175,8 @@ func TestProcesses(t *testing.T) {
 		{Name: "Discord", Match: []string{"com.discordapp.discord"}, WMClass: "discord"},
 	}
 	var got []string
-	for _, p := range Processes(root, 1000, entries) {
-		got = append(got, p.Kind+":"+p.Name+"="+p.Match+"×"+string(rune('0'+p.Count)))
+	for _, process := range Processes(root, 1000, entries) {
+		got = append(got, process.Kind+":"+process.Name+"="+process.Match+"×"+string(rune('0'+process.Count)))
 	}
 	want := []string{
 		"app:Discord=discord×1", "app:Firefox=firefox×2",

@@ -21,10 +21,10 @@ import (
 	"acerctl/daemon/internal/state"
 )
 
-// privateBus starts a session dbus-daemon for the test and points
+// startPrivateBus starts a session dbus-daemon for the test and points
 // DBUS_SESSION_BUS_ADDRESS at it. Without dbus-daemon the test is skipped,
 // except in CI, where it must run.
-func privateBus(t *testing.T) {
+func startPrivateBus(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("dbus-daemon"); err != nil {
 		if os.Getenv("CI") != "" {
@@ -69,15 +69,15 @@ func startSlowFakePPD(t *testing.T, active string, delay time.Duration) *fakePPD
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	f := &fakePPD{conn: conn}
+	fake := &fakePPD{conn: conn}
 	_, err = prop.Export(conn, "/net/hadess/PowerProfiles", prop.Map{
 		"net.hadess.PowerProfiles": {
 			"ActiveProfile": {Value: active, Writable: true, Emit: prop.EmitTrue,
-				Callback: func(c *prop.Change) *dbus.Error {
+				Callback: func(change *prop.Change) *dbus.Error {
 					time.Sleep(delay)
-					f.mu.Lock()
-					f.sets = append(f.sets, c.Value.(string))
-					f.mu.Unlock()
+					fake.mu.Lock()
+					fake.sets = append(fake.sets, change.Value.(string))
+					fake.mu.Unlock()
 					return nil
 				}},
 		},
@@ -89,7 +89,7 @@ func startSlowFakePPD(t *testing.T, active string, delay time.Duration) *fakePPD
 		reply != dbus.RequestNameReplyPrimaryOwner {
 		t.Fatalf("own %s: %v %v", ppd.BusName, reply, err)
 	}
-	return f
+	return fake
 }
 
 func (f *fakePPD) written() []string {
@@ -101,16 +101,16 @@ func (f *fakePPD) written() []string {
 // startDaemon runs a simulated ANV15-52 on the private bus until the test ends.
 func startDaemon(t *testing.T) *dbus.Conn {
 	t.Helper()
-	h, err := hw.Simulate("ANV15-52")
+	hardware, err := hw.Simulate("ANV15-52")
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	d := New(Config{Session: true, NoPolkit: true, Version: "test"}, h,
+	daemon := New(Config{Session: true, NoPolkit: true, Version: "test"}, hardware,
 		state.Load(filepath.Join(dir, "state.json")), scenarios.Load(filepath.Join(dir, "scenarios.json")))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { d.Run(ctx); close(done) }()
+	go func() { daemon.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 
 	conn, err := dbus.ConnectSessionBus()
@@ -123,10 +123,10 @@ func startDaemon(t *testing.T) *dbus.Conn {
 	return conn
 }
 
-func waitFor(t *testing.T, what string, ok func() bool) {
+func waitFor(t *testing.T, what string, isDone func() bool) {
 	t.Helper()
 	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-		if ok() {
+		if isDone() {
 			return
 		}
 	}
@@ -134,12 +134,12 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 }
 
 func modeProp(conn *dbus.Conn, name string) string {
-	v, err := conn.Object(busName, objPath).GetProperty(ifMode + "." + name)
+	variant, err := conn.Object(busName, objectPath).GetProperty(ifMode + "." + name)
 	if err != nil {
 		return ""
 	}
-	s, _ := v.Value().(string)
-	return s
+	text, _ := variant.Value().(string)
+	return text
 }
 
 func currentMode(conn *dbus.Conn) string { return modeProp(conn, "Current") }
@@ -154,9 +154,9 @@ func desktopPicks(t *testing.T, conn *dbus.Conn, profile string) {
 	}
 }
 
-func contains(l []string, s string) bool {
-	for _, v := range l {
-		if v == s {
+func contains(items []string, target string) bool {
+	for _, item := range items {
+		if item == target {
 			return true
 		}
 	}
@@ -167,33 +167,33 @@ func contains(l []string, s string) bool {
 // its name after the daemon looked for it. The daemon must still pick it up,
 // move it to the current mode and follow desktop changes.
 func TestPPDAppearsAfterStart(t *testing.T) {
-	privateBus(t)
+	startPrivateBus(t)
 	conn := startDaemon(t)
 	time.Sleep(500 * time.Millisecond) // the daemon has looked for the PPD and found none
-	if p := modeProp(conn, "PPD"); p != "" {
-		t.Fatalf("Mode.PPD = %q with no PPD on the bus", p)
+	if ppdName := modeProp(conn, "PPD"); ppdName != "" {
+		t.Fatalf("Mode.PPD = %q with no PPD on the bus", ppdName)
 	}
-	f := startFakePPD(t, "power-saver")
-	waitFor(t, "the daemon moving the new PPD to balanced", func() bool { return contains(f.written(), "balanced") })
+	fake := startFakePPD(t, "power-saver")
+	waitFor(t, "the daemon moving the new PPD to balanced", func() bool { return contains(fake.written(), "balanced") })
 	waitFor(t, "Mode.PPD naming the new PPD", func() bool { return modeProp(conn, "PPD") != "" })
 	// The sync with the new PPD is still waiting for tuned when the desktop
 	// changes the profile; the desktop choice must be the one that stays.
 	desktopPicks(t, conn, "performance")
 	waitFor(t, "the mode following the desktop", func() bool { return currentMode(conn) == "balanced-performance" })
 	time.Sleep(settleTimeout + time.Second)
-	if m := currentMode(conn); m != "balanced-performance" {
-		t.Fatalf("mode went back to %s after the desktop chose performance", m)
+	if mode := currentMode(conn); mode != "balanced-performance" {
+		t.Fatalf("mode went back to %s after the desktop chose performance", mode)
 	}
-	f.conn.Close() // the PPD leaves the bus
+	fake.conn.Close() // the PPD leaves the bus
 	waitFor(t, "Mode.PPD cleared", func() bool { return modeProp(conn, "PPD") == "" })
 }
 
 // TestPPDPresentAtStart is the ordered start: the PPD is already on the bus.
 func TestPPDPresentAtStart(t *testing.T) {
-	privateBus(t)
+	startPrivateBus(t)
 	startFakePPD(t, "balanced")
 	conn := startDaemon(t)
-	if p := modeProp(conn, "PPD"); p == "" {
+	if ppdName := modeProp(conn, "PPD"); ppdName == "" {
 		t.Fatal("Mode.PPD empty with a PPD on the bus")
 	}
 	desktopPicks(t, conn, "performance")
@@ -206,18 +206,18 @@ func TestPPDPresentAtStart(t *testing.T) {
 // the PPD kept switching each other for good. After a burst of desktop
 // changes on a slow PPD the writes must stop, on the last profile picked.
 func TestPPDBurstSettles(t *testing.T) {
-	privateBus(t)
-	f := startSlowFakePPD(t, "balanced", 500*time.Millisecond)
+	startPrivateBus(t)
+	fake := startSlowFakePPD(t, "balanced", 500*time.Millisecond)
 	conn := startDaemon(t)
-	for _, p := range []string{"performance", "power-saver", "performance", "balanced", "power-saver"} {
-		desktopPicks(t, conn, p)
+	for _, profile := range []string{"performance", "power-saver", "performance", "balanced", "power-saver"} {
+		desktopPicks(t, conn, profile)
 	}
 	// One daemon round is the 1 s wait, a PPD switch and the settle wait.
 	quiet := time.Second + 500*time.Millisecond + settleTimeout + time.Second
-	n, since := len(f.written()), time.Now()
+	writeCount, since := len(fake.written()), time.Now()
 	waitFor(t, "the PPD writes to stop", func() bool {
-		if m := len(f.written()); m != n {
-			n, since = m, time.Now()
+		if count := len(fake.written()); count != writeCount {
+			writeCount, since = count, time.Now()
 		}
 		return time.Since(since) > quiet
 	})
@@ -226,29 +226,29 @@ func TestPPDBurstSettles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ppdNow != "power-saver" {
-		t.Errorf("PPD settled on %s, the desktop picked power-saver last (writes: %v)", ppdNow, f.written())
+		t.Errorf("PPD settled on %s, the desktop picked power-saver last (writes: %v)", ppdNow, fake.written())
 	}
-	if m := currentMode(conn); rules.NearestPPD(m) != "power-saver" {
-		t.Errorf("mode settled on %s after the desktop picked power-saver", m)
+	if mode := currentMode(conn); rules.NearestPPD(mode) != "power-saver" {
+		t.Errorf("mode settled on %s after the desktop picked power-saver", mode)
 	}
 }
 
 // TestUnitOrderedAfterPPD keeps the boot ordering: both PPD implementations
 // are Type=dbus, so After= means their name is on the bus when acerd starts.
 func TestUnitOrderedAfterPPD(t *testing.T) {
-	b, err := os.ReadFile("../../../packaging/acerd.service")
+	unit, err := os.ReadFile("../../../packaging/acerd.service")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var after []string
-	for _, line := range strings.Split(string(b), "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "After="); ok {
-			after = append(after, strings.Fields(v)...)
+	for _, line := range strings.Split(string(unit), "\n") {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "After="); ok {
+			after = append(after, strings.Fields(value)...)
 		}
 	}
-	for _, u := range []string{"tuned-ppd.service", "power-profiles-daemon.service"} {
-		if !contains(after, u) {
-			t.Errorf("acerd.service is not ordered after %s (After=%v)", u, after)
+	for _, unitName := range []string{"tuned-ppd.service", "power-profiles-daemon.service"} {
+		if !contains(after, unitName) {
+			t.Errorf("acerd.service is not ordered after %s (After=%v)", unitName, after)
 		}
 	}
 }

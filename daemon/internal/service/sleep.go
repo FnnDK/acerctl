@@ -27,19 +27,19 @@ func (d *Daemon) watchSleep(ctx context.Context) {
 		slog.Warn("cannot watch PrepareForSleep", "err", err)
 		return
 	}
-	ch := make(chan *dbus.Signal, 8)
-	d.conn.Signal(ch)
+	signals := make(chan *dbus.Signal, 8)
+	d.conn.Signal(signals)
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case s := <-ch:
-			if s == nil || s.Name != "org.freedesktop.login1.Manager.PrepareForSleep" || len(s.Body) < 1 {
+		case signal := <-signals:
+			if signal == nil || signal.Name != "org.freedesktop.login1.Manager.PrepareForSleep" || len(signal.Body) < 1 {
 				continue
 			}
-			sleeping, _ := s.Body[0].(bool)
+			sleeping, _ := signal.Body[0].(bool)
 			d.mu.Lock()
-			d.resuming = true // also when the "going to sleep" signal was missed
+			d.isResuming = true // also when the "going to sleep" signal was missed
 			d.mu.Unlock()
 			if sleeping {
 				slog.Info("going to sleep")
@@ -56,19 +56,19 @@ func (d *Daemon) watchSleep(ctx context.Context) {
 func (d *Daemon) onResume() {
 	defer func() {
 		d.mu.Lock()
-		d.resuming = false
+		d.isResuming = false
 		d.mu.Unlock()
 	}()
 	time.Sleep(resumeDelay)
 	found := []any{}
 	if d.hw.Profiles != nil {
-		cur, _ := d.hw.Profiles.Current()
-		found = append(found, "profile", cur)
+		current, _ := d.hw.Profiles.Current()
+		found = append(found, "profile", current)
 	}
 	if d.hw.Fans != nil {
-		if st, err := d.hw.Fans.State(); err == nil {
-			for id, f := range st {
-				found = append(found, "fan_"+id, f.Mode)
+		if fanStates, err := d.hw.Fans.State(); err == nil {
+			for id, fan := range fanStates {
+				found = append(found, "fan_"+id, fan.Mode)
 			}
 		}
 	}
@@ -76,11 +76,11 @@ func (d *Daemon) onResume() {
 
 	d.refreshPower()
 	if d.hw.Profiles != nil {
-		if cur, err := d.hw.Profiles.Current(); err == nil {
+		if current, err := d.hw.Profiles.Current(); err == nil {
 			d.mu.Lock()
-			d.current = cur
+			d.current = current
 			d.mu.Unlock()
-			d.setProp(ifMode, "Current", cur)
+			d.setProp(ifMode, "Current", current)
 		}
 	}
 	d.restoreMode()
@@ -93,11 +93,11 @@ func (d *Daemon) onResume() {
 // restoreFans brings the fans back to the remembered setting. At startup a
 // manual fan is put back in auto instead: a low fixed speed under a load
 // nobody is watching is the risk (§11). After a resume manual is restored.
-func (d *Daemon) restoreFans(startup bool) {
+func (d *Daemon) restoreFans(isStartup bool) {
 	if d.hw.Fans == nil || !d.hw.Fans.Controllable() {
 		return
 	}
-	saved := d.st.FansSnapshot()
+	saved := d.stateStore.FansSnapshot()
 	if len(saved) == 0 {
 		return
 	}
@@ -112,10 +112,10 @@ func (d *Daemon) restoreFans(startup bool) {
 			continue
 		}
 		mode := want.Mode
-		if startup && mode == "manual" {
+		if isStartup && mode == "manual" {
 			slog.Info("fan was manual; starting in auto", "fan", id, "speed", want.Speed)
 			mode = "auto"
-			d.st.Update(func(s *state.Data) { s.Fans[id] = state.Fan{Mode: "auto"} })
+			d.stateStore.Update(func(data *state.Data) { data.Fans[id] = state.Fan{Mode: "auto"} })
 		}
 		switch {
 		case mode == "manual":
