@@ -187,6 +187,8 @@ main { grid-column: 2; grid-row: 2; overflow-y: auto; padding: 10px 30px 40px; m
 .btn.ghost { background: none; border-color: transparent; color: var(--muted); }
 .btn.ghost:hover:not(:disabled) { color: var(--text); background: var(--surface-2); }
 .btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 16%, transparent); border-color: transparent; color: var(--danger); } /* fixed red in every flavor */
+.btn.primary.danger { background: var(--danger); color: #1a1418; } /* confirming a deletion */
+.btn.primary.danger:hover:not(:disabled) { background: #e01b24; color: #1a1418; } /* darker, still saturated */
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn.sm { padding: 5px 11px; font-size: 13px; }
 

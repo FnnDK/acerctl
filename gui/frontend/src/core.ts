@@ -143,11 +143,12 @@ export function toast(title: string, msg = '', kind: 'error' | 'ok' | 'info' = '
   setTimeout(() => n.remove(), kind === 'error' ? 6500 : 3000)
 }
 
-export function confirmDialog(text: string, okLabel = t('ok')): Promise<boolean> {
+/** A yes/no dialog; danger paints the confirm button red (deleting). */
+export function confirmDialog(text: string, okLabel = t('ok'), danger = false): Promise<boolean> {
   return new Promise(res => {
     const b = el(`<div class="backdrop"><div class="dialog" style="width:min(440px,92vw)">
       <p style="margin:0 0 6px;font-size:15px">${esc(text)}</p>
-      <div class="foot"><button class="btn" data-x>${t('cancel')}</button><button class="btn primary" data-ok>${esc(okLabel)}</button></div>
+      <div class="foot"><button class="btn" data-x>${t('cancel')}</button><button class="btn primary ${danger ? 'danger' : ''}" data-ok>${esc(okLabel)}</button></div>
     </div></div>`)
     const close = (v: boolean) => { b.remove(); res(v) }
     $(b, '[data-x]').onclick = () => close(false)

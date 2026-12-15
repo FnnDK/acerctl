@@ -134,7 +134,7 @@ export function scenarios(): Page {
     if (b.dataset.act === 'apply') act(App.ApplyScenario(name), t('scn.applied'))
     if (b.dataset.act === 'deactivate') act(App.DeactivateScenario(), t('scn.deactivated'))
     if (b.dataset.act === 'edit') editor(sc, t('scn.edit'))
-    if (b.dataset.act === 'delete' && (await confirmDialog(t('scn.delete_confirm', name), t('scn.delete')))) act(App.DeleteScenario(name))
+    if (b.dataset.act === 'delete' && (await confirmDialog(t('scn.delete_confirm', name), t('scn.delete'), true))) act(App.DeleteScenario(name))
   }
 
   const page: Page = {
