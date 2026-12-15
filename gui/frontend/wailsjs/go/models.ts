@@ -1,3 +1,58 @@
+export namespace apps {
+	
+	export class Entry {
+	    id: string;
+	    name: string;
+	    generic?: string;
+	    comment?: string;
+	    keywords?: string[];
+	    icon?: string;
+	    match: string[];
+	    via?: string;
+	    via_kind?: string;
+	    flatpak?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Entry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.generic = source["generic"];
+	        this.comment = source["comment"];
+	        this.keywords = source["keywords"];
+	        this.icon = source["icon"];
+	        this.match = source["match"];
+	        this.via = source["via"];
+	        this.via_kind = source["via_kind"];
+	        this.flatpak = source["flatpak"];
+	    }
+	}
+	export class Process {
+	    match: string;
+	    name: string;
+	    kind: string;
+	    icon?: string;
+	    count: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Process(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.match = source["match"];
+	        this.name = source["name"];
+	        this.kind = source["kind"];
+	        this.icon = source["icon"];
+	        this.count = source["count"];
+	    }
+	}
+
+}
+
 export namespace main {
 	
 	export class FanSetting {

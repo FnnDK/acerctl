@@ -165,8 +165,10 @@ Renamed from `Profiles` to avoid clashing with the thermal profiles (`platform_p
 |---|---|---|
 | prop `List` | `aa{sv}` | saved scenarios |
 | prop `Active` | `s` | name or `""` |
+| prop `ActiveApp` | `s` | the entry of the active scenario's `apps` whose process made App Sync apply it; `""` when applied by hand (or none active) |
 | prop `AppSync` | `b` | watcher on |
 | method `Apply(s name)` | | applies each field through the methods above (same rules and errors) |
+| method `Deactivate()` | | leaves the active scenario: back to the setting from before it (no-op with none active) |
 | method `Save(a{sv})` | | creates/replaces by `name` |
 | method `Delete(s name)` | | — |
 | method `SetAppSync(b)` | | — |
@@ -186,8 +188,9 @@ Stored in `/var/lib/acerd/scenarios.json` (system-wide, since the daemon is a sy
 **Semantics (implemented 2026-10-12).**
 - `Apply` writes the scenario's modes and fans into the saved state (§11), so source switches, resume and boot follow the scenario; the mode applied now is the one for the current source (with `Fallback` if it is not allowed). `Active` becomes the name.
 - Any manual change to something a scenario controls (`Mode.Set/Cycle`, Sense key, external PPD/sysfs, `Fans.*`, `SetKeyboardTimeout`) clears `Active`. So does `Delete` of the active scenario.
+- **`Deactivate`** (added 2026-12-15). Before the first scenario applied by hand (`Apply` with none active), the daemon saves the current setting (modes, fans, timeout) in `state.json`. Going from one scenario to another keeps that first one. `Deactivate` applies it back and clears `Active`. When App Sync applied the active scenario, `Deactivate` goes back to App Sync's snapshot instead. The app still running then does not bring the scenario back; App Sync applies it again only after its apps exit and one starts anew. A manual change drops the saved setting, as it does for App Sync. A scenario active from before this existed has nothing saved: `Deactivate` then only clears `Active`.
 - **App Sync** (`SetAppSync`, persisted; resumed at startup): proc connector (`NETLINK_CONNECTOR`, `CAP_NET_ADMIN`; on kernel ≥ 6.6 with an `exec`/`exit`-only filter). On each `exec` it reads `/proc/<pid>/comm`; `cmdline` only when `comm` is truncated (15 characters) or is Wine/Proton (`argv[0]` and, after a Wine loader, `argv[1]`). Wine processes that did not match are reread after 2 s (Wine changes `comm`/argv after the `exec`). Case-insensitive matching, optional `.exe`, truncated `comm` matched by prefix. Only processes of seat0's active user (`ACTIVE_UID` in `/run/systemd/seats/seat0`). `/proc/<pid>/exe` is not used: it would require `CAP_SYS_PTRACE`.
-- The most recently started app decides the scenario. On the first one, the daemon saves a snapshot of the state (modes, fans, timeout, `Active`) and applies the scenario; when the last one exits, it applies the snapshot back — **unless the user changed something in the meantime** (`Active` ≠ App Sync scenario), in which case it just discards the snapshot. Turning App Sync off also reverts. The snapshot lives in `state.json`: if the daemon crashes with the game open, at startup it reverts when no matched app is running.
+- The most recently started app decides the scenario, and `ActiveApp` names the entry of its `apps` that matched (it follows the newest running app of that scenario). On the first one, the daemon saves a snapshot of the state (modes, fans, timeout, `Active`) and applies the scenario; when the last one exits, it applies the snapshot back — **unless the user changed something in the meantime** (`Active` ≠ App Sync scenario), in which case it just discards the snapshot. Turning App Sync off also reverts. The snapshot lives in `state.json`: if the daemon crashes with the game open, at startup it reverts when no matched app is running.
 - Cost: ~0.1–0.2 ms of daemon CPU per `exec` on the system (measured with 2 000 `exec`s); nothing without `exec`s.
 
 ## 10. Authorization (polkit)

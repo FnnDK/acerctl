@@ -48,6 +48,7 @@
   },
   "Scenarios": {
     "Active": "",
+    "ActiveApp": "",
     "AppSync": false,
     "List": []
   },
@@ -193,6 +194,7 @@ $ acerctl battery calibrate start
   },
   "Scenarios": {
     "Active": "",
+    "ActiveApp": "",
     "AppSync": false,
     "List": []
   },

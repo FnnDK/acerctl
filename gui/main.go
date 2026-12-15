@@ -67,7 +67,7 @@ func main() {
 		MinHeight:          640 + 2*margin,
 		WindowStartState:   start,
 		Frameless:          csd, // title bar drawn by the frontend (titlebar.go)
-		AssetServer:        &assetserver.Options{Assets: assets, Middleware: flavorMiddleware},
+		AssetServer:        &assetserver.Options{Assets: assets, Middleware: assetserver.ChainMiddleware(flavorMiddleware, appIconMiddleware)},
 		BackgroundColour:   bg,
 		OnStartup:          app.startup,
 		OnShutdown:         app.shutdown,

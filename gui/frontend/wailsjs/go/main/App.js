@@ -26,8 +26,16 @@ export function Close() {
   return window['go']['main']['App']['Close']();
 }
 
+export function DeactivateScenario() {
+  return window['go']['main']['App']['DeactivateScenario']();
+}
+
 export function DeleteScenario(arg1) {
   return window['go']['main']['App']['DeleteScenario'](arg1);
+}
+
+export function InstalledApps(arg1) {
+  return window['go']['main']['App']['InstalledApps'](arg1);
 }
 
 export function IsMaximised() {
@@ -56,6 +64,10 @@ export function Relaunch() {
 
 export function Reload() {
   return window['go']['main']['App']['Reload']();
+}
+
+export function RunningApps(arg1) {
+  return window['go']['main']['App']['RunningApps'](arg1);
 }
 
 export function SaveScenario(arg1) {

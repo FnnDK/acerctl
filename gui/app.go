@@ -350,6 +350,8 @@ func (a *App) ApplyScenario(name string) error { return a.call(client.IfScenario
 
 func (a *App) DeleteScenario(name string) error { return a.call(client.IfScenarios, "Delete", name) }
 
+func (a *App) DeactivateScenario() error { return a.call(client.IfScenarios, "Deactivate") }
+
 func (a *App) SetAppSync(on bool) error { return a.call(client.IfScenarios, "SetAppSync", on) }
 
 func (a *App) Reload() error { return a.call(client.IfSystem, "Reload") }
