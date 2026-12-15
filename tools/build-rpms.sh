@@ -7,36 +7,37 @@
 # commits) puts it in copies of them instead. Needs podman or docker (from a
 # distrobox, the host's podman); CONTAINER overrides, FEDORA picks the release.
 set -eu
-R=$(cd "$(dirname "$0")/.." && pwd)
-DIST=$(cd "$1" && pwd) VER=$2
+ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
+DIST=$(cd "$1" && pwd) VERSION=$2
 FEDORA=${FEDORA:-44}
+# $CONTAINER may be a command with arguments, so it is expanded unquoted on purpose.
 if [ -z "${CONTAINER:-}" ]; then
   if command -v podman >/dev/null 2>&1; then CONTAINER=podman
   elif command -v docker >/dev/null 2>&1; then CONTAINER=docker
   elif command -v distrobox-host-exec >/dev/null 2>&1; then CONTAINER="distrobox-host-exec podman"
   else echo "needs podman or docker"; exit 1; fi
 fi
-case $VER in *-*) echo "RPM versions cannot contain '-' ($VER)"; exit 1 ;; esac
-[ -f "$DIST/acerctl-$VER.tar.gz" ] || { echo "no $DIST/acerctl-$VER.tar.gz (tools/release.sh first)"; exit 1; }
+case $VERSION in *-*) echo "RPM versions cannot contain '-' ($VERSION)"; exit 1 ;; esac
+[ -f "$DIST/acerctl-$VERSION.tar.gz" ] || { echo "no $DIST/acerctl-$VERSION.tar.gz (tools/release.sh first)"; exit 1; }
 
-W="$R/.ci/rpm"
-rm -rf "$W"
-mkdir -p "$W/SOURCES" "$W/SPECS"
-cp "$DIST/acerctl-$VER.tar.gz" "$W/SOURCES/"
-for s in "$R"/packaging/rpm/*.spec; do
-  if ! grep -q "^Version: *$VER$" "$s"; then
-    [ "${FORCE_VERSION:-0}" = 1 ] || { echo "$s: Version is not $VER"; exit 1; }
+WORK_DIR="$ROOT_DIR/.ci/rpm"
+rm -rf "$WORK_DIR"
+mkdir -p "$WORK_DIR/SOURCES" "$WORK_DIR/SPECS"
+cp "$DIST/acerctl-$VERSION.tar.gz" "$WORK_DIR/SOURCES/"
+for spec in "$ROOT_DIR"/packaging/rpm/*.spec; do
+  if ! grep -q "^Version: *$VERSION$" "$spec"; then
+    [ "${FORCE_VERSION:-0}" = 1 ] || { echo "$spec: Version is not $VERSION"; exit 1; }
   fi
-  sed "s/^Version:.*/Version:        $VER/" "$s" > "$W/SPECS/${s##*/}"
+  sed "s/^Version:.*/Version:        $VERSION/" "$spec" > "$WORK_DIR/SPECS/${spec##*/}"
 done
 
-echo "== RPMs in fedora:$FEDORA (log: $W/build.log)"
-$CONTAINER run --rm -v "$W:/work:z" "registry.fedoraproject.org/fedora:$FEDORA" sh -c '
+echo "== RPMs in fedora:$FEDORA (log: $WORK_DIR/build.log)"
+$CONTAINER run --rm -v "$WORK_DIR:/work:z" "registry.fedoraproject.org/fedora:$FEDORA" sh -c '
   set -e
   dnf -y -q install rpm-build dnf-plugins-core kmodtool
   dnf -y -q builddep /work/SPECS/acerctl.spec
   rpmbuild -ba --define "_topdir /work" /work/SPECS/acerctl.spec
-  rpmbuild -ba --define "_topdir /work" /work/SPECS/acerctl-kmod.spec' > "$W/build.log" 2>&1 \
-  || { tail -20 "$W/build.log"; exit 1; }
+  rpmbuild -ba --define "_topdir /work" /work/SPECS/acerctl-kmod.spec' > "$WORK_DIR/build.log" 2>&1 \
+  || { tail -20 "$WORK_DIR/build.log"; exit 1; }
 # everything but the empty kmod-acerctl metapackage
-find "$W/RPMS" "$W/SRPMS" -name '*.rpm' ! -name 'kmod-acerctl-*' -exec cp {} "$DIST/" \; -print | sed 's|.*/|  |'
+find "$WORK_DIR/RPMS" "$WORK_DIR/SRPMS" -name '*.rpm' ! -name 'kmod-acerctl-*' -exec cp {} "$DIST/" \; -print | sed 's|.*/|  |'

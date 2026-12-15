@@ -25,7 +25,7 @@ LAB_SRC=$HERE/../drivers/acer-wmi-lab
 CALL=/sys/devices/platform/acer-wmi-lab/call
 ISSUE_URL=https://github.com/FnnDK/acerctl/issues/new?template=hardware-report.yml
 
-usage() {
+print_usage() {
   cat <<EOF
 usage: sudo sh $0 [--probes | --no-probes] [--lab-module FILE.ko] [-o DIR]
 Without --probes or --no-probes it asks which report to make; full is the default.
@@ -39,23 +39,23 @@ Without --probes or --no-probes it asks which report to make; full is the defaul
 EOF
 }
 
-PROBES="" LAB_KO="" DEST=$PWD
+SHOULD_PROBE="" LAB_KO="" DEST=$PWD
 while [ $# -gt 0 ]; do
   case "$1" in
-    --probes) PROBES=1 ;;
-    --no-probes) PROBES=0 ;;
-    --lab-module) shift; LAB_KO=${1:-}; PROBES=1 ;;
+    --probes) SHOULD_PROBE=1 ;;
+    --no-probes) SHOULD_PROBE=0 ;;
+    --lab-module) shift; LAB_KO=${1:-}; SHOULD_PROBE=1 ;;
     -o) shift; DEST=${1:-$PWD} ;;
-    -h|--help) usage; exit 0 ;;
-    *) usage >&2; exit 2 ;;
+    -h|--help) print_usage; exit 0 ;;
+    *) print_usage >&2; exit 2 ;;
   esac
   shift
 done
 [ "$(id -u)" = 0 ] || echo "warning: not root; DMI, ACPI tables, BMOF and dmesg will be missing" >&2
 
 # Without --probes or --no-probes, ask; Enter (or no terminal) means full.
-if [ -z "$PROBES" ]; then
-  PROBES=1
+if [ -z "$SHOULD_PROBE" ]; then
+  SHOULD_PROBE=1
   if [ -t 0 ]; then
     paused=""
     pgrep -x acerd >/dev/null 2>&1 && paused="
@@ -72,10 +72,10 @@ Which report?
 EOF
     while :; do
       printf 'Choice [1]: '
-      read -r ans || { echo; exit 1; }
-      case "$ans" in
+      read -r answer || { echo; exit 1; }
+      case "$answer" in
         ''|1) break ;;
-        2) PROBES=0; break ;;
+        2) SHOULD_PROBE=0; break ;;
         *) echo "Type 1 or 2 (Enter is 1)." ;;
       esac
     done
@@ -87,205 +87,205 @@ NAME=acer-report-$MODEL-$(date +%Y%m%d-%H%M%S)
 OUT=$DEST/$NAME
 mkdir -p "$OUT" || exit 1
 
-# sec <file> <command...>: run a command, keep stdout+stderr in <file>.
-sec() { f=$1; shift; { printf '$ %s\n' "$*"; "$@"; } >> "$OUT/$f" 2>&1; printf '\n' >> "$OUT/$f"; }
-# dump <file> <paths...>: "path = value" for every readable regular file.
-dump() {
-  f=$1; shift
-  for p in "$@"; do
-    [ -f "$p" ] && [ -r "$p" ] || continue
-    v=$(timeout 5 cat "$p" 2>&1 | tr '\n' ' ' | cut -c1-300)
-    printf '%s = %s\n' "$p" "$v"
-  done >> "$OUT/$f"
+# record_command <file> <command...>: run a command, keep stdout+stderr in <file>.
+record_command() { report_file=$1; shift; { printf '$ %s\n' "$*"; "$@"; } >> "$OUT/$report_file" 2>&1; printf '\n' >> "$OUT/$report_file"; }
+# record_values <file> <paths...>: "path = value" for every readable regular file.
+record_values() {
+  report_file=$1; shift
+  for path in "$@"; do
+    [ -f "$path" ] && [ -r "$path" ] || continue
+    value=$(timeout 5 cat "$path" 2>&1 | tr '\n' ' ' | cut -c1-300)
+    printf '%s = %s\n' "$path" "$value"
+  done >> "$OUT/$report_file"
 }
-have() { command -v "$1" >/dev/null 2>&1; }
-val() { cat "$1" 2>/dev/null | tr -d '\n'; }
+has_command() { command -v "$1" >/dev/null 2>&1; }
+read_value() { cat "$1" 2>/dev/null | tr -d '\n'; }
 
 echo "collecting into $OUT"
 
 # --- system ---------------------------------------------------------------
-sec system.txt uname -srvm
-sec system.txt cat /etc/os-release
+record_command system.txt uname -srvm
+record_command system.txt cat /etc/os-release
 # Mask disk/LVM names (may carry the hostname), UUIDs and the ostree deployment hash.
-sec system.txt sh -c 'sed -E -e "s/(root|resume|rd\.lvm\.[a-z]+|rd\.luks\.[a-z]+)=[^ ]*/\1=x/g" -e "s/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/x/g" -e "s/[0-9a-f]{32,}/x/g" /proc/cmdline'
-dump system.txt /sys/kernel/security/lockdown /sys/module/module/parameters/sig_enforce
-have mokutil && sec system.txt mokutil --sb-state
-have lscpu && sec system.txt sh -c 'lscpu | grep -E "^(Model name|Vendor ID|CPU\(s\)|Thread|Core)"'
-have lspci && sec system.txt lspci -nnk
-have lsusb && sec system.txt lsusb
-sec system.txt sh -c 'lsmod | grep -iE "acer|wmi|platform_profile|nvidia|nouveau|amdgpu|i915|xe"'
-sec system.txt sh -c 'grep -rsn -iE "acer|wmi" /etc/modprobe.d /usr/lib/modprobe.d /run/modprobe.d'
+record_command system.txt sh -c 'sed -E -e "s/(root|resume|rd\.lvm\.[a-z]+|rd\.luks\.[a-z]+)=[^ ]*/\1=x/g" -e "s/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/x/g" -e "s/[0-9a-f]{32,}/x/g" /proc/cmdline'
+record_values system.txt /sys/kernel/security/lockdown /sys/module/module/parameters/sig_enforce
+has_command mokutil && record_command system.txt mokutil --sb-state
+has_command lscpu && record_command system.txt sh -c 'lscpu | grep -E "^(Model name|Vendor ID|CPU\(s\)|Thread|Core)"'
+has_command lspci && record_command system.txt lspci -nnk
+has_command lsusb && record_command system.txt lsusb
+record_command system.txt sh -c 'lsmod | grep -iE "acer|wmi|platform_profile|nvidia|nouveau|amdgpu|i915|xe"'
+record_command system.txt sh -c 'grep -rsn -iE "acer|wmi" /etc/modprobe.d /usr/lib/modprobe.d /run/modprobe.d'
 # Other Acer tools (Linuwu-Sense, Div-Acer-Manager-Max, acer-predator-turbo):
 # they blacklist acer_wmi or make their own WMI calls, which can corrupt ours.
 other_tools() {
-  for m in linuwu_sense facer; do
-    [ -d /sys/module/$m ] && printf 'module %s loaded; ' "$m"
+  for module in linuwu_sense facer; do
+    [ -d "/sys/module/$module" ] && printf 'module %s loaded; ' "$module"
   done
-  if have dkms; then
-    d=$(dkms status 2>/dev/null | grep -iE 'linuwu|facer|damx|predator' | cut -d, -f1 | sort -u | paste -sd ' ' -)
-    [ -n "$d" ] && printf 'dkms: %s; ' "$d"
+  if has_command dkms; then
+    dkms_modules=$(dkms status 2>/dev/null | grep -iE 'linuwu|facer|damx|predator' | cut -d, -f1 | sort -u | paste -sd ' ' -)
+    [ -n "$dkms_modules" ] && printf 'dkms: %s; ' "$dkms_modules"
   fi
-  if have systemctl; then
-    u=$(systemctl list-unit-files --no-legend 2>/dev/null | awk '{print $1}' | grep -iE 'damx|linuwu|facer|predator|nitrosense' | paste -sd ' ' -)
-    [ -n "$u" ] && printf 'units: %s; ' "$u"
+  if has_command systemctl; then
+    units=$(systemctl list-unit-files --no-legend 2>/dev/null | awk '{print $1}' | grep -iE 'damx|linuwu|facer|predator|nitrosense' | paste -sd ' ' -)
+    [ -n "$units" ] && printf 'units: %s; ' "$units"
   fi
-  # Not "f": sec() runs this and still needs its own f afterwards.
-  fl=$(for x in /etc/modprobe.d/* /etc/modules-load.d/* /usr/lib/modules-load.d/*; do
-        [ -f "$x" ] && grep -qiE 'linuwu|facer' "$x" && printf '%s\n' "$x"; done | paste -sd ' ' -)
-  [ -n "$fl" ] && printf 'files: %s; ' "$fl"
+  # Not "report_file": record_command() runs this and still needs its own afterwards.
+  matching_files=$(for config_file in /etc/modprobe.d/* /etc/modules-load.d/* /usr/lib/modules-load.d/*; do
+        [ -f "$config_file" ] && grep -qiE 'linuwu|facer' "$config_file" && printf '%s\n' "$config_file"; done | paste -sd ' ' -)
+  [ -n "$matching_files" ] && printf 'files: %s; ' "$matching_files"
   return 0
 }
-sec system.txt other_tools
-have powerprofilesctl && sec system.txt powerprofilesctl
-have tuned-adm && sec system.txt tuned-adm active
+record_command system.txt other_tools
+has_command powerprofilesctl && record_command system.txt powerprofilesctl
+has_command tuned-adm && record_command system.txt tuned-adm active
 
 # --- DMI (no serials/UUIDs) ------------------------------------------------
-for k in bios_vendor bios_version bios_date bios_release ec_firmware_release \
+for dmi_field in bios_vendor bios_version bios_date bios_release ec_firmware_release \
          sys_vendor product_name product_version product_family product_sku \
          board_vendor board_name board_version chassis_type chassis_vendor modalias; do
-  dump dmi.txt /sys/class/dmi/id/$k
+  record_values dmi.txt "/sys/class/dmi/id/$dmi_field"
 done
-have dmidecode && sec dmi.txt sh -c \
+has_command dmidecode && record_command dmi.txt sh -c \
   'dmidecode -t 0,1,2,3,11 | grep -viE "serial|uuid|asset tag"'
 # OEM types 170-172: acer_wmi reads type 0xAA (170) for its capabilities.
-have dmidecode && sec dmi.txt sh -c 'dmidecode -t 170,171,172 -u'
+has_command dmidecode && record_command dmi.txt sh -c 'dmidecode -t 170,171,172 -u'
 
 # --- WMI ------------------------------------------------------------------
-for d in /sys/bus/wmi/devices/*; do
-  [ -d "$d" ] || continue
-  drv=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null)
-  printf '%s  driver=%s\n' "$(basename "$d")" "${drv:-none}" >> "$OUT/wmi.txt"
-  dump wmi.txt "$d/guid" "$d/object_id" "$d/notify_id" "$d/instance_count" \
-               "$d/expensive" "$d/setable" "$d/modalias"
+for wmi_device in /sys/bus/wmi/devices/*; do
+  [ -d "$wmi_device" ] || continue
+  driver=$(basename "$(readlink "$wmi_device/driver" 2>/dev/null)" 2>/dev/null)
+  printf '%s  driver=%s\n' "$(basename "$wmi_device")" "${driver:-none}" >> "$OUT/wmi.txt"
+  record_values wmi.txt "$wmi_device/guid" "$wmi_device/object_id" "$wmi_device/notify_id" "$wmi_device/instance_count" \
+               "$wmi_device/expensive" "$wmi_device/setable" "$wmi_device/modalias"
   printf '\n' >> "$OUT/wmi.txt"
   # Binary MOF: the firmware's own WMI class and method definitions.
-  [ -r "$d/bmof" ] && cat "$d/bmof" > "$OUT/bmof-$(basename "$d").bin" 2>/dev/null
+  [ -r "$wmi_device/bmof" ] && cat "$wmi_device/bmof" > "$OUT/bmof-$(basename "$wmi_device").bin" 2>/dev/null
 done
 
 # --- ACPI tables (DSDT/SSDT only; MSDM holds the Windows key) --------------
 if [ -r /sys/firmware/acpi/tables/DSDT ]; then
   mkdir -p "$OUT/acpi"
-  for t in /sys/firmware/acpi/tables/DSDT /sys/firmware/acpi/tables/SSDT*; do
-    [ -r "$t" ] && cat "$t" > "$OUT/acpi/$(basename "$t").dat"
+  for table_file in /sys/firmware/acpi/tables/DSDT /sys/firmware/acpi/tables/SSDT*; do
+    [ -r "$table_file" ] && cat "$table_file" > "$OUT/acpi/$(basename "$table_file").dat"
   done
 fi
-sec acpi-ids.txt sh -c 'for d in /sys/bus/acpi/devices/*; do h=$(cat $d/hid 2>/dev/null); case "$h" in 1025*|ACER*|PNP0C14|PNP0C09|PNP0C0A|ACPI0003) echo "$(basename $d) $h";; esac; done'
+record_command acpi-ids.txt sh -c 'for d in /sys/bus/acpi/devices/*; do h=$(cat $d/hid 2>/dev/null); case "$h" in 1025*|ACER*|PNP0C14|PNP0C09|PNP0C0A|ACPI0003) echo "$(basename $d) $h";; esac; done'
 
 # --- kernel drivers already present ---------------------------------------
-dump acer_wmi.txt /sys/module/acer_wmi/parameters/*
-sec acer_wmi.txt sh -c 'ls -l /sys/devices/platform/acer-wmi/ 2>&1'
-for d in /sys/class/platform-profile/*; do
-  dump platform_profile.txt "$d/name" "$d/choices" "$d/profile"
+record_values acer_wmi.txt /sys/module/acer_wmi/parameters/*
+record_command acer_wmi.txt sh -c 'ls -l /sys/devices/platform/acer-wmi/ 2>&1'
+for profile_dir in /sys/class/platform-profile/*; do
+  record_values platform_profile.txt "$profile_dir/name" "$profile_dir/choices" "$profile_dir/profile"
 done
-dump platform_profile.txt /sys/firmware/acpi/platform_profile_choices /sys/firmware/acpi/platform_profile
+record_values platform_profile.txt /sys/firmware/acpi/platform_profile_choices /sys/firmware/acpi/platform_profile
 
-for h in /sys/class/hwmon/hwmon*; do
-  printf '## %s (%s)\n' "$h" "$(val "$h/name")" >> "$OUT/hwmon.txt"
-  dump hwmon.txt "$h"/*_input "$h"/*_label "$h"/pwm* "$h"/*_max "$h"/*_crit
+for hwmon_dir in /sys/class/hwmon/hwmon*; do
+  printf '## %s (%s)\n' "$hwmon_dir" "$(read_value "$hwmon_dir/name")" >> "$OUT/hwmon.txt"
+  record_values hwmon.txt "$hwmon_dir"/*_input "$hwmon_dir"/*_label "$hwmon_dir"/pwm* "$hwmon_dir"/*_max "$hwmon_dir"/*_crit
 done
 
-for p in /sys/class/power_supply/*; do
-  printf '## %s\n' "$p" >> "$OUT/power_supply.txt"
-  ls "$p" >> "$OUT/power_supply.txt" 2>&1
-  for a in "$p"/*; do
-    case "$(basename "$a")" in *serial*) continue;; esac
-    dump power_supply.txt "$a"
+for supply_dir in /sys/class/power_supply/*; do
+  printf '## %s\n' "$supply_dir" >> "$OUT/power_supply.txt"
+  ls "$supply_dir" >> "$OUT/power_supply.txt" 2>&1
+  for attribute_file in "$supply_dir"/*; do
+    case "$(basename "$attribute_file")" in *serial*) continue;; esac
+    record_values power_supply.txt "$attribute_file"
   done
 done
 
-for l in /sys/class/leds/*; do
-  dump leds.txt "$l/brightness" "$l/max_brightness" "$l/trigger"
+for led_dir in /sys/class/leds/*; do
+  record_values leds.txt "$led_dir/brightness" "$led_dir/max_brightness" "$led_dir/trigger"
 done
 
-dump misc.txt /sys/class/firmware-attributes/*/attributes/*/current_value
-sec misc.txt sh -c 'ls /sys/class/firmware-attributes/ 2>&1'
-have rfkill && sec misc.txt rfkill list
+record_values misc.txt /sys/class/firmware-attributes/*/attributes/*/current_value
+record_command misc.txt sh -c 'ls /sys/class/firmware-attributes/ 2>&1'
+has_command rfkill && record_command misc.txt rfkill list
 # Input devices without the Uniq line (Bluetooth addresses, serials).
-sec input.txt sh -c 'grep -v "^U: Uniq=" /proc/bus/input/devices'
+record_command input.txt sh -c 'grep -v "^U: Uniq=" /proc/bus/input/devices'
 # HID devices: keyboards and lighting controllers (vendor:product, name).
-sec hid.txt sh -c 'for d in /sys/bus/hid/devices/*; do grep -hE "^HID_(ID|NAME)=" $d/uevent 2>/dev/null | tr "\n" " "; echo; done'
+record_command hid.txt sh -c 'for d in /sys/bus/hid/devices/*; do grep -hE "^HID_(ID|NAME)=" $d/uevent 2>/dev/null | tr "\n" " "; echo; done'
 # HID report descriptors: some models switch modes or lighting through a
 # vendor collection of the embedded controller's HID device (Acer = 1025).
-for d in /sys/bus/hid/devices/*; do
-  [ -r "$d/report_descriptor" ] || continue
-  printf '## %s %s\n' "$(basename "$d")" "$(grep -h '^HID_NAME=' "$d/uevent" 2>/dev/null)" >> "$OUT/hid.txt"
-  od -An -tx1 -v "$d/report_descriptor" >> "$OUT/hid.txt"
+for hid_device in /sys/bus/hid/devices/*; do
+  [ -r "$hid_device/report_descriptor" ] || continue
+  printf '## %s %s\n' "$(basename "$hid_device")" "$(grep -h '^HID_NAME=' "$hid_device/uevent" 2>/dev/null)" >> "$OUT/hid.txt"
+  od -An -tx1 -v "$hid_device/report_descriptor" >> "$OUT/hid.txt"
 done
-have dmesg && sec dmesg.txt sh -c \
+has_command dmesg && record_command dmesg.txt sh -c \
   'dmesg | grep -iE "acer|wmi|platform.profile|ec:|thermal|battery|ACPI (BIOS )?Error"'
 
 # --- optional: read-only firmware calls through acer-wmi-lab --------------
-G=7A4DDFE7-5B5D-40B4-8595-4408E0CC7F56   # AcerGamingFunction
-A=61EF69EA-865C-4BC3-A502-A0DEBA0CB531   # APGeAction (method 2 = GetFunction)
-B=79772EC5-04B1-4BFD-843C-61E7F77B6CC9   # battery control
-U=FE1DBBDA-3014-4856-870C-5B3A744BF341   # UtilityFunction
-E=1EA0BC57-521E-461B-A7A9-5D36F141A82A   # AcerGenericMethod
+GAMING_GUID=7A4DDFE7-5B5D-40B4-8595-4408E0CC7F56   # AcerGamingFunction
+APGE_GUID=61EF69EA-865C-4BC3-A502-A0DEBA0CB531   # APGeAction (method 2 = GetFunction)
+BATTERY_GUID=79772EC5-04B1-4BFD-843C-61E7F77B6CC9   # battery control
+UTILITY_GUID=FE1DBBDA-3014-4856-870C-5B3A744BF341   # UtilityFunction
+GENERIC_GUID=1EA0BC57-521E-461B-A7A9-5D36F141A82A   # AcerGenericMethod
 
 # Only "Get" methods; method IDs as used by acer_wmi and the public Acer
 # Linux projects. Format: <guid var> <method> <input hex> <label>.
-probe_list() {
+print_probe_list() {
   cat <<EOF
-G 5 00000000 GetGamingSysInfo supported sensors
-G 5 02000000 GetGamingSysInfo AC status
-G 5 01010000 GetGamingSysInfo sensor 1 (CPU temp)
-G 5 01020000 GetGamingSysInfo sensor 2 (CPU fan)
-G 5 01060000 GetGamingSysInfo sensor 6 (GPU fan)
-G 5 010a0000 GetGamingSysInfo sensor 10 (GPU temp)
-G 3 00000000 GetGamingProfile 0
-G 3 01000000 GetGamingProfile 1
-G 9 00000000 GetGamingProfileSetting 0
-G 9 01000000 GetGamingProfileSetting 1
-G 4 00000000 GetGamingLED 0
-G 4 01000000 GetGamingLED 1
-G 11 00000000 GetGamingLEDBehavior 0
-G 13 00000000 GetGamingLEDColor 0
-G 15 01000000 GetGamingFanBehavior CPU
-G 15 04000000 GetGamingFanBehavior GPU
-G 15 08000000 GetGamingFanBehavior bitmap 0x08
-G 17 01000000 GetGamingFanSpeed CPU
-G 17 04000000 GetGamingFanSpeed GPU
-G 19 - GetGamingFanTable
-G 21 00000000 GetGamingKBBacklight 0
-G 21 01000000 GetGamingKBBacklight 1
-G 7 01000000 GetGamingRgbKb zone 1
-G 7 0f000000 GetGamingRgbKb all zones
-G 25 00000000 GetCPUOverclockingProfile
-A 2 01840800 APGe GetFunction keyboard backlight timeout
-A 2 04000000 APGe GetFunction USB charging
-A 2 07000000 APGe GetFunction 7
-E 2 01000000 Generic GetFunction 1
-E 2 02000000 Generic GetFunction 2
-B 20 01010000 Battery health control status
-B 20 01020000 Battery health control query 2
-B 22 01000000 Battery function data mask 1
-B 22 02000000 Battery function data mask 2
-B 19 0000000001000000 Battery info idx 0
-B 19 0100000001000000 Battery info idx 1
-B 19 0200000001000000 Battery info idx 2
-B 19 0300000001000000 Battery info idx 3
-B 19 0800000001000000 Battery info idx 8 (temperature)
-B 19 0900000001000000 Battery info idx 9 (voltage)
-B 19 0a00000001000000 Battery info idx 10 (current)
-U 11 00000000 Utility LED indicator status
-U 14 00000000 Utility second display status
+GAMING_GUID 5 00000000 GetGamingSysInfo supported sensors
+GAMING_GUID 5 02000000 GetGamingSysInfo AC status
+GAMING_GUID 5 01010000 GetGamingSysInfo sensor 1 (CPU temp)
+GAMING_GUID 5 01020000 GetGamingSysInfo sensor 2 (CPU fan)
+GAMING_GUID 5 01060000 GetGamingSysInfo sensor 6 (GPU fan)
+GAMING_GUID 5 010a0000 GetGamingSysInfo sensor 10 (GPU temp)
+GAMING_GUID 3 00000000 GetGamingProfile 0
+GAMING_GUID 3 01000000 GetGamingProfile 1
+GAMING_GUID 9 00000000 GetGamingProfileSetting 0
+GAMING_GUID 9 01000000 GetGamingProfileSetting 1
+GAMING_GUID 4 00000000 GetGamingLED 0
+GAMING_GUID 4 01000000 GetGamingLED 1
+GAMING_GUID 11 00000000 GetGamingLEDBehavior 0
+GAMING_GUID 13 00000000 GetGamingLEDColor 0
+GAMING_GUID 15 01000000 GetGamingFanBehavior CPU
+GAMING_GUID 15 04000000 GetGamingFanBehavior GPU
+GAMING_GUID 15 08000000 GetGamingFanBehavior bitmap 0x08
+GAMING_GUID 17 01000000 GetGamingFanSpeed CPU
+GAMING_GUID 17 04000000 GetGamingFanSpeed GPU
+GAMING_GUID 19 - GetGamingFanTable
+GAMING_GUID 21 00000000 GetGamingKBBacklight 0
+GAMING_GUID 21 01000000 GetGamingKBBacklight 1
+GAMING_GUID 7 01000000 GetGamingRgbKb zone 1
+GAMING_GUID 7 0f000000 GetGamingRgbKb all zones
+GAMING_GUID 25 00000000 GetCPUOverclockingProfile
+APGE_GUID 2 01840800 APGe GetFunction keyboard backlight timeout
+APGE_GUID 2 04000000 APGe GetFunction USB charging
+APGE_GUID 2 07000000 APGe GetFunction 7
+GENERIC_GUID 2 01000000 Generic GetFunction 1
+GENERIC_GUID 2 02000000 Generic GetFunction 2
+BATTERY_GUID 20 01010000 Battery health control status
+BATTERY_GUID 20 01020000 Battery health control query 2
+BATTERY_GUID 22 01000000 Battery function data mask 1
+BATTERY_GUID 22 02000000 Battery function data mask 2
+BATTERY_GUID 19 0000000001000000 Battery info idx 0
+BATTERY_GUID 19 0100000001000000 Battery info idx 1
+BATTERY_GUID 19 0200000001000000 Battery info idx 2
+BATTERY_GUID 19 0300000001000000 Battery info idx 3
+BATTERY_GUID 19 0800000001000000 Battery info idx 8 (temperature)
+BATTERY_GUID 19 0900000001000000 Battery info idx 9 (voltage)
+BATTERY_GUID 19 0a00000001000000 Battery info idx 10 (current)
+UTILITY_GUID 11 00000000 Utility LED indicator status
+UTILITY_GUID 14 00000000 Utility second display status
 EOF
   i=0
   while [ $i -le 40 ]; do
-    printf 'G 23 %02x000000 GetGamingMiscSetting index %d\n' $i $i
+    printf 'GAMING_GUID 23 %02x000000 GetGamingMiscSetting index %d\n' $i $i
     i=$((i+1))
   done
   for i in 1 2 3 5 6 8 9 10 11 12; do
-    printf 'A 2 %02x000000 APGe GetFunction %d\n' $i $i
+    printf 'APGE_GUID 2 %02x000000 APGe GetFunction %d\n' $i $i
   done
 }
 
-probe() {
+run_probes() {
   : > "$OUT/probes.txt"
-  probe_list | while read -r g m hex label; do
-    eval "guid=\$$g"
+  print_probe_list | while read -r guid_var method hex label; do
+    eval "guid=\$$guid_var"
     [ "$hex" = - ] && hex=""
     printf '### %s\n' "$label" >> "$OUT/probes.txt"
-    printf '%s %s %s\n' "$guid" "$m" "$hex" > "$CALL" 2>>"$OUT/probes.txt" || printf 'write error\n' >> "$OUT/probes.txt"
+    printf '%s %s %s\n' "$guid" "$method" "$hex" > "$CALL" 2>>"$OUT/probes.txt" || printf 'write error\n' >> "$OUT/probes.txt"
     cat "$CALL" >> "$OUT/probes.txt"; printf '\n' >> "$OUT/probes.txt"
   done
 }
@@ -294,85 +294,85 @@ probe() {
 # other's results on some firmware: freeze it during the probes. Frozen, it
 # keeps its D-Bus name, so the app or the tray cannot start another one (their
 # calls wait), and nothing in its state changes, unlike a stop and start.
-ACERD_FROZEN=0 LOADED_BY_US=0 BUILD=""
+is_acerd_frozen=0 is_module_loaded_by_us=0 build_dir=""
 pause_acerd() {
   pgrep -x acerd >/dev/null 2>&1 || return 0
-  if have systemctl && systemctl -q is-active acerd.service 2>/dev/null &&
+  if has_command systemctl && systemctl -q is-active acerd.service 2>/dev/null &&
      systemctl freeze acerd.service 2>/dev/null; then
-    ACERD_FROZEN=1
+    is_acerd_frozen=1
     echo "acerd paused for the firmware calls"
     return 0
   fi
-  PROBE_NOTE="skipped: acerd is running and could not be paused (stop it with 'sudo systemctl stop acerd' and run again)"
+  probe_note="skipped: acerd is running and could not be paused (stop it with 'sudo systemctl stop acerd' and run again)"
   return 1
 }
 # After the probes, and on any exit (Ctrl+C included).
 cleanup() {
-  [ "$LOADED_BY_US" = 1 ] && rmmod acer_wmi_lab 2>/dev/null
-  LOADED_BY_US=0
-  if [ "$ACERD_FROZEN" = 1 ]; then
+  [ "$is_module_loaded_by_us" = 1 ] && rmmod acer_wmi_lab 2>/dev/null
+  is_module_loaded_by_us=0
+  if [ "$is_acerd_frozen" = 1 ]; then
     systemctl thaw acerd.service && echo "acerd resumed"
-    ACERD_FROZEN=0
+    is_acerd_frozen=0
   fi
-  [ -n "$BUILD" ] && rm -rf "$BUILD"
-  BUILD=""
+  [ -n "$build_dir" ] && rm -rf "$build_dir"
+  build_dir=""
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
-PROBE_NOTE="not requested (files only; run again and pick the full report: the calls are the most useful part)"
-if [ "$PROBES" = 1 ]; then
+probe_note="not requested (files only; run again and pick the full report: the calls are the most useful part)"
+if [ "$SHOULD_PROBE" = 1 ]; then
   if [ -d /sys/module/linuwu_sense ] || [ -d /sys/module/facer ]; then
-    PROBE_NOTE="skipped: another Acer WMI module is loaded (linuwu_sense/facer); unload it or its service and run again"
+    probe_note="skipped: another Acer WMI module is loaded (linuwu_sense/facer); unload it or its service and run again"
   else
     if [ ! -w "$CALL" ] && [ -z "$LAB_KO" ]; then
       KDIR=/lib/modules/$(uname -r)/build
       [ -d "$KDIR" ] || KDIR=/usr/src/kernels/$(uname -r)
-      NEED=""
-      have make || NEED=" make"
+      missing_tools=""
+      has_command make || missing_tools=" make"
       if grep -qs '^CONFIG_CC_IS_CLANG=y' "$KDIR/.config"; then
         # built with clang (CachyOS): the Makefile builds with LLVM=1
-        have clang || NEED="$NEED clang"
-        have ld.lld || NEED="$NEED lld"
-        have llvm-ar || NEED="$NEED llvm"
-      elif ! have cc && ! have gcc; then
-        NEED="$NEED gcc"
+        has_command clang || missing_tools="$missing_tools clang"
+        has_command ld.lld || missing_tools="$missing_tools lld"
+        has_command llvm-ar || missing_tools="$missing_tools llvm"
+      elif ! has_command cc && ! has_command gcc; then
+        missing_tools="$missing_tools gcc"
       fi
-      if [ -n "$NEED" ]; then
-        PROBE_NOTE="skipped: not found here:$NEED (install it, or build drivers/acer-wmi-lab elsewhere, e.g. a toolbox, and pass --lab-module)"
+      if [ -n "$missing_tools" ]; then
+        probe_note="skipped: not found here:$missing_tools (install it, or build drivers/acer-wmi-lab elsewhere, e.g. a toolbox, and pass --lab-module)"
       elif [ ! -d "$KDIR" ]; then
-        PROBE_NOTE="skipped: no kernel headers for $(uname -r) (install kernel-devel/linux-headers, or use --lab-module)"
+        probe_note="skipped: no kernel headers for $(uname -r) (install kernel-devel/linux-headers, or use --lab-module)"
       elif [ ! -f "$LAB_SRC/acer-wmi-lab.c" ]; then
-        PROBE_NOTE="skipped: drivers/acer-wmi-lab not found next to this script (clone the whole repository)"
+        probe_note="skipped: drivers/acer-wmi-lab not found next to this script (clone the whole repository)"
       else
-        BUILD=$(mktemp -d)
-        cp "$LAB_SRC/acer-wmi-lab.c" "$LAB_SRC/Makefile" "$BUILD/"
-        if make -C "$BUILD" KDIR="$KDIR" > "$OUT/lab-build.log" 2>&1; then
-          LAB_KO=$BUILD/acer-wmi-lab.ko
+        build_dir=$(mktemp -d)
+        cp "$LAB_SRC/acer-wmi-lab.c" "$LAB_SRC/Makefile" "$build_dir/"
+        if make -C "$build_dir" KDIR="$KDIR" > "$OUT/lab-build.log" 2>&1; then
+          LAB_KO=$build_dir/acer-wmi-lab.ko
         else
-          PROBE_NOTE="skipped: building acer-wmi-lab failed (see lab-build.log)"
+          probe_note="skipped: building acer-wmi-lab failed (see lab-build.log)"
         fi
       fi
     fi
     if { [ -w "$CALL" ] || [ -n "$LAB_KO" ]; } && pause_acerd; then
       if [ ! -w "$CALL" ]; then
         # Set first: a Ctrl+C right after insmod must still unload it.
-        LOADED_BY_US=1
+        is_module_loaded_by_us=1
         if ! insmod "$LAB_KO" 2> "$OUT/lab-load.log"; then
-          LOADED_BY_US=0
-          if [ "$(val /sys/module/module/parameters/sig_enforce)" = Y ]; then
-            PROBE_NOTE="skipped: Secure Boot only accepts signed modules (sign acer-wmi-lab.ko with an enrolled MOK, or disable Secure Boot for the test)"
+          is_module_loaded_by_us=0
+          if [ "$(read_value /sys/module/module/parameters/sig_enforce)" = Y ]; then
+            probe_note="skipped: Secure Boot only accepts signed modules (sign acer-wmi-lab.ko with an enrolled MOK, or disable Secure Boot for the test)"
           else
-            PROBE_NOTE="skipped: insmod failed (see lab-load.log)"
+            probe_note="skipped: insmod failed (see lab-load.log)"
           fi
         fi
       fi
       if [ -w "$CALL" ]; then
         echo "running read-only firmware calls"
-        probe
-        PROBE_NOTE="run: $(grep -c '^###' "$OUT/probes.txt") calls, $(grep -c 'AE_OK' "$OUT/probes.txt") returned AE_OK"
-        [ "$ACERD_FROZEN" = 1 ] && PROBE_NOTE="$PROBE_NOTE; acerd paused meanwhile"
+        run_probes
+        probe_note="run: $(grep -c '^###' "$OUT/probes.txt") calls, $(grep -c 'AE_OK' "$OUT/probes.txt") returned AE_OK"
+        [ "$is_acerd_frozen" = 1 ] && probe_note="$probe_note; acerd paused meanwhile"
       fi
     fi
     cleanup
@@ -380,13 +380,13 @@ if [ "$PROBES" = 1 ]; then
 fi
 
 # --- summary --------------------------------------------------------------
-# dmi_aa: DMI type 170 (0xAA, the hotkey function table acer_wmi reads) and
+# describe_dmi_type_170: DMI type 170 (0xAA, the hotkey function table acer_wmi reads) and
 # whether it lists the keyboard backlight, decoded as acer-wmi-extras does:
 # after the header, five u16 bitmaps of the functions present (communication,
 # application, media, display, others), then { code, 2, u16 bit } entries;
 # code 0x84 is the keyboard backlight.
-dmi_aa() {
-  have dmidecode || { echo "unknown (no dmidecode)"; return; }
+describe_dmi_type_170() {
+  has_command dmidecode || { echo "unknown (no dmidecode)"; return; }
   # shellcheck disable=SC2046
   set -- $(dmidecode -t 170 -u 2>/dev/null |
     awk '/Header and Data:/ { on = 1; next } on && /^\t\t[0-9A-Fa-f][0-9A-Fa-f]( |$)/ { print; next } on { exit }')
@@ -396,15 +396,15 @@ dmi_aa() {
   while [ $# -ge 4 ]; do
     if [ $((0x$1)) -eq 132 ] && [ $((0x$2)) -eq 2 ]; then
       bit=$(( 0x$3 | (0x$4 << 8) ))
-      if [ $((others & bit)) -ne 0 ]; then kb=present; else kb=absent; fi
-      printf 'present; keyboard backlight %s (others 0x%04x, 0x84 -> bit 0x%04x)\n' "$kb" "$others" "$bit"
+      if [ $((others & bit)) -ne 0 ]; then backlight_state=present; else backlight_state=absent; fi
+      printf 'present; keyboard backlight %s (others 0x%04x, 0x84 -> bit 0x%04x)\n' "$backlight_state" "$others" "$bit"
       return
     fi
     shift 4
   done
   printf 'present; keyboard backlight not listed (others 0x%04x)\n' "$others"
 }
-guid_name() {
+get_guid_name() {
   case "$1" in
     7A4DDFE7-5B5D-40B4-8595-4408E0CC7F56) echo "AcerGamingFunction (modes, fans, sensors, lighting)" ;;
     61EF69EA-865C-4BC3-A502-A0DEBA0CB531) echo "APGeAction (keyboard timeout, USB charging)" ;;
@@ -422,51 +422,51 @@ guid_name() {
 {
   echo "acerctl hardware report v$REPORT_VERSION, $(date +%F)"
   echo
-  echo "model:        $(val /sys/class/dmi/id/sys_vendor) $(val /sys/class/dmi/id/product_name) ($(val /sys/class/dmi/id/product_family))"
-  echo "board:        $(val /sys/class/dmi/id/board_name)"
-  echo "BIOS / EC:    $(val /sys/class/dmi/id/bios_version) ($(val /sys/class/dmi/id/bios_date)) / EC $(val /sys/class/dmi/id/ec_firmware_release)"
+  echo "model:        $(read_value /sys/class/dmi/id/sys_vendor) $(read_value /sys/class/dmi/id/product_name) ($(read_value /sys/class/dmi/id/product_family))"
+  echo "board:        $(read_value /sys/class/dmi/id/board_name)"
+  echo "BIOS / EC:    $(read_value /sys/class/dmi/id/bios_version) ($(read_value /sys/class/dmi/id/bios_date)) / EC $(read_value /sys/class/dmi/id/ec_firmware_release)"
   echo "CPU:          $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ //')"
   echo "GPU:          $(lspci 2>/dev/null | grep -E 'VGA|3D' | cut -d: -f3- | sed 's/^ //' | tr '\n' ';')"
   echo "system:       $(. /etc/os-release 2>/dev/null; echo "$PRETTY_NAME"), kernel $(uname -r)"
-  echo "secure boot:  $(mokutil --sb-state 2>/dev/null | head -1 || echo unknown); sig_enforce=$(val /sys/module/module/parameters/sig_enforce)"
+  echo "secure boot:  $(mokutil --sb-state 2>/dev/null | head -1 || echo unknown); sig_enforce=$(read_value /sys/module/module/parameters/sig_enforce)"
   echo
   if [ -d /sys/module/acer_wmi ]; then
-    echo "acer_wmi:     loaded ($(for p in /sys/module/acer_wmi/parameters/*; do printf '%s=%s ' "$(basename "$p")" "$(val "$p")"; done))"
+    echo "acer_wmi:     loaded ($(for parameter in /sys/module/acer_wmi/parameters/*; do printf '%s=%s ' "$(basename "$parameter")" "$(read_value "$parameter")"; done))"
   else
-    bl=$(grep -lsE '^[[:space:]]*(blacklist[[:space:]]+acer[_-]wmi|install[[:space:]]+acer[_-]wmi)' /etc/modprobe.d/* /usr/lib/modprobe.d/* /run/modprobe.d/* | tr '\n' ' ')
-    grep -qE 'blacklist=[^ ]*acer[_-]wmi' /proc/cmdline && bl="$bl kernel command line"
-    echo "acer_wmi:     not loaded${bl:+ (blocked by: $bl)}"
+    blocking_files=$(grep -lsE '^[[:space:]]*(blacklist[[:space:]]+acer[_-]wmi|install[[:space:]]+acer[_-]wmi)' /etc/modprobe.d/* /usr/lib/modprobe.d/* /run/modprobe.d/* | tr '\n' ' ')
+    grep -qE 'blacklist=[^ ]*acer[_-]wmi' /proc/cmdline && blocking_files="$blocking_files kernel command line"
+    echo "acer_wmi:     not loaded${blocking_files:+ (blocked by: $blocking_files)}"
   fi
-  pp=""; for d in /sys/class/platform-profile/*; do [ -d "$d" ] && pp="$pp$(val "$d/name"): $(val "$d/choices") [$(val "$d/profile")]; "; done
-  echo "profiles:     ${pp:-none}"
-  fans=""; for f in /sys/class/hwmon/hwmon*/fan*_input; do [ -r "$f" ] && fans="$fans$(val "$(dirname "$f")/name")/$(basename "$f")=$(val "$f") "; done
+  platform_profiles=""; for profile_dir in /sys/class/platform-profile/*; do [ -d "$profile_dir" ] && platform_profiles="$platform_profiles$(read_value "$profile_dir/name"): $(read_value "$profile_dir/choices") [$(read_value "$profile_dir/profile")]; "; done
+  echo "profiles:     ${platform_profiles:-none}"
+  fans=""; for fan_file in /sys/class/hwmon/hwmon*/fan*_input; do [ -r "$fan_file" ] && fans="$fans$(read_value "$(dirname "$fan_file")/name")/$(basename "$fan_file")=$(read_value "$fan_file") "; done
   echo "fans:         ${fans:-none visible}"
-  bat=""; for b in /sys/class/power_supply/BAT*; do
-    [ -d "$b" ] || continue
-    bat="$bat$(basename "$b") $(val "$b/capacity")% $(val "$b/status")"
-    for a in charge_control_start_threshold charge_control_end_threshold charge_types; do
-      [ -r "$b/$a" ] && bat="$bat, $a=$(val "$b/$a")"
+  batteries=""; for battery_dir in /sys/class/power_supply/BAT*; do
+    [ -d "$battery_dir" ] || continue
+    batteries="$batteries$(basename "$battery_dir") $(read_value "$battery_dir/capacity")% $(read_value "$battery_dir/status")"
+    for threshold_name in charge_control_start_threshold charge_control_end_threshold charge_types; do
+      [ -r "$battery_dir/$threshold_name" ] && batteries="$batteries, $threshold_name=$(read_value "$battery_dir/$threshold_name")"
     done
-    bat="$bat; "
+    batteries="$batteries; "
   done
-  echo "battery:      ${bat:-none}"
-  kbd=$(ls -d /sys/class/leds/*kbd_backlight* 2>/dev/null | xargs -r -n1 basename | tr '\n' ' ')
-  echo "kbd LED:      ${kbd:-none}"
+  echo "battery:      ${batteries:-none}"
+  keyboard_leds=$(ls -d /sys/class/leds/*kbd_backlight* 2>/dev/null | xargs -r -n1 basename | tr '\n' ' ')
+  echo "kbd LED:      ${keyboard_leds:-none}"
   hid=$(grep -lsh '^HID_ID=.*:00001025:' /sys/bus/hid/devices/*/uevent | xargs -r -n1 dirname | xargs -r -n1 basename | tr '\n' ' ')
   echo "Acer HID:     ${hid:-none}"
-  echo "DMI type 170: $(dmi_aa)"
-  ot=$(other_tools)
-  echo "other tools:  ${ot:-none found}"
+  echo "DMI type 170: $(describe_dmi_type_170)"
+  other_tools_found=$(other_tools)
+  echo "other tools:  ${other_tools_found:-none found}"
   echo
   echo "WMI devices:"
-  for d in /sys/bus/wmi/devices/*; do
-    [ -d "$d" ] || continue
-    g=$(val "$d/guid")
-    drv=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null)
-    printf '  %s  %-16s %s\n' "$g" "${drv:--}" "$(guid_name "$g")"
+  for wmi_device in /sys/bus/wmi/devices/*; do
+    [ -d "$wmi_device" ] || continue
+    wmi_guid=$(read_value "$wmi_device/guid")
+    driver=$(basename "$(readlink "$wmi_device/driver" 2>/dev/null)" 2>/dev/null)
+    printf '  %s  %-16s %s\n' "$wmi_guid" "${driver:--}" "$(get_guid_name "$wmi_guid")"
   done
   echo
-  echo "firmware probes: $PROBE_NOTE"
+  echo "firmware probes: $probe_note"
 } > "$OUT/summary.txt" 2>/dev/null
 
 cat > "$OUT/README.txt" <<EOF
@@ -488,24 +488,24 @@ Not collected: hostname, user name, serial numbers, UUIDs, MAC addresses.
 EOF
 
 # Last line of defense: mask anything shaped like a MAC address.
-for f in "$OUT"/*.txt; do
-  sed -i -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/xx:xx:xx:xx:xx:xx/g' "$f"
+for report_file in "$OUT"/*.txt; do
+  sed -i -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/xx:xx:xx:xx:xx:xx/g' "$report_file"
 done
 
 # Issue link with the form's text fields already filled in (GitHub prefills
 # input/textarea fields from the URL; only the archive is left to attach).
-urlencode() {
+encode_url() {
   LC_ALL=C awk 'BEGIN { for (i = 0; i < 256; i++) ord[sprintf("%c", i)] = i }
     { s = (NR > 1 ? "\n" : "") $0; for (i = 1; i <= length(s); i++) { c = substr(s, i, 1)
         if (c ~ /[A-Za-z0-9._~-]/) printf "%s", c; else printf "%%%02X", ord[c] } }'
 }
-PRODUCT="$(val /sys/class/dmi/id/sys_vendor) $(val /sys/class/dmi/id/product_name)"
-LINK="$ISSUE_URL&title=$(printf 'Hardware report: %s' "$PRODUCT" | urlencode)"
-LINK="$LINK&model=$(printf '%s' "$(val /sys/class/dmi/id/product_name)" | urlencode)"
-SUMMARY_Q="&summary=$(urlencode < "$OUT/summary.txt")"
+PRODUCT="$(read_value /sys/class/dmi/id/sys_vendor) $(read_value /sys/class/dmi/id/product_name)"
+issue_link="$ISSUE_URL&title=$(printf 'Hardware report: %s' "$PRODUCT" | encode_url)"
+issue_link="$issue_link&model=$(printf '%s' "$(read_value /sys/class/dmi/id/product_name)" | encode_url)"
+SUMMARY_QUERY="&summary=$(encode_url < "$OUT/summary.txt")"
 # Stay well below GitHub's URL limit (414 URI Too Long).
-[ $(( ${#LINK} + ${#SUMMARY_Q} )) -lt 7000 ] && LINK="$LINK$SUMMARY_Q"
-printf '%s\n' "$LINK" > "$OUT/issue-url.txt"
+[ $(( ${#issue_link} + ${#SUMMARY_QUERY} )) -lt 7000 ] && issue_link="$issue_link$SUMMARY_QUERY"
+printf '%s\n' "$issue_link" > "$OUT/issue-url.txt"
 
 tar -czf "$OUT.tar.gz" -C "$DEST" "$NAME"
 if [ -n "${SUDO_USER:-}" ]; then chown -R "$SUDO_USER": "$OUT" "$OUT.tar.gz"; fi
@@ -513,8 +513,8 @@ echo
 cat "$OUT/summary.txt"
 echo
 echo "report: $OUT.tar.gz"
-[ "$PROBES" = 1 ] || echo "tip: the full report ('sudo sh $0 --probes') adds the firmware calls, the most useful part"
+[ "$SHOULD_PROBE" = 1 ] || echo "tip: the full report ('sudo sh $0 --probes') adds the firmware calls, the most useful part"
 echo "review it if you like, then open this link (model and summary already filled in)"
 echo "and drag the .tar.gz into the form:"
 echo
-echo "$LINK"
+echo "$issue_link"
