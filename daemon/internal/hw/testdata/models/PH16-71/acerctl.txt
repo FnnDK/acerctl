@@ -85,6 +85,7 @@
         "nvml": false,
         "oc": false
       },
+      "numpad": true,
       "profiles": [
         "low-power",
         "quiet",
@@ -229,6 +230,7 @@ $ acerctl battery calibrate start
         "nvml": false,
         "oc": false
       },
+      "numpad": true,
       "profiles": [
         "low-power",
         "quiet",
