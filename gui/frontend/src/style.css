@@ -347,9 +347,20 @@ input[type=range]:disabled { opacity: .4; }
 .chart-card { min-height: 250px; }
 .chart-host { width: 100%; }
 .uplot { font-family: var(--font) !important; }
-.u-legend { font-size: 12px; color: var(--muted); }
-.u-legend .u-marker { border-radius: 3px; }
-.u-legend th { font-weight: 500; }
+/* values under each chart: now (or at the cursor), then min/avg/max over the window */
+.readout { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.readout th { color: var(--faint); font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .04em; text-align: right; padding: 0 0 5px 10px; white-space: nowrap; width: 52px; }
+.readout th.now { width: 84px; color: var(--muted); }
+.readout td { color: var(--muted); text-align: right; padding: 6px 0 6px 10px; border-top: 1px solid var(--border); white-space: nowrap; }
+.readout th:first-child, .readout td.name { text-align: left; padding-left: 0; width: auto; }
+.readout td.name { color: var(--text); max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.readout td.name small { color: var(--faint); font-size: 12px; margin-left: 6px; }
+.readout td.now { color: var(--text); font-size: 15px; font-weight: 600; }
+.readout td.now small { color: var(--muted); font-size: 11px; font-weight: 500; margin-left: 3px; }
+.readout .mk { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: -1px; }
+.readout tbody tr { cursor: pointer; }
+.readout tbody tr:hover td { background: var(--surface-2); }
+.readout tr.off td { opacity: .4; }
 
 /* ---------- dialogs, toasts, overlay ---------- */
 .backdrop { position: fixed; inset: var(--win-margin); border-radius: var(--win-radius); background: rgba(5,4,7,.66); display: grid; place-items: center; z-index: 40; animation: fade .15s; }
