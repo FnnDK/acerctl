@@ -1,0 +1,4 @@
+@layer components {
+.progress-bar { height: 6px; border-radius: 6px; background: var(--surface-3); overflow: hidden; }
+.progress-bar i { display: block; width: 0; height: 100%; background: var(--grad); border-radius: 6px; transition: width .5s ease; }
+}

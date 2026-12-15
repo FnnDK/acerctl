@@ -1,0 +1,5 @@
+@layer components {
+.app-icon { object-fit: contain; }
+.app-icon.placeholder { display: grid; place-items: center; border-radius: 22%; background: var(--surface-3); color: var(--muted); }
+.app-icon.placeholder svg { width: 58%; height: 58%; }
+}

@@ -1,0 +1,25 @@
+@layer components {
+/* The colour input stays hidden as the source of truth; the swatch button
+   and its panel (a popover, in <body>) follow the flavor. */
+input[type=color][data-color-picker] { display: none; }
+.color-picker { -webkit-appearance: none; appearance: none; width: 44px; height: 30px; padding: 3px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); cursor: pointer; transition: background .15s, border-color .15s; }
+.color-picker > span { display: block; width: 100%; height: 100%; border-radius: 5px; }
+.color-picker:hover { background: var(--surface-3); border-color: #3c3542; }
+.color-picker:focus-visible, .color-picker.open { outline: none; border-color: var(--accent-2); }
+.color-picker-panel { width: 236px; padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.color-picker-area, .color-picker-hue { position: relative; border-radius: 6px; touch-action: none; outline: none; }
+.color-picker-area { height: 140px; cursor: crosshair; background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(var(--hue, 0) 100% 50%)); }
+.color-picker-hue { height: 12px; cursor: pointer; background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+.color-picker-area:focus-visible, .color-picker-hue:focus-visible { box-shadow: 0 0 0 2px var(--surface-2), 0 0 0 4px var(--accent-2); }
+.color-picker-area i, .color-picker-hue i { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, .45), 0 1px 4px rgba(0, 0, 0, .5); pointer-events: none; }
+.color-picker-hue i { top: 50%; }
+.color-picker-row { display: flex; align-items: center; gap: 10px; }
+.color-picker-current { width: 32px; height: 32px; flex: none; border-radius: 6px; border: 1px solid #3c3542; }
+.color-picker-hex { flex: 1; min-width: 0; padding: 7px 9px; font: inherit; font-variant-numeric: tabular-nums; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; outline: none; }
+.color-picker-hex:focus { border-color: var(--accent-2); }
+/* without appearance: none WebKitGTK draws buttons as GTK buttons, with a minimum size */
+.color-picker-presets { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 6px; }
+.color-picker-presets button { -webkit-appearance: none; appearance: none; min-width: 0; aspect-ratio: 1; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .18); background: var(--color); cursor: pointer; transition: transform .1s; }
+.color-picker-presets button:hover { transform: scale(1.12); }
+.color-picker-presets button[aria-pressed=true] { box-shadow: 0 0 0 2px var(--surface-2), 0 0 0 4px var(--accent-2); }
+}
