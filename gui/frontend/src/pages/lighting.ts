@@ -1,3 +1,4 @@
+import { colorEditing, colorPickers } from '../colorpick'
 import { App, act, caps, el, type Dict } from '../core'
 import { t } from '../i18n'
 import { paintRange, type Page } from '../widgets'
@@ -216,10 +217,11 @@ export function lighting(): Page {
     if (box.children.length !== n) {
       box.innerHTML = Array.from({ length: n }, (_, i) =>
         `<label class="color"><input type="color">${n > 1 ? `<span>${t('light.zone', i + 1)}</span>` : ''}</label>`).join('')
+      colorPickers(box)
     }
     card.querySelector('[data-colorhint]')!.textContent = n > 1 ? t('light.zones_hint', n) : ''
     box.querySelectorAll<HTMLInputElement>('input').forEach((inp, i) => {
-      if (document.activeElement !== inp) inp.value = s.colors?.[i] ?? s.colors?.[0] ?? '#ffffff'
+      if (!colorEditing(inp)) inp.value = s.colors?.[i] ?? s.colors?.[0] ?? '#ffffff'
     })
 
     const animated = d.with_speed.includes(s.effect)
