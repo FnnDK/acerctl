@@ -76,7 +76,7 @@ Bit 0x08 of the keyboard response is the same one `WMID.GOTS(0x84)` returns when
 
 - Profiles: mask 0x0A = **0x53** → Quiet (0), Balanced (1), Performance (4), Eco (6). **No Turbo (5)**; consistent with the missing `M4*` table in `NPCF`.
 - Fans: auto / max / manual per fan (ids 1 and 4); no curve.
-- Keyboard: single color; configurable 30 s timeout (APGe).
+- Keyboard: single color; configurable 30 s timeout (APGe). Whether it has a numeric keypad (it does) is not reported anywhere: no WMI method answers it, no DMI type 170 code describes the layout (§5), and `atkbd` advertises every keypad key on any keyboard. `acerd` takes it from the screen size in the model name (`numpad`, api-dbus §3).
 - Off-state USB charging: 0/10/20/30 %.
 - Battery: 80 % limit, calibration, voltage/current/temperature; no adaptive charging.
 - None: RGB/zones, extra LEDs, CPU OC, fan table; boot sound and LCD overdrive have no known path.
