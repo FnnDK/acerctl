@@ -1,3 +1,4 @@
+import { activeSourceHtml, loadInstalled } from '../apppicker'
 import { App, act, blockedReason, caps, el, esc, fanIds, fmtRate, gib, num, profileName, profiles, setText, state, tempNum, tempUnit, type Dict } from '../core'
 import { t } from '../i18n'
 import { icon, profileIcon } from '../icons'
@@ -32,7 +33,10 @@ export function bindModes(host: HTMLElement) {
 
 export function home(): Page {
   const root = el(`<section>
-    <div class="page-head"><div><h1>${t('home.title')}</h1><p data-model></p></div></div>
+    <div class="page-head"><div><h1>${t('home.title')}</h1><p data-model></p></div>
+      <div class="scn-now hidden" data-scn>${icon('scenarios')}<b data-scn-name></b><span class="sep">·</span><span class="src" data-scn-src></span>
+        <button class="btn sm" data-scn-off title="${t('scn.deactivate_hint')}">${icon('undo')}${t('scn.deactivate')}</button></div>
+    </div>
     <div class="card" data-mode-card><h2>${t('home.mode')}</h2><div class="modes" data-modes></div></div>
     <div class="card mt" data-gauge-card><div class="grid g4" data-gauge-grid>
       ${gaugeHtml('cpuT', t('home.cpu_temp'))}${gaugeHtml('gpuT', t('home.gpu_temp'))}
@@ -65,6 +69,23 @@ export function home(): Page {
   const modes = root.querySelector('[data-modes]') as HTMLElement
   bindModes(modes)
   let modesKey = ''
+  // The active scenario and what applied it (an app App Sync saw, or by hand).
+  const scn = root.querySelector('[data-scn]') as HTMLElement
+  ;(root.querySelector('[data-scn-off]') as HTMLElement).onclick = () => act(App.DeactivateScenario(), t('scn.deactivated'))
+  let scnKey = ''
+  const drawScenario = () => {
+    const sc = state.scenarios ?? {}
+    const k = JSON.stringify([sc.Active, sc.ActiveApp, document.documentElement.lang, appsKnown])
+    if (k === scnKey) return
+    scnKey = k
+    scn.classList.toggle('hidden', !sc.Active)
+    if (!sc.Active) return
+    setText(scn, '[data-scn-name]', sc.Active)
+    ;(scn.querySelector('[data-scn-src]') as HTMLElement).innerHTML = activeSourceHtml(sc.ActiveApp ?? '', true)
+    scn.title = `${t('home.scenario')}: ${sc.Active} — ${sc.ActiveApp ? t('scn.by_app', sc.ActiveApp) : t('scn.by_hand')}`
+  }
+  let appsKnown = false
+  loadInstalled().then(() => { appsKnown = true; drawScenario() })
 
   const v = (n: string, unit: string) => (n === '–' ? n : `${n}<small>${unit}</small>`)
   const setHtml = (sel: string, html: string) => { const n = root.querySelector(sel)!; if (n.innerHTML !== html) n.innerHTML = html }
@@ -101,6 +122,7 @@ export function home(): Page {
       setText(root, '[data-model]', [md.vendor, md.product].filter(Boolean).join(' '))
       const key = JSON.stringify([s.mode, profiles(), document.documentElement.lang])
       if (key !== modesKey) { modesKey = key; modes.innerHTML = modesHtml() }
+      drawScenario()
       layout()
     },
     sample(x: Dict) {

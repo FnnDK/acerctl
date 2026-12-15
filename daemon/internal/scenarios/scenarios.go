@@ -184,18 +184,19 @@ func (s *Store) Delete(name string) (bool, error) {
 }
 
 // ForApp returns the name of the first scenario (by name) listing one of
-// the given process names, or "". It runs on every exec in the system.
-func (s *Store) ForApp(names []string) string {
+// the given process names and the entry of its list that matched, or "", "".
+// It runs on every exec in the system.
+func (s *Store) ForApp(names []string) (scenario, app string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.apps {
 		for _, n := range names {
 			if MatchApp(e.app, n) {
-				return e.scenario
+				return e.scenario, e.app
 			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // MatchApp compares a normalised app entry with a process name: case-

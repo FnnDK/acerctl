@@ -11,11 +11,13 @@ import { icon } from './icons'
 
 let installed: Promise<apps.Entry[]> | null = null
 let installedLang = ''
+let known: apps.Entry[] = [] // the last scan, for synchronous lookups
 
-function loadInstalled(fresh = false): Promise<apps.Entry[]> {
+/** The installed apps (one scan per language, or a fresh one). */
+export function loadInstalled(fresh = false): Promise<apps.Entry[]> {
   if (!installed || fresh || installedLang !== lang()) {
     installedLang = lang()
-    installed = App.InstalledApps(lang()).catch(() => [])
+    installed = App.InstalledApps(lang()).catch(() => []).then(l => (known = l))
   }
   return installed
 }
@@ -26,6 +28,14 @@ export const normalizeApp = (s: string) => s.trim().replace(/^.*[/\\]/, '').toLo
 const sameApp = (a: string, b: string) => a.replace(/\.exe$/, '') === b.replace(/\.exe$/, '')
 const entryFor = (list: apps.Entry[], name: string) => list.find(e => e.match.some(m => sameApp(m, name)))
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
+/** How the active scenario came to be: the app App Sync saw (its icon and name), or by hand. */
+export function activeSourceHtml(app: string, short = false): string {
+  if (!app) return esc(t(short ? 'scn.by_hand_short' : 'scn.by_hand'))
+  if (!installed) loadInstalled()
+  const e = entryFor(known, normalizeApp(app))
+  return t(short ? 'scn.by_app_short' : 'scn.by_app', `${appIcon(e?.icon, fallbackFor(app))}<b>${esc(e?.name ?? app)}</b>`)
+}
 
 function appIcon(src: string | undefined, fallback: string, cls = 'ai'): string {
   return src

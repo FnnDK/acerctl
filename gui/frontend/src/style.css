@@ -340,6 +340,15 @@ input[type=range]:disabled { opacity: .4; }
 .scn.on { background: linear-gradient(var(--surface), var(--surface)) padding-box, var(--grad) border-box; border: 1px solid transparent; }
 .scn .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .scn .actions { display: flex; gap: 8px; margin-top: auto; padding-top: 4px; } /* bottom of the card, whatever its content */
+.scn .src, .scn-now .src { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scn .src b, .scn-now .src b { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.scn .src .ai, .scn-now .src .ai { width: 16px; height: 16px; flex: none; }
+.scn-now { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: min(560px, 100%); padding: 3px 3px 3px 12px; border-radius: 99px; border: 1px solid transparent; background: linear-gradient(var(--surface), var(--surface)) padding-box, var(--grad) border-box; font-size: 13.5px; white-space: nowrap; }
+.scn-now > svg { width: 17px; height: 17px; flex: none; color: var(--accent-2); }
+.scn-now > b { overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 40%; }
+.scn-now .sep { color: var(--faint); }
+.scn-now .src { font-size: 13px; }
+.scn-now .btn { flex: none; margin-left: 4px; border-radius: 99px; }
 .empty { text-align: center; padding: 50px 20px; color: var(--muted); }
 .empty svg { width: 46px; height: 46px; color: var(--faint); }
 

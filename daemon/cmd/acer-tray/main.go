@@ -507,7 +507,12 @@ func (a *agent) redraw() {
 		for _, n := range names {
 			it := m.scen.AddSubMenuItemCheckbox(n, "", false)
 			m.scenItems[n] = it
-			go a.onClick(it, func() error { return a.call(client.IfScenarios, "Apply", n) })
+			go a.onClick(it, func() error { // the checked one: leave it
+				if it.Checked() {
+					return a.call(client.IfScenarios, "Deactivate")
+				}
+				return a.call(client.IfScenarios, "Apply", n)
+			})
 		}
 		m.scenNames = names
 	}

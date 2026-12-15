@@ -15,6 +15,8 @@ export function CheckUpdate():Promise<void>;
 
 export function Close():Promise<void>;
 
+export function DeactivateScenario():Promise<void>;
+
 export function DeleteScenario(arg1:string):Promise<void>;
 
 export function InstalledApps(arg1:string):Promise<Array<apps.Entry>>;

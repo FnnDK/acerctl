@@ -53,6 +53,7 @@ Keyboard, lighting, battery, USB
 Scenarios
   scenario [list]                 saved scenarios; * marks the active one
   scenario apply|delete <name>
+  scenario off                    leave the active scenario: back to the settings from before it
   scenario save <name> [--from-current] [--mode-ac P] [--mode-battery P]
                 [--fan id=auto|max|PCT]... [--kbd-timeout S] [--app EXE]...
   appsync [on|off]                apply scenarios when their apps run
@@ -198,14 +199,18 @@ func cmdStatus(args []string) error {
 		return nil
 	}
 	active := str(sc["Active"].Value())
-	if active == "" {
-		active = "none"
-	}
-	sync := "off"
+	sync := "App Sync off"
 	if b, _ := sc["AppSync"].Value().(bool); b {
-		sync = "on"
+		sync = "App Sync on"
 	}
-	row("Scenario", fmt.Sprintf("%s (App Sync %s)", active, sync))
+	switch app := str(sc["ActiveApp"].Value()); {
+	case active == "":
+		row("Scenario", fmt.Sprintf("none (%s)", sync))
+	case app != "":
+		row("Scenario", fmt.Sprintf("%s (App Sync, for %s)", active, app))
+	default:
+		row("Scenario", fmt.Sprintf("%s (applied by hand; %s)", active, sync))
+	}
 	return nil
 }
 
@@ -770,6 +775,8 @@ func cmdScenario(args []string) error {
 		return scenarioList()
 	}
 	switch args[0] {
+	case "off", "deactivate":
+		return cl.Call(client.IfScenarios, "Deactivate", nil)
 	case "apply", "delete":
 		if len(args) != 2 {
 			return usagef("scenario %s <name>", args[0])

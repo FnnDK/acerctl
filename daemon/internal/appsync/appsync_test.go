@@ -40,21 +40,21 @@ func TestParse(t *testing.T) {
 
 func TestTracker(t *testing.T) {
 	var tr tracker
-	tr.add(1, "a")
-	tr.add(2, "b")
-	if tr.top() != "b" {
-		t.Fatalf("top = %q", tr.top())
+	tr.add(1, Match{"a", "x"})
+	tr.add(2, Match{"b", "y"})
+	if tr.top() != (Match{"b", "y"}) {
+		t.Fatalf("top = %+v", tr.top())
 	}
 	tr.remove(2)
-	if tr.top() != "a" {
-		t.Fatalf("top after exit = %q", tr.top())
+	if tr.top() != (Match{"a", "x"}) {
+		t.Fatalf("top after exit = %+v", tr.top())
 	}
-	if tr.add(1, "a") {
+	if tr.add(1, Match{"a", "x"}) {
 		t.Fatal("re-adding pid 1 reported as new")
 	}
 	tr.remove(1)
-	if tr.top() != "" {
-		t.Fatalf("top when empty = %q", tr.top())
+	if tr.top() != (Match{}) {
+		t.Fatalf("top when empty = %+v", tr.top())
 	}
 }
 
@@ -85,19 +85,19 @@ func TestWatcherMatching(t *testing.T) {
 	fakeProc(t, root, 12, 0, "cc1plus", "/usr/libexec/gcc/cc1plus") // root: not the session user
 	fakeProc(t, root, 13, 1000, "bash", "/bin/bash")
 
-	w := &Watcher{ForApp: store.ForApp, procRoot: root, seatFile: seat, pending: make(chan string, 1)}
+	w := &Watcher{ForApp: store.ForApp, procRoot: root, seatFile: seat, pending: make(chan Match, 1)}
 	w.scan()
 	if got := w.t.pids(); len(got) != 2 {
 		t.Fatalf("tracked = %v, want pids 10 and 11", got)
 	}
-	if w.last != "game" {
-		t.Fatalf("scenario = %q", w.last)
+	if w.last != (Match{"game", "eldenring.exe"}) {
+		t.Fatalf("match = %+v", w.last)
 	}
 	os.RemoveAll(filepath.Join(root, "10"))
 	os.RemoveAll(filepath.Join(root, "11"))
 	w.scan()
-	if w.last != "" {
-		t.Fatalf("scenario after exit = %q", w.last)
+	if w.last != (Match{}) {
+		t.Fatalf("match after exit = %+v", w.last)
 	}
 }
 

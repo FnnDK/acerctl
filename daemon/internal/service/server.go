@@ -214,9 +214,10 @@ func (d *Daemon) export() error {
 			"Health":      {Value: d.health(), Emit: prop.EmitTrue},
 		},
 		ifScenarios: {
-			"List":    {Value: d.scenarioList(), Emit: prop.EmitTrue},
-			"Active":  {Value: active, Emit: prop.EmitTrue},
-			"AppSync": {Value: false, Emit: prop.EmitTrue}, // set when the watcher starts
+			"List":      {Value: d.scenarioList(), Emit: prop.EmitTrue},
+			"Active":    {Value: active, Emit: prop.EmitTrue},
+			"ActiveApp": {Value: "", Emit: prop.EmitTrue},    // set by App Sync
+			"AppSync":   {Value: false, Emit: prop.EmitTrue}, // set when the watcher starts
 		},
 		ifUpdate: updateSpec(d.updateValues()),
 	}

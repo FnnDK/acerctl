@@ -26,6 +26,10 @@ export function Close() {
   return window['go']['main']['App']['Close']();
 }
 
+export function DeactivateScenario() {
+  return window['go']['main']['App']['DeactivateScenario']();
+}
+
 export function DeleteScenario(arg1) {
   return window['go']['main']['App']['DeleteScenario'](arg1);
 }

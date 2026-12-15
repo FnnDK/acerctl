@@ -1,6 +1,6 @@
 import { main } from '../../wailsjs/go/models'
-import { appsField } from '../apppicker'
-import { App, act, caps, confirmDialog, el, esc, fanIds, profileName, profiles, state, switchHtml, toast, type Dict } from '../core'
+import { activeSourceHtml, appsField, loadInstalled } from '../apppicker'
+import { App, act, caps, confirmDialog, el, esc, fanIds, profileName, profiles, state, switchHtml, toast, type Dict, type State } from '../core'
 import { t } from '../i18n'
 import { icon } from '../icons'
 import type { Page } from '../widgets'
@@ -14,7 +14,7 @@ function fanText(f: Dict): string {
 }
 function timeoutText(s: number): string { return s === 0 ? t('light.always') : t('light.after', s) }
 
-function card(sc: Dict, active: boolean): string {
+function card(sc: Dict, active: boolean, app: string): string {
   const chips: string[] = []
   if (sc.mode_ac) chips.push(`<span class="chip">${icon('plug').replace('<svg', '<svg style="width:12px;height:12px;vertical-align:-2px"')} ${t('scn.ac')}: <b>${profileName(sc.mode_ac)}</b></span>`)
   if (sc.mode_battery) chips.push(`<span class="chip">${t('scn.battery')}: <b>${profileName(sc.mode_battery)}</b></span>`)
@@ -24,9 +24,12 @@ function card(sc: Dict, active: boolean): string {
   return `<div class="card scn ${active ? 'on' : ''}" data-name="${esc(sc.name)}">
     <div class="row between"><h3>${esc(sc.name)}</h3>${active ? `<span class="badge active">${t('scn.active')}</span>` : ''}</div>
     <div class="chips">${chips.join('')}</div>
+    ${active ? `<div class="src">${activeSourceHtml(app)}</div>` : ''}
     ${apps.length ? `<div class="small muted">${icon('apps').replace('<svg', '<svg style="width:13px;height:13px;vertical-align:-2px"')} ${apps.map(esc).join(', ')}</div>` : ''}
     <div class="actions">
-      <button class="btn sm primary" data-act="apply" ${active ? 'disabled' : ''}>${icon('check')}${t('scn.apply')}</button>
+      ${active
+        ? `<button class="btn sm" data-act="deactivate" title="${t('scn.deactivate_hint')}">${icon('undo')}${t('scn.deactivate')}</button>`
+        : `<button class="btn sm primary" data-act="apply">${icon('check')}${t('scn.apply')}</button>`}
       <button class="btn sm" data-act="edit">${icon('edit')}${t('scn.edit')}</button>
       <button class="btn sm ghost danger" data-act="delete" style="margin-left:auto">${icon('trash')}</button>
     </div>
@@ -116,6 +119,9 @@ export function scenarios(): Page {
   const list = root.querySelector('[data-list]') as HTMLElement
   const sync = root.querySelector('[data-appsync]') as HTMLInputElement
   let key = ''
+  let appsKnown = false // the app names and icons arrive after the first draw
+  let last: State | null = null
+  loadInstalled().then(() => { appsKnown = true; if (last) page.update(last) })
 
   sync.onchange = async () => { const want = sync.checked; if (!(await act(App.SetAppSync(want)))) sync.checked = !want }
   ;(root.querySelector('[data-new]') as HTMLElement).onclick = () => editor(null, t('scn.new'))
@@ -126,23 +132,26 @@ export function scenarios(): Page {
     const name = (b.closest('[data-name]') as HTMLElement).dataset.name!
     const sc = (state.scenarios?.List ?? []).find((x: Dict) => x.name === name)
     if (b.dataset.act === 'apply') act(App.ApplyScenario(name), t('scn.applied'))
+    if (b.dataset.act === 'deactivate') act(App.DeactivateScenario(), t('scn.deactivated'))
     if (b.dataset.act === 'edit') editor(sc, t('scn.edit'))
     if (b.dataset.act === 'delete' && (await confirmDialog(t('scn.delete_confirm', name), t('scn.delete')))) act(App.DeleteScenario(name))
   }
 
-  return {
+  const page: Page = {
     el: root,
     live: false,
     update(s) {
+      last = s
       const sc = s.scenarios ?? {}
       sync.checked = !!sc.AppSync
-      const k = JSON.stringify([sc.List, sc.Active, document.documentElement.lang])
+      const k = JSON.stringify([sc.List, sc.Active, sc.ActiveApp, document.documentElement.lang, appsKnown])
       if (k === key) return
       key = k
       const items: Dict[] = sc.List ?? []
       list.innerHTML = items.length
-        ? items.map(x => card(x, x.name === sc.Active)).join('')
+        ? items.map(x => card(x, x.name === sc.Active, sc.ActiveApp ?? '')).join('')
         : `<div class="card empty" style="grid-column:1/-1">${icon('scenarios')}<p>${t('scn.empty')}</p></div>`
     },
   }
+  return page
 }

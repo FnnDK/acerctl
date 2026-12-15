@@ -80,6 +80,9 @@ const pt = {
   'scn.keep': 'Não alterar', 'scn.save': 'Salvar', 'scn.cancel': 'Cancelar',
   'scn.delete_confirm': 'Excluir o cenário “{0}”?', 'scn.name_needed': 'Dê um nome ao cenário.',
   'scn.saved': 'Cenário salvo', 'scn.applied': 'Cenário aplicado',
+  'scn.deactivate': 'Desativar', 'scn.deactivate_hint': 'Volta às configurações de antes do cenário', 'scn.deactivated': 'Cenário desativado',
+  'scn.by_hand': 'Aplicado manualmente', 'scn.by_app': 'Aplicado pelo App Sync: {0} aberto', 'home.scenario': 'Cenário ativo',
+  'scn.by_hand_short': 'aplicado manualmente', 'scn.by_app_short': '{0} aberto',
 
   'set.title': 'Configurações', 'set.sub': 'Preferências do app e do notebook',
   'set.usb': 'Carregar USB com o notebook desligado', 'set.usb_hint': 'Mantém a porta USB alimentada até a bateria chegar ao nível escolhido',
@@ -231,6 +234,9 @@ const en: Record<Key, string> = {
   'scn.keep': 'Leave as is', 'scn.save': 'Save', 'scn.cancel': 'Cancel',
   'scn.delete_confirm': 'Delete scenario “{0}”?', 'scn.name_needed': 'Give the scenario a name.',
   'scn.saved': 'Scenario saved', 'scn.applied': 'Scenario applied',
+  'scn.deactivate': 'Deactivate', 'scn.deactivate_hint': 'Goes back to the settings from before the scenario', 'scn.deactivated': 'Scenario deactivated',
+  'scn.by_hand': 'Applied by hand', 'scn.by_app': 'Applied by App Sync: {0} is running', 'home.scenario': 'Active scenario',
+  'scn.by_hand_short': 'applied by hand', 'scn.by_app_short': '{0} running',
 
   'set.title': 'Settings', 'set.sub': 'App and laptop preferences',
   'set.usb': 'Charge USB while the laptop is off', 'set.usb_hint': 'Keeps the USB port powered until the battery reaches the chosen level',

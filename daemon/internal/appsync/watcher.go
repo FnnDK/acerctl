@@ -21,28 +21,33 @@ const (
 	liveEvery = 30 * time.Second
 )
 
+// Match is a scenario and the entry of its app list that a process matched.
+type Match struct{ Scenario, App string }
+
 // Watcher reports which scenario the apps of the active session user call for.
 type Watcher struct {
-	// ForApp returns the scenario listing one of the process names, or "".
-	ForApp func(names []string) string
+	// ForApp returns the scenario listing one of the process names and the
+	// entry of its app list that matched, or "", "".
+	ForApp func(names []string) (scenario, app string)
 	// OnChange receives the scenario of the most recently started matching
-	// app still running, or "" once the last one exits. It runs on its own
-	// goroutine; when it is slow only the latest value is delivered.
-	OnChange func(scenario string)
+	// app still running and that app's entry, or "", "" once the last one
+	// exits. It runs on its own goroutine; when it is slow only the latest
+	// value is delivered.
+	OnChange func(scenario, app string)
 
 	procRoot string // "/proc"; tests point it elsewhere
 	seatFile string // logind's seat0 state, holds ACTIVE_UID
 
 	mu      sync.Mutex // guards t and last (reader and timers goroutines)
 	t       tracker
-	last    string
-	pending chan string
+	last    Match
+	pending chan Match
 	recheck chan int
 	rescan  chan struct{}
 }
 
 // New builds a watcher over the real /proc.
-func New(forApp func([]string) string, onChange func(string)) *Watcher {
+func New(forApp func([]string) (string, string), onChange func(string, string)) *Watcher {
 	return &Watcher{ForApp: forApp, OnChange: onChange, procRoot: "/proc", seatFile: "/run/systemd/seats/seat0"}
 }
 
@@ -54,10 +59,10 @@ func (w *Watcher) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	w.pending = make(chan string, 1)
+	w.pending = make(chan Match, 1)
 	w.recheck = make(chan int, 16)
 	w.rescan = make(chan struct{}, 1)
-	w.last = "\x00" // the first changed() always delivers, even ""
+	w.last = Match{Scenario: "\x00"} // the first changed() always delivers, even ""
 	go w.deliver(ctx)
 
 	go w.read(ctx, c)
@@ -164,7 +169,7 @@ func (w *Watcher) exec(pid int, again bool) {
 	if len(names) == 0 {
 		return
 	}
-	scen := w.ForApp(names)
+	scen, app := w.ForApp(names)
 	if scen == "" {
 		if w.t.remove(pid) { // re-exec'd into something else
 			w.changed()
@@ -182,7 +187,7 @@ func (w *Watcher) exec(pid int, again bool) {
 	if !w.userProcess(pid) {
 		return
 	}
-	if w.t.add(pid, scen) {
+	if w.t.add(pid, Match{scen, app}) {
 		slog.Info("app sync: app started", "pid", pid, "names", names, "scenario", scen)
 	}
 	w.changed()
@@ -213,8 +218,8 @@ func (w *Watcher) deliver(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case s := <-w.pending:
-			w.OnChange(s)
+		case m := <-w.pending:
+			w.OnChange(m.Scenario, m.App)
 		}
 	}
 }
@@ -327,14 +332,14 @@ func isWine(n string) bool {
 type tracker struct{ list []entry }
 
 type entry struct {
-	pid  int
-	scen string
+	pid int
+	m   Match
 }
 
 // add records pid (moving it to the top); true when it was new.
-func (t *tracker) add(pid int, scen string) bool {
+func (t *tracker) add(pid int, m Match) bool {
 	isNew := !t.remove(pid)
-	t.list = append(t.list, entry{pid, scen})
+	t.list = append(t.list, entry{pid, m})
 	return isNew
 }
 
@@ -357,11 +362,11 @@ func (t *tracker) has(pid int) bool {
 	return false
 }
 
-func (t *tracker) top() string {
+func (t *tracker) top() Match {
 	if len(t.list) == 0 {
-		return ""
+		return Match{}
 	}
-	return t.list[len(t.list)-1].scen
+	return t.list[len(t.list)-1].m
 }
 
 func (t *tracker) pids() []int {

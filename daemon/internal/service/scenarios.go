@@ -32,10 +32,55 @@ func (s *scenariosIface) Apply(sender dbus.Sender, name string) *dbus.Error {
 	}
 	d.syncMu.Lock()
 	defer d.syncMu.Unlock()
+	d.rememberRevert()
 	if err := d.applyScenario(sc, sc.Name); err != nil {
 		return errHardware(err)
 	}
 	slog.Info("scenario applied", "name", sc.Name)
+	return nil
+}
+
+// Deactivate leaves the active scenario and goes back to the setting from
+// before it: App Sync's snapshot when App Sync applied it, else the setting
+// from before the first scenario applied by hand. Without either (a scenario
+// applied before this existed) only Active is cleared. With no active
+// scenario it does nothing.
+func (s *scenariosIface) Deactivate(sender dbus.Sender) *dbus.Error {
+	d := s.d
+	if err := d.authorize(sender, actionControl); err != nil {
+		return err
+	}
+	d.syncMu.Lock()
+	defer d.syncMu.Unlock()
+	var data state.Data
+	d.st.View(func(s state.Data) { data = s })
+	if data.Scenario == "" {
+		return nil
+	}
+	var back *scenarios.Scenario
+	switch {
+	case data.SyncRevert != nil && data.Scenario == data.SyncApplied:
+		// SyncApplied stays, so the app still running does not bring the
+		// scenario back; it is cleared when the app exits.
+		back = data.SyncRevert
+		d.st.Update(func(s *state.Data) { s.SyncRevert = nil })
+	case data.ManualRevert != nil:
+		back = data.ManualRevert
+	}
+	if back == nil {
+		d.setActive("")
+		d.st.Update(func(s *state.Data) { s.ManualRevert = nil })
+		slog.Info("scenario deactivated; nothing saved to go back to", "name", data.Scenario)
+		return nil
+	}
+	err := d.applyScenario(*back, back.Name)
+	if back.Name == "" {
+		d.st.Update(func(s *state.Data) { s.ManualRevert = nil })
+	}
+	slog.Info("scenario deactivated", "name", data.Scenario, "back_to", back.Name)
+	if err != nil {
+		return errHardware(err)
+	}
 	return nil
 }
 
@@ -74,6 +119,7 @@ func (s *scenariosIface) Delete(sender dbus.Sender, name string) *dbus.Error {
 	d.st.View(func(s state.Data) { active = s.Scenario })
 	if active == name {
 		d.setActive("")
+		d.st.Update(func(s *state.Data) { s.ManualRevert = nil })
 	}
 	d.scenariosChanged()
 	return nil
@@ -163,20 +209,43 @@ func (d *Daemon) applyScenario(sc scenarios.Scenario, active string) error {
 	return errors.Join(errs...)
 }
 
+// setActive marks the active scenario, as applied by hand: App Sync sets
+// ActiveApp after it.
 func (d *Daemon) setActive(name string) {
 	d.st.Update(func(s *state.Data) { s.Scenario = name })
 	d.setProp(ifScenarios, "Active", name)
+	d.setProp(ifScenarios, "ActiveApp", "")
 }
 
 // leaveScenario is called on every manual change of a setting a scenario
-// holds: the scenario is no longer what the machine runs.
+// holds: the scenario is no longer what the machine runs, and what ran
+// before it is no longer something to go back to.
 func (d *Daemon) leaveScenario() {
 	var active string
 	d.st.View(func(s state.Data) { active = s.Scenario })
 	if active != "" {
 		slog.Info("scenario left by a manual change", "name", active)
 		d.setActive("")
+		d.st.Update(func(s *state.Data) { s.ManualRevert = nil })
 	}
+}
+
+// rememberRevert keeps, before a scenario is applied by hand, what
+// Deactivate goes back to: the current setting, or App Sync's snapshot when
+// App Sync's scenario runs. Going from one scenario to another keeps the
+// setting from before the first. The caller holds syncMu.
+func (d *Daemon) rememberRevert() {
+	var data state.Data
+	d.st.View(func(s state.Data) { data = s })
+	if data.Scenario != "" && data.ManualRevert != nil {
+		return
+	}
+	snap := d.snapshot()
+	snap.Name = ""
+	if data.Scenario != "" && data.Scenario == data.SyncApplied && data.SyncRevert != nil {
+		snap = *data.SyncRevert
+	}
+	d.st.Update(func(s *state.Data) { s.ManualRevert = &snap })
 }
 
 // snapshot is the current setting as an unnamed scenario, named after the
@@ -242,8 +311,9 @@ func (d *Daemon) setAppSync(on bool) error {
 	return nil
 }
 
-// onAppSync receives the scenario the running apps call for ("" when none).
-func (d *Daemon) onAppSync(name string) {
+// onAppSync receives the scenario the running apps call for and the app
+// entry that matched ("", "" when none).
+func (d *Daemon) onAppSync(name, app string) {
 	d.syncMu.Lock()
 	defer d.syncMu.Unlock()
 	if d.syncStop == nil { // turned off while this was queued
@@ -252,6 +322,14 @@ func (d *Daemon) onAppSync(name string) {
 	if name == "" {
 		d.revertAppSync()
 		return
+	}
+	var data state.Data
+	d.st.View(func(s state.Data) { data = s })
+	if name == data.SyncApplied { // another app of the same scenario is now the newest
+		if data.Scenario == name {
+			d.setProp(ifScenarios, "ActiveApp", app)
+		}
+		return // or the user took over (a manual change, Deactivate): leave it
 	}
 	sc, ok := d.sc.Get(name)
 	if !ok {
@@ -271,7 +349,8 @@ func (d *Daemon) onAppSync(name string) {
 		slog.Error("app sync: apply failed", "name", name, "err", err)
 	}
 	d.st.Update(func(s *state.Data) { s.SyncApplied = sc.Name })
-	slog.Info("app sync: scenario applied", "name", sc.Name)
+	d.setProp(ifScenarios, "ActiveApp", app)
+	slog.Info("app sync: scenario applied", "name", sc.Name, "app", app)
 }
 
 // revertAppSync goes back to what ran before App Sync stepped in, unless the
@@ -279,7 +358,10 @@ func (d *Daemon) onAppSync(name string) {
 func (d *Daemon) revertAppSync() {
 	var data state.Data
 	d.st.View(func(s state.Data) { data = s })
-	if data.SyncRevert == nil {
+	if data.SyncRevert == nil { // nothing held, or deactivated by hand
+		if data.SyncApplied != "" {
+			d.st.Update(func(s *state.Data) { s.SyncApplied = "" })
+		}
 		return
 	}
 	if data.Scenario == data.SyncApplied {
