@@ -2,7 +2,7 @@ import { main } from '../../wailsjs/go/models'
 import { App, act, caps, confirmDialog, el, esc, fanIds, profileName, profiles, state, switchHtml, toast, type Dict } from '../core'
 import { t } from '../i18n'
 import { icon } from '../icons'
-import type { Page } from '../widgets'
+import { dropdowns, type Page } from '../widgets'
 
 // Profiles that can ever apply on each source (the daemon has the full rules).
 const acProfiles = () => profiles().filter(p => p !== 'low-power')
@@ -56,6 +56,7 @@ function editor(sc: Dict | null, title: string) {
     <label class="field"><span>${t('scn.apps')} — <span class="faint">${t('scn.apps_hint')}</span></span><textarea data-f="apps" spellcheck="false">${esc((sc?.apps ?? []).join('\n'))}</textarea></label>
     <div class="foot"><button class="btn" data-x>${t('scn.cancel')}</button><button class="btn primary" data-ok>${icon('save')}${t('scn.save')}</button></div>
   </div></div>`)
+  dropdowns(b)
   const q = <T extends HTMLElement>(s: string) => b.querySelector(s) as T
   const syncSpeed = () => b.querySelectorAll<HTMLElement>('[data-fan]').forEach(r => {
     (r.querySelector('input') as HTMLInputElement).style.visibility = (r.querySelector('select') as HTMLSelectElement).value === 'manual' ? 'visible' : 'hidden'
