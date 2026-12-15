@@ -1,6 +1,6 @@
 import { App, act, caps, el, type Dict } from '../core'
 import { t } from '../i18n'
-import { paintRange, type Page } from '../widgets'
+import { ddFocused, dropdowns, paintRange, type Page } from '../widgets'
 
 // Schematic keyboard: rows of key widths (in key units).
 const ROWS = [
@@ -136,6 +136,7 @@ export function lighting(): Page {
 
   function buildDevices() {
     devsBox.innerHTML = Object.entries(devs).map(([id, d]) => deviceCard(id, d)).join('')
+    dropdowns(devsBox)
     for (const card of devsBox.querySelectorAll<HTMLElement>('[data-dev]')) {
       const id = card.dataset.dev!, d = devs[id]
       card.querySelector('[data-effect]')!.addEventListener('change', e => {
@@ -166,7 +167,7 @@ export function lighting(): Page {
     const s = st ?? fallback(d)
     if (s.effect === 'static' && d.zones > 0 && s.colors?.length === d.zones) zoneMem[id] = s.colors
     const sel = card.querySelector('[data-effect]') as HTMLSelectElement
-    if (document.activeElement !== sel) sel.value = s.effect
+    if (!ddFocused(sel)) sel.value = s.effect
 
     const n = colourCount(d, s.effect)
     card.querySelector('[data-row=color]')!.classList.toggle('hidden', n === 0)

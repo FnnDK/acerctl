@@ -217,6 +217,37 @@ select, input[type=text], input[type=number], textarea {
 select:focus, input:focus, textarea:focus { border-color: var(--accent-2); }
 textarea { resize: vertical; min-height: 70px; font-family: var(--mono); font-size: 13px; }
 
+/* Dropdowns (widgets.ts dropdown()): the native select stays hidden as the
+   source of truth; the button and its list (in <body>, above dialogs) follow
+   the flavor. */
+select[data-dd] { display: none; }
+.dd {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; text-align: left;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 8px 8px 8px 10px; outline: none; cursor: pointer; transition: background .15s, border-color .15s;
+}
+.dd:hover:not(:disabled) { background: var(--surface-3); border-color: #3c3542; }
+.dd:focus, .dd.open { border-color: var(--accent-2); }
+.dd:disabled { opacity: .45; cursor: not-allowed; }
+.dd-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd svg { width: 16px; height: 16px; flex: none; color: var(--muted); transition: transform .15s, color .15s; }
+.dd.open svg { transform: rotate(180deg); color: var(--accent-2); }
+.dd-list {
+  position: fixed; z-index: 50; overflow-y: auto; overscroll-behavior: contain; padding: 4px;
+  background: var(--surface-2); border: 1px solid #3c3542; border-radius: var(--radius-sm);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .55); animation: dd-down .12s ease-out;
+}
+.dd-list.up { animation-name: dd-up; }
+.dd-opt { display: flex; align-items: center; gap: 12px; padding: 7px 8px 7px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.dd-opt span { flex: 1; }
+.dd-opt svg { width: 15px; height: 15px; flex: none; color: var(--accent-2); visibility: hidden; }
+.dd-opt.active { background: var(--surface-3); }
+.dd-opt[aria-selected=true] { color: var(--accent-2); font-weight: 600; }
+.dd-opt[aria-selected=true] svg { visibility: visible; }
+.dd-opt[aria-disabled=true] { color: var(--faint); cursor: not-allowed; }
+@keyframes dd-down { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes dd-up { from { opacity: 0; transform: translateY(4px); } }
+
 input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 6px; border-radius: 6px; background: var(--surface-3); outline: none; }
 input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 3px solid var(--accent); cursor: pointer; }
 input[type=range]:disabled { opacity: .4; }
@@ -307,7 +338,7 @@ input[type=range]:disabled { opacity: .4; }
 .kbd-art.lit .key { fill: color-mix(in srgb, var(--g2) 8%, #26212b); stroke: var(--g2); filter: drop-shadow(0 0 3px color-mix(in srgb, var(--g2) 55%, transparent)); }
 .kbd-art .body { fill: #18151b; stroke: var(--border); }
 .kbd-art.rgb .key { transition: fill .3s, stroke .3s; }
-.setting > select { flex: none; min-width: 180px; }
+.setting > select, .setting > .dd { flex: none; min-width: 180px; }
 .light-slider { flex: 0 1 320px; }
 .colors { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
 .colors .color { display: grid; justify-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
