@@ -71,7 +71,8 @@ Names say what a thing is or does, as briefly as that allows.
     method of that type: `w *Watcher`, `s *Server`, `c *Client`. Never `this`
     or `self`.
   - `err` for errors, `ok` for the comma-ok result (`v, ok := m[k]` style
-    lookups and type assertions), `ctx` for a `context.Context`.
+    lookups and type assertions), `ctx` for a `context.Context`, `mu` for a
+    `sync.Mutex` field.
   - `t *testing.T` and `b *testing.B` in tests.
   - `r` and `w` for an `io.Reader`/`io.Writer` or an `*http.Request`/
     `http.ResponseWriter` parameter.
