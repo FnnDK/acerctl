@@ -56,7 +56,7 @@ Revised on 2026-10-12 from v0, against `docs/firmware-wmi.md` (§1, §4–§8) a
 
 ## 3. Capabilities (`System.Capabilities`)
 
-Each key appears only when the backend was detected. Detection is by **presence and a successful read** of the file, never by DMI.
+Each key appears only when the backend was detected. Detection is by **presence and a successful read** of the file, never by DMI, except `numpad`, which no interface reports.
 
 | Key | Type | Detection | ANV15-52 |
 |---|---|---|---|
@@ -70,6 +70,7 @@ Each key appears only when the backend was detected. Detection is by **presence 
 | `gpu` | `a{sv}` | `nvml: b` (NVML initialized), `oc: b` (always `false` in v1) | `nvml=true` |
 | `cpu_power_limit` | `b` | writable RAPL; `false` in v1 | `false` |
 | `sense_key` | `b` | the internal keyboard maps scancode `0xF5` to `KEY_PROG1` | `true` |
+| `numpad` | `b` | the internal keyboard has a numeric keypad. **Per-model table**, since neither the firmware nor evdev tells (firmware-wmi §5): the screen size in the DMI product name (`ANV15-52`, `AN515-58`, `PHN16-72`: 15" and larger → `true`; `PHN14-51`, `SF314-57` → `false`), except the thin 15"+ series without one (Triton 500 `PT515`, Triton Neo 16 `PTN16`); absent when the name gives no laptop screen size (10"–18"). The GUI draws the keypad only when `true` | `true` |
 
 No Turbo (`performance`) in `profiles` ⇒ the GUI does not even show the button. This holds for any model: the list is the firmware's.
 

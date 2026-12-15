@@ -47,6 +47,7 @@
         "nvml": false,
         "oc": false
       },
+      "numpad": true,
       "sense_key": true
     },
     "Model": {
@@ -145,6 +146,7 @@ $ acerctl battery calibrate start
         "nvml": false,
         "oc": false
       },
+      "numpad": true,
       "sense_key": true
     },
     "Model": {

@@ -3,7 +3,7 @@ import { activeSourceHtml, appsField, loadInstalled } from '../apppicker'
 import { App, act, caps, confirmDialog, el, esc, fanIds, profileName, profiles, state, switchHtml, toast, type Dict, type State } from '../core'
 import { t } from '../i18n'
 import { icon } from '../icons'
-import type { Page } from '../widgets'
+import { dropdowns, type Page } from '../widgets'
 
 // Profiles that can ever apply on each source (the daemon has the full rules).
 const acProfiles = () => profiles().filter(p => p !== 'low-power')
@@ -60,6 +60,7 @@ function editor(sc: Dict | null, title: string) {
     <div data-apps></div>
     <div class="foot"><button class="btn" data-x>${t('scn.cancel')}</button><button class="btn primary" data-ok>${icon('save')}${t('scn.save')}</button></div>
   </div></div>`)
+  dropdowns(b)
   const q = <T extends HTMLElement>(s: string) => b.querySelector(s) as T
   const appList = appsField(sc?.apps ?? [])
   q('[data-apps]').replaceWith(appList.el)
