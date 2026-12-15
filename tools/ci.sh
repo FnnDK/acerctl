@@ -27,7 +27,8 @@ code() {
   (cd daemon && { test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }; } && go vet ./... && go test ./...)
   (cd gui/frontend && npm ci --no-audit --no-fund --loglevel=error && npm run build >/dev/null)
   (cd gui && { test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }; } &&
-    CGO_CFLAGS=-Wno-deprecated-declarations go vet -tags desktop,production,webkit2_41 . &&
+    CGO_CFLAGS=-Wno-deprecated-declarations go vet -tags desktop,production,webkit2_41 ./... &&
+    go test ./internal/... &&
     CGO_CFLAGS=-Wno-deprecated-declarations go build -tags desktop,production,webkit2_41 -o /dev/null .)
   for f in tools/*.sh packaging/*.sh; do sh -n "$f"; done
   echo "code ok"

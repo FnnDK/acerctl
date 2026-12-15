@@ -1,4 +1,5 @@
 import { main } from '../../wailsjs/go/models'
+import { appsField } from '../apppicker'
 import { App, act, caps, confirmDialog, el, esc, fanIds, profileName, profiles, state, switchHtml, toast, type Dict } from '../core'
 import { t } from '../i18n'
 import { icon } from '../icons'
@@ -53,10 +54,12 @@ function editor(sc: Dict | null, title: string) {
         <input type="number" min="0" max="100" value="${fans[id]?.speed ?? 50}" title="%">
       </div>`).join('')}</div>` : ''}
     ${tos.length ? `<label class="field"><span>${t('scn.kbd_timeout')}</span><select data-f="kbd">${opts(tos.map(String), sc?.kbd_timeout_s != null ? String(sc.kbd_timeout_s) : undefined, v => timeoutText(Number(v)))}</select></label>` : ''}
-    <label class="field"><span>${t('scn.apps')} — <span class="faint">${t('scn.apps_hint')}</span></span><textarea data-f="apps" spellcheck="false">${esc((sc?.apps ?? []).join('\n'))}</textarea></label>
+    <div data-apps></div>
     <div class="foot"><button class="btn" data-x>${t('scn.cancel')}</button><button class="btn primary" data-ok>${icon('save')}${t('scn.save')}</button></div>
   </div></div>`)
   const q = <T extends HTMLElement>(s: string) => b.querySelector(s) as T
+  const appList = appsField(sc?.apps ?? [])
+  q('[data-apps]').replaceWith(appList.el)
   const syncSpeed = () => b.querySelectorAll<HTMLElement>('[data-fan]').forEach(r => {
     (r.querySelector('input') as HTMLInputElement).style.visibility = (r.querySelector('select') as HTMLSelectElement).value === 'manual' ? 'visible' : 'hidden'
   })
@@ -79,7 +82,7 @@ function editor(sc: Dict | null, title: string) {
     if (Object.keys(f).length) out.fans = f
     const kbd = b.querySelector('[data-f=kbd]') as HTMLSelectElement | null
     if (kbd?.value) out.kbd_timeout_s = Number(kbd.value)
-    const apps = q<HTMLTextAreaElement>('[data-f=apps]').value.split('\n').map(s => s.trim()).filter(Boolean)
+    const apps = appList.values()
     if (apps.length) out.apps = apps
     if (!(await act(App.SaveScenario(out), t('scn.saved')))) return
     if (sc?.name && sc.name !== name) await act(App.DeleteScenario(sc.name))

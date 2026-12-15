@@ -30,6 +30,10 @@ export function DeleteScenario(arg1) {
   return window['go']['main']['App']['DeleteScenario'](arg1);
 }
 
+export function InstalledApps(arg1) {
+  return window['go']['main']['App']['InstalledApps'](arg1);
+}
+
 export function IsMaximised() {
   return window['go']['main']['App']['IsMaximised']();
 }
@@ -56,6 +60,10 @@ export function Relaunch() {
 
 export function Reload() {
   return window['go']['main']['App']['Reload']();
+}
+
+export function RunningApps(arg1) {
+  return window['go']['main']['App']['RunningApps'](arg1);
 }
 
 export function SaveScenario(arg1) {
