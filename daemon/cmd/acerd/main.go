@@ -27,7 +27,7 @@ func main() {
 		shouldSkipPolkit    = flag.Bool("no-polkit", false, "skip polkit authorization (development)")
 		isDryRun            = flag.Bool("dry-run", false, "log sysfs writes instead of performing them")
 		shouldSimulateSetup = flag.Bool("simulate-setup", false, "with --simulate: pretend the system setup (acer_wmi option, Secure Boot key) is still to do")
-		simulate            = flag.String("simulate", "", "simulate a model instead of probing the hardware: ANV15-52, or the Predators PHN16-72 (4-zone keyboard, logo) and PH16-71 (USB keyboard, light bar)")
+		simulate            = flag.String("simulate", "", "simulate a model instead of probing the hardware: ANV15-52, the Aspire AG15-71P (battery control only), or the Predators PHN16-72 (4-zone keyboard, logo) and PH16-71 (USB keyboard, light bar)")
 		root                = flag.String("root", "", "testing: read and write the kernel interfaces under this directory, a fixture tree such as daemon/internal/hw/testdata/models/*/root, instead of /")
 		statePath           = flag.String("state", state.DefaultPath, "state file")
 		senseKey            = flag.String("sense-key", "cycle", "default action of the Sense key until one is chosen over D-Bus: cycle (thermal profile) or app (the session agent opens the app; 'none' is an alias)")

@@ -7,12 +7,14 @@ Chrome (DevTools Protocol), then stops everything it started:
 
   python3 -I tools/gui-screenshots.py nitro             # simulated ANV15-52
   python3 -I tools/gui-screenshots.py predator          # simulated PHN16-72 (4-zone RGB keyboard)
+  python3 -I tools/gui-screenshots.py acer              # simulated Aspire AG15-71P (battery control only)
   python3 -I tools/gui-screenshots.py acer --dry-run    # this machine, read-only
 
 Screenshots are always in English (a temporary XDG_CONFIG_HOME with
 "lang": "en"; the user's settings are not touched), 1216x796 with the window's
-transparent shadow margin. Simulated daemons are staged like a real machine in
-use: Performance mode, fans at max and three scenarios with App Sync on. The
+transparent shadow margin. Simulated gaming models are staged like a real
+machine in use: Performance mode, fans at max and three scenarios with App
+Sync on (the AG15-71P has no modes, fans or keyboard for a scenario). The
 Monitor page collects --monitor-wait seconds of history and is shown on its
 2 min window. `wails dev` also opens its own window on the desktop meanwhile.
 
@@ -24,10 +26,8 @@ import argparse, base64, json, os, shutil, signal, subprocess, sys, tempfile, ti
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEV_URL = 'http://localhost:34115/'
 SCREENSHOT_SIZE_PX = (1216, 796)  # window 1180x760 + 18 px shadow margin on each side
-SIMULATED_MODELS = {'nitro': 'ANV15-52', 'predator': 'PHN16-72'}
-
-# Staging of a simulated machine: (acerctl arguments...)
-STAGING_COMMANDS = [
+# Staging of a simulated gaming model: (acerctl arguments...)
+GAMING_STAGING = [
     ['scenario', 'save', 'Gaming', '--mode-ac', 'balanced-performance', '--mode-battery', 'balanced',
      '--fan', 'cpu=max', '--fan', 'gpu=max', '--kbd-timeout', '0',
      '--app', 'eldenring.exe', '--app', 'cyberpunk2077.exe', '--app', 'cs2'],
@@ -38,6 +38,13 @@ STAGING_COMMANDS = [
     ['appsync', 'on'],
     ['scenario', 'apply', 'Gaming'],
 ]
+
+# Simulated model of each flavor and the staging it gets.
+SIMULATED_MACHINES = {
+    'acer': ('AG15-71P', []),
+    'nitro': ('ANV15-52', GAMING_STAGING),
+    'predator': ('PHN16-72', GAMING_STAGING),
+}
 
 
 def die(message):
@@ -113,6 +120,10 @@ def capture_screenshots(output_dir, monitor_wait_seconds):
             die(f'the GUI came up in {language!r}, not English')
         pages = evaluate_javascript("[...document.querySelectorAll('[data-nav]')].filter(b => !b.classList.contains('hidden')).map(b => b.dataset.nav)")
         print('flavor', evaluate_javascript('document.documentElement.dataset.flavor'), 'pages', ','.join(pages))
+        # `wails dev` also opens its own window, and the app keeps one sample
+        # subscription for all its frontends: when that window is hidden it
+        # turns the samples of this page off too. Keep asking for them.
+        evaluate_javascript('setInterval(() => window.go.main.App.Monitor(1000), 1000)')
         evaluate_javascript("document.querySelector('[data-win] [data-value=\"120\"]')?.click()")
         print(f'collecting {monitor_wait_seconds} s of monitor history...', flush=True)
         time.sleep(monitor_wait_seconds)
@@ -135,13 +146,11 @@ def capture_screenshots(output_dir, monitor_wait_seconds):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('flavor', choices=['acer', 'nitro', 'predator'])
+    parser.add_argument('flavor', choices=sorted(SIMULATED_MACHINES))
     parser.add_argument('--dry-run', action='store_true', help="use this machine's hardware read-only instead of a simulated model")
     parser.add_argument('--out', help='output directory (default: docs/screenshots/<flavor>)')
     parser.add_argument('--monitor-wait', type=int, default=95, help='seconds of Monitor history before capturing (default 95)')
     options = parser.parse_args()
-    if not options.dry_run and options.flavor not in SIMULATED_MODELS:
-        die(f'no simulated model for {options.flavor}; run it on such a machine with --dry-run')
     output_dir = options.out or os.path.join(ROOT_DIR, 'docs', 'screenshots', options.flavor)
     acerd_path, acerctl_path = os.path.join(ROOT_DIR, 'daemon', 'acerd'), os.path.join(ROOT_DIR, 'daemon', 'acerctl')
     wails_path = shutil.which('wails') or os.path.expanduser('~/go/bin/wails')
@@ -162,14 +171,15 @@ def main():
     environment['PATH'] = environment.get('PATH', '') + os.pathsep + os.path.dirname(wails_path)
 
     daemon_arguments = [acerd_path, '--session', '--no-polkit', '--state', os.path.join(temp_dir, 'state.json')]
-    daemon_arguments += ['--dry-run'] if options.dry_run else ['--simulate', SIMULATED_MODELS[options.flavor]]
+    simulated_model, staging_commands = SIMULATED_MACHINES[options.flavor]
+    daemon_arguments += ['--dry-run'] if options.dry_run else ['--simulate', simulated_model]
     daemon_log = open(os.path.join(temp_dir, 'acerd.log'), 'w')
     daemon_process = subprocess.Popen(daemon_arguments, stdout=daemon_log, stderr=daemon_log)
     wails_process = None
     try:
         wait_for(lambda: has_session_bus_name('io.github.fnndk.Acerd1'), 20, 'acerd')
         if not options.dry_run:
-            for stage_arguments in STAGING_COMMANDS:
+            for stage_arguments in staging_commands:
                 subprocess.run([acerctl_path, '--session'] + stage_arguments, check=True, stdout=subprocess.DEVNULL)
         subprocess.run([acerctl_path, '--session', 'status'], check=True)
         print('starting wails dev (it also opens a window)...', flush=True)
