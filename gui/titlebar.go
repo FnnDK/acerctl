@@ -20,30 +20,30 @@ import (
 // brings the desktop's own theme, button order and window snapping.
 
 const (
-	evTitlebar = "titlebar"
+	eventTitlebar = "titlebar"
 
-	portalDest  = "org.freedesktop.portal.Desktop"
-	portalPath  = dbus.ObjectPath("/org/freedesktop/portal/desktop")
-	portalIface = "org.freedesktop.portal.Settings"
-	wmNamespace = "org.gnome.desktop.wm.preferences"
-	ifNamespace = "org.gnome.desktop.interface"
+	portalDest             = "org.freedesktop.portal.Desktop"
+	portalPath             = dbus.ObjectPath("/org/freedesktop/portal/desktop")
+	portalInterface        = "org.freedesktop.portal.Settings"
+	windowManagerNamespace = "org.gnome.desktop.wm.preferences"
+	interfaceNamespace     = "org.gnome.desktop.interface"
 )
 
-// clientDecorations tells whether the app draws its own title bar.
+// shouldUseClientDecorations tells whether the app draws its own title bar.
 // ACERCTL_DECORATIONS=client|server overrides the guess from
 // XDG_CURRENT_DESKTOP (a colon-separated list, e.g. "KDE" or "ubuntu:GNOME").
-func clientDecorations() bool {
-	switch v := os.Getenv("ACERCTL_DECORATIONS"); v {
+func shouldUseClientDecorations() bool {
+	switch value := os.Getenv("ACERCTL_DECORATIONS"); value {
 	case "client":
 		return true
 	case "server":
 		return false
 	case "":
 	default:
-		fmt.Fprintf(os.Stderr, "%s: ignoring ACERCTL_DECORATIONS=%q (client or server)\n", brand.Binary, v)
+		fmt.Fprintf(os.Stderr, "%s: ignoring ACERCTL_DECORATIONS=%q (client or server)\n", brand.Binary, value)
 	}
-	for _, d := range strings.Split(os.Getenv("XDG_CURRENT_DESKTOP"), ":") {
-		switch strings.ToUpper(strings.TrimSpace(d)) {
+	for _, desktop := range strings.Split(os.Getenv("XDG_CURRENT_DESKTOP"), ":") {
+		switch strings.ToUpper(strings.TrimSpace(desktop)) {
 		case "KDE", "LXQT":
 			return false
 		}
@@ -63,11 +63,11 @@ type Titlebar struct {
 
 // Titlebar reads the layout and icons now.
 func (a *App) Titlebar() Titlebar {
-	if !a.csd {
+	if !a.hasClientDecorations {
 		return Titlebar{}
 	}
-	left, right := parseLayout(a.setting(wmNamespace, "button-layout"))
-	theme := a.setting(ifNamespace, "icon-theme")
+	left, right := parseLayout(a.readSetting(windowManagerNamespace, "button-layout"))
+	theme := a.readSetting(interfaceNamespace, "icon-theme")
 	icons := map[string]string{}
 	for _, name := range []string{"window-minimize", "window-maximize", "window-restore", "window-close"} {
 		if svg := findIcon(theme, name+"-symbolic"); svg != "" {
@@ -86,73 +86,73 @@ func (a *App) watchTitlebar() {
 	a.sessionBus = conn
 	if err := conn.AddMatchSignal(
 		dbus.WithMatchObjectPath(portalPath),
-		dbus.WithMatchInterface(portalIface),
+		dbus.WithMatchInterface(portalInterface),
 		dbus.WithMatchMember("SettingChanged"),
 	); err != nil {
 		return
 	}
-	sigs := make(chan *dbus.Signal, 8)
-	conn.Signal(sigs)
+	signals := make(chan *dbus.Signal, 8)
+	conn.Signal(signals)
 	go func() {
-		for s := range sigs {
-			if len(s.Body) < 2 {
+		for signal := range signals {
+			if len(signal.Body) < 2 {
 				continue
 			}
-			ns, _ := s.Body[0].(string)
-			key, _ := s.Body[1].(string)
-			if (ns == wmNamespace && key == "button-layout") || (ns == ifNamespace && key == "icon-theme") {
-				runtime.EventsEmit(a.ctx, evTitlebar, a.Titlebar())
+			namespace, _ := signal.Body[0].(string)
+			key, _ := signal.Body[1].(string)
+			if (namespace == windowManagerNamespace && key == "button-layout") || (namespace == interfaceNamespace && key == "icon-theme") {
+				runtime.EventsEmit(a.ctx, eventTitlebar, a.Titlebar())
 			}
 		}
 	}()
 }
 
-// setting reads a desktop setting through the settings portal (works on the
+// readSetting reads a desktop setting through the settings portal (works on the
 // host and inside a Flatpak), falling back to gsettings.
-func (a *App) setting(ns, key string) string {
+func (a *App) readSetting(namespace, key string) string {
 	if conn := a.sessionBus; conn != nil {
-		obj := conn.Object(portalDest, portalPath)
-		var v dbus.Variant
-		if err := obj.Call(portalIface+".ReadOne", 0, ns, key).Store(&v); err == nil {
-			if s, ok := v.Value().(string); ok {
-				return s
+		portalObject := conn.Object(portalDest, portalPath)
+		var variant dbus.Variant
+		if err := portalObject.Call(portalInterface+".ReadOne", 0, namespace, key).Store(&variant); err == nil {
+			if value, ok := variant.Value().(string); ok {
+				return value
 			}
 		}
 		// Portal version 1 only has Read, which nests the value in one more variant.
-		if err := obj.Call(portalIface+".Read", 0, ns, key).Store(&v); err == nil {
-			if inner, ok := v.Value().(dbus.Variant); ok {
-				v = inner
+		if err := portalObject.Call(portalInterface+".Read", 0, namespace, key).Store(&variant); err == nil {
+			if inner, ok := variant.Value().(dbus.Variant); ok {
+				variant = inner
 			}
-			if s, ok := v.Value().(string); ok {
-				return s
+			if value, ok := variant.Value().(string); ok {
+				return value
 			}
 		}
 	}
-	out, err := exec.Command("gsettings", "get", ns, key).Output()
+	output, err := exec.Command("gsettings", "get", namespace, key).Output()
 	if err != nil {
 		return ""
 	}
-	return strings.Trim(strings.TrimSpace(string(out)), "'")
+	return strings.Trim(strings.TrimSpace(string(output)), "'")
 }
 
 // parseLayout turns "appmenu:minimize,maximize,close" into the window buttons
 // on each side. Without a readable setting all three go on the right.
-func parseLayout(s string) (left, right []string) {
-	if s == "" {
+func parseLayout(layout string) (left, right []string) {
+	if layout == "" {
 		return nil, []string{"minimize", "maximize", "close"}
 	}
-	l, r, _ := strings.Cut(s, ":")
+	leftPart, rightPart, _ := strings.Cut(layout, ":")
 	pick := func(part string) []string {
-		out := []string{} // empty, not nil: the frontend gets [] rather than null
-		for _, b := range strings.Split(part, ",") {
-			switch b = strings.TrimSpace(b); b {
+		buttons := []string{} // empty, not nil: the frontend gets [] rather than null
+		for _, button := range strings.Split(part, ",") {
+			switch button = strings.TrimSpace(button); button {
 			case "minimize", "maximize", "close":
-				out = append(out, b)
+				buttons = append(buttons, button)
 			}
 		}
-		return out
+		return buttons
 	}
-	return pick(l), pick(r)
+	return pick(leftPart), pick(rightPart)
 }
 
 // findIcon looks for a symbolic icon in the theme and then in Adwaita, in the
@@ -160,26 +160,26 @@ func parseLayout(s string) (left, right []string) {
 // in scalable/ui or scalable/actions).
 func findIcon(theme, name string) string {
 	var bases []string
-	if d := os.Getenv("XDG_DATA_HOME"); d != "" {
-		bases = append(bases, d)
-	} else if h, err := os.UserHomeDir(); err == nil {
-		bases = append(bases, filepath.Join(h, ".local/share"))
+	if dataHome := os.Getenv("XDG_DATA_HOME"); dataHome != "" {
+		bases = append(bases, dataHome)
+	} else if home, err := os.UserHomeDir(); err == nil {
+		bases = append(bases, filepath.Join(home, ".local/share"))
 	}
-	dirs := os.Getenv("XDG_DATA_DIRS")
-	if dirs == "" {
-		dirs = "/usr/local/share:/usr/share"
+	dataDirs := os.Getenv("XDG_DATA_DIRS")
+	if dataDirs == "" {
+		dataDirs = "/usr/local/share:/usr/share"
 	}
-	bases = append(bases, filepath.SplitList(dirs)...)
+	bases = append(bases, filepath.SplitList(dataDirs)...)
 	themes := []string{"Adwaita"}
 	if theme != "" && theme != "Adwaita" {
 		themes = []string{theme, "Adwaita"}
 	}
-	for _, th := range themes {
+	for _, themeName := range themes {
 		for _, base := range bases {
 			for _, sub := range []string{"symbolic/ui", "scalable/ui", "scalable/actions"} {
-				b, err := os.ReadFile(filepath.Join(base, "icons", th, sub, name+".svg"))
-				if err == nil && len(b) < 64<<10 {
-					return string(b)
+				content, err := os.ReadFile(filepath.Join(base, "icons", themeName, sub, name+".svg"))
+				if err == nil && len(content) < 64<<10 {
+					return string(content)
 				}
 			}
 		}

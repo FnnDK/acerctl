@@ -31,23 +31,23 @@ func Path() string {
 
 // Load reads the settings; errors give the defaults.
 func Load() Settings {
-	var s Settings
-	if b, err := os.ReadFile(Path()); err == nil {
-		_ = json.Unmarshal(b, &s)
+	var settings Settings
+	if data, err := os.ReadFile(Path()); err == nil {
+		_ = json.Unmarshal(data, &settings)
 	}
-	return s
+	return settings
 }
 
 // Save writes the settings atomically.
-func Save(s Settings) error {
-	p := Path()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+func Save(settings Settings) error {
+	path := Path()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(s, "", "  ")
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	data, _ := json.MarshalIndent(settings, "", "  ")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp, p)
+	return os.Rename(tmp, path)
 }

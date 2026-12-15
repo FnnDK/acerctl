@@ -18,43 +18,43 @@ const calibrationInhibit = "sleep:handle-lid-switch"
 // updateCalibrating rereads Calibrating, publishes it and takes or releases
 // the inhibitor to match.
 func (d *Daemon) updateCalibrating() {
-	on := d.calibrating()
-	d.setProp(ifBattery, "Calibrating", on)
+	isCalibrating := d.isCalibrating()
+	d.setProp(ifBattery, "Calibrating", isCalibrating)
 
 	d.inhibitMu.Lock()
 	defer d.inhibitMu.Unlock()
 	switch {
-	case on && d.calibInhibit == nil:
-		f, err := inhibitSleep("Battery calibration: the laptop has to stay awake on AC until it ends")
+	case isCalibrating && d.calibrationInhibitor == nil:
+		inhibitor, err := inhibitSleep("Battery calibration: the laptop has to stay awake on AC until it ends")
 		if err != nil {
-			if !d.inhibitFailed {
+			if !d.hasLoggedInhibitFailure {
 				slog.Warn("calibration: cannot keep the laptop awake", "err", err)
-				d.inhibitFailed = true
+				d.hasLoggedInhibitFailure = true
 			}
 			return
 		}
-		d.calibInhibit = f
+		d.calibrationInhibitor = inhibitor
 		slog.Info("calibration: sleep and lid switch inhibited")
-	case !on && d.calibInhibit != nil:
-		d.calibInhibit.Close()
-		d.calibInhibit = nil
-		d.inhibitFailed = false
+	case !isCalibrating && d.calibrationInhibitor != nil:
+		d.calibrationInhibitor.Close()
+		d.calibrationInhibitor = nil
+		d.hasLoggedInhibitFailure = false
 		slog.Info("calibration over: sleep allowed again")
 	}
 }
 
 // inhibitSleep takes a logind block inhibitor; closing the file releases it.
 // logind is on the system bus also when acerd serves the session bus.
-func inhibitSleep(why string) (*os.File, error) {
+func inhibitSleep(reason string) (*os.File, error) {
 	conn, err := dbus.SystemBus()
 	if err != nil {
 		return nil, err
 	}
-	var fd dbus.UnixFD
+	var descriptor dbus.UnixFD
 	err = conn.Object("org.freedesktop.login1", "/org/freedesktop/login1").
-		Call("org.freedesktop.login1.Manager.Inhibit", 0, calibrationInhibit, "acerd", why, "block").Store(&fd)
+		Call("org.freedesktop.login1.Manager.Inhibit", 0, calibrationInhibit, "acerd", reason, "block").Store(&descriptor)
 	if err != nil {
 		return nil, err
 	}
-	return os.NewFile(uintptr(fd), "logind-inhibitor"), nil
+	return os.NewFile(uintptr(descriptor), "logind-inhibitor"), nil
 }

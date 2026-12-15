@@ -13,26 +13,26 @@ const TurboMinPercent = 40
 // Allowed returns the profiles permitted now, in the order of supported, and
 // the subset that only exists because of a rule beyond the original app
 // (flagged to the GUI through Mode.Extras).
-func Allowed(supported []string, p hw.Power) (allowed, extras []string) {
-	for _, m := range supported {
+func Allowed(supported []string, power hw.Power) (allowed, extras []string) {
+	for _, profile := range supported {
 		switch {
-		case p.Source == "ac":
-			switch m {
+		case power.Source == "ac":
+			switch profile {
 			case "quiet", "balanced", "balanced-performance":
-				allowed = append(allowed, m)
+				allowed = append(allowed, profile)
 			case "performance":
-				if p.Percent >= TurboMinPercent {
-					allowed = append(allowed, m)
+				if power.Percent >= TurboMinPercent {
+					allowed = append(allowed, profile)
 				}
 			}
 		default: // battery
-			switch m {
+			switch profile {
 			case "balanced", "low-power":
-				allowed = append(allowed, m)
+				allowed = append(allowed, profile)
 			case "balanced-performance":
-				if p.Percent >= TurboMinPercent {
-					allowed = append(allowed, m)
-					extras = append(extras, m)
+				if power.Percent >= TurboMinPercent {
+					allowed = append(allowed, profile)
+					extras = append(extras, profile)
 				}
 			}
 		}
@@ -40,10 +40,10 @@ func Allowed(supported []string, p hw.Power) (allowed, extras []string) {
 	return allowed, extras
 }
 
-// Contains reports whether list has s.
-func Contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
+// Contains reports whether list has item.
+func Contains(list []string, item string) bool {
+	for _, candidate := range list {
+		if candidate == item {
 			return true
 		}
 	}
@@ -56,8 +56,8 @@ func Next(allowed []string, current string) string {
 	if len(allowed) == 0 {
 		return ""
 	}
-	for i, m := range allowed {
-		if m == current {
+	for i, candidate := range allowed {
+		if candidate == current {
 			return allowed[(i+1)%len(allowed)]
 		}
 	}
@@ -101,11 +101,11 @@ func NearestPPD(mode string) string {
 
 // FromPPD picks the best Acer mode for a PPD profile chosen elsewhere (GNOME
 // menu), given the power source and what is allowed now.
-func FromPPD(ppd string, p hw.Power, allowed []string) string {
+func FromPPD(ppd string, power hw.Power, allowed []string) string {
 	var prefs []string
 	switch ppd {
 	case PPDPowerSaver:
-		if p.Source == "ac" {
+		if power.Source == "ac" {
 			prefs = []string{"quiet", "balanced"}
 		} else {
 			prefs = []string{"low-power", "balanced"}
@@ -115,9 +115,9 @@ func FromPPD(ppd string, p hw.Power, allowed []string) string {
 	default:
 		prefs = []string{"balanced"}
 	}
-	for _, m := range prefs {
-		if Contains(allowed, m) {
-			return m
+	for _, mode := range prefs {
+		if Contains(allowed, mode) {
+			return mode
 		}
 	}
 	return Fallback(allowed, "")
@@ -125,9 +125,9 @@ func FromPPD(ppd string, p hw.Power, allowed []string) string {
 
 // FromExternal resolves a profile written to platform_profile by a third
 // party (not through the PPD) into what the daemon keeps.
-func FromExternal(written string, p hw.Power, allowed []string) string {
+func FromExternal(written string, power hw.Power, allowed []string) string {
 	if Contains(allowed, written) {
 		return written
 	}
-	return FromPPD(NearestPPD(written), p, allowed)
+	return FromPPD(NearestPPD(written), power, allowed)
 }

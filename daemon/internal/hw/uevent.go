@@ -23,13 +23,13 @@ func WatchPowerSupply(ctx context.Context) <-chan struct{} {
 		unix.Close(fd)
 		return nil
 	}
-	ch := make(chan struct{}, 1)
+	events := make(chan struct{}, 1)
 	go func() { <-ctx.Done(); unix.Close(fd) }()
 	go func() {
-		defer close(ch)
-		buf := make([]byte, 8192)
+		defer close(events)
+		buffer := make([]byte, 8192)
 		for ctx.Err() == nil {
-			n, _, err := unix.Recvfrom(fd, buf, 0)
+			n, _, err := unix.Recvfrom(fd, buffer, 0)
 			if err != nil {
 				if err == unix.EINTR {
 					continue
@@ -40,14 +40,14 @@ func WatchPowerSupply(ctx context.Context) <-chan struct{} {
 				return
 			}
 			// Kernel format: "action@devpath\0KEY=VALUE\0...".
-			if bytes.Contains(buf[:n], []byte("\x00SUBSYSTEM=power_supply\x00")) {
+			if bytes.Contains(buffer[:n], []byte("\x00SUBSYSTEM=power_supply\x00")) {
 				select {
-				case ch <- struct{}{}:
+				case events <- struct{}{}:
 				default:
 				}
 			}
 		}
 	}()
 	slog.Info("uevent: watching power_supply")
-	return ch
+	return events
 }

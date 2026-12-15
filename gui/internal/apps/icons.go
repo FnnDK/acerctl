@@ -11,11 +11,11 @@ import (
 // theme, the themes it inherits, hicolor, then the pixmaps directories. Only
 // PNG and SVG count, since the web view cannot draw XPM.
 type IconTheme struct {
-	size   int
-	bases  []string // ~/.icons, <data dir>/icons…
-	pixmap []string
-	chain  []*theme
-	files  map[string]map[string]bool // directory listings, read once
+	size       int
+	bases      []string // ~/.icons, <data dir>/icons…
+	pixmapDirs []string
+	chain      []*theme
+	files      map[string]map[string]bool // directory listings, read once
 }
 
 type theme struct {
@@ -24,9 +24,9 @@ type theme struct {
 }
 
 type themeDir struct {
-	path                       string
-	size, min, max, thr, scale int
-	scalable, threshold        bool
+	path                                 string
+	size, min, max, thresholdSize, scale int
+	isScalable, hasThreshold             bool
 }
 
 var iconExts = []string{".png", ".svg"}
@@ -34,79 +34,79 @@ var iconExts = []string{".png", ".svg"}
 // NewIconTheme prepares lookups of icons near size pixels in the named theme
 // ("" for hicolor alone) under the given data directories.
 func NewIconTheme(name string, size int, dataDirs []string) *IconTheme {
-	t := &IconTheme{size: size, files: map[string]map[string]bool{}}
-	if h, err := os.UserHomeDir(); err == nil {
-		t.bases = append(t.bases, filepath.Join(h, ".icons"))
+	iconTheme := &IconTheme{size: size, files: map[string]map[string]bool{}}
+	if home, err := os.UserHomeDir(); err == nil {
+		iconTheme.bases = append(iconTheme.bases, filepath.Join(home, ".icons"))
 	}
-	for _, d := range dataDirs {
-		t.bases = append(t.bases, filepath.Join(d, "icons"))
-		t.pixmap = append(t.pixmap, filepath.Join(d, "pixmaps"))
+	for _, dataDir := range dataDirs {
+		iconTheme.bases = append(iconTheme.bases, filepath.Join(dataDir, "icons"))
+		iconTheme.pixmapDirs = append(iconTheme.pixmapDirs, filepath.Join(dataDir, "pixmaps"))
 	}
 	seen := map[string]bool{}
-	var add func(n string, depth int)
-	add = func(n string, depth int) {
-		if n == "" || seen[n] || depth > 8 {
+	var addTheme func(themeName string, depth int)
+	addTheme = func(themeName string, depth int) {
+		if themeName == "" || seen[themeName] || depth > 8 {
 			return
 		}
-		seen[n] = true
-		th, inherits := t.load(n)
-		if th == nil {
+		seen[themeName] = true
+		loadedTheme, inherits := iconTheme.load(themeName)
+		if loadedTheme == nil {
 			return
 		}
-		if n != "hicolor" {
-			t.chain = append(t.chain, th)
+		if themeName != "hicolor" {
+			iconTheme.chain = append(iconTheme.chain, loadedTheme)
 		}
-		for _, p := range inherits {
-			add(p, depth+1)
+		for _, parentName := range inherits {
+			addTheme(parentName, depth+1)
 		}
 	}
-	add(name, 0)
-	if th, _ := t.load("hicolor"); th != nil {
-		t.chain = append(t.chain, th)
+	addTheme(name, 0)
+	if loadedTheme, _ := iconTheme.load("hicolor"); loadedTheme != nil {
+		iconTheme.chain = append(iconTheme.chain, loadedTheme)
 	}
-	return t
+	return iconTheme
 }
 
 // load reads the first index.theme of a theme.
-func (t *IconTheme) load(name string) (*theme, []string) {
-	for _, b := range t.bases {
-		data, err := os.ReadFile(filepath.Join(b, name, "index.theme"))
+func (it *IconTheme) load(name string) (*theme, []string) {
+	for _, baseDir := range it.bases {
+		data, err := os.ReadFile(filepath.Join(baseDir, name, "index.theme"))
 		if err != nil {
 			continue
 		}
 		groups := iniGroups(data)
 		top := groups["Icon Theme"]
-		th := &theme{name: name}
-		for _, d := range append(list(strings.ReplaceAll(top["Directories"], ",", ";")), list(strings.ReplaceAll(top["ScaledDirectories"], ",", ";"))...) {
-			g := groups[d]
-			if g == nil {
+		loadedTheme := &theme{name: name}
+		for _, directoryName := range append(splitList(strings.ReplaceAll(top["Directories"], ",", ";")), splitList(strings.ReplaceAll(top["ScaledDirectories"], ",", ";"))...) {
+			group := groups[directoryName]
+			if group == nil {
 				continue
 			}
-			td := themeDir{path: d, size: atoi(g["Size"], 0), scale: atoi(g["Scale"], 1), thr: atoi(g["Threshold"], 2)}
-			td.min, td.max = atoi(g["MinSize"], td.size), atoi(g["MaxSize"], td.size)
-			switch g["Type"] {
+			directory := themeDir{path: directoryName, size: parseInt(group["Size"], 0), scale: parseInt(group["Scale"], 1), thresholdSize: parseInt(group["Threshold"], 2)}
+			directory.min, directory.max = parseInt(group["MinSize"], directory.size), parseInt(group["MaxSize"], directory.size)
+			switch group["Type"] {
 			case "Scalable":
-				td.scalable = true
+				directory.isScalable = true
 			case "Fixed":
 			default:
-				td.threshold = true
+				directory.hasThreshold = true
 			}
-			th.dirs = append(th.dirs, td)
+			loadedTheme.dirs = append(loadedTheme.dirs, directory)
 		}
-		var inh []string
-		for _, s := range strings.Split(top["Inherits"], ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				inh = append(inh, s)
+		var parents []string
+		for _, parent := range strings.Split(top["Inherits"], ",") {
+			if parent = strings.TrimSpace(parent); parent != "" {
+				parents = append(parents, parent)
 			}
 		}
-		return th, inh
+		return loadedTheme, parents
 	}
 	return nil, nil
 }
 
 // Lookup returns the file for an Icon= value (a name or an absolute path),
 // or "".
-func (t *IconTheme) Lookup(icon string) string {
+func (it *IconTheme) Lookup(icon string) string {
 	if icon == "" {
 		return ""
 	}
@@ -120,17 +120,17 @@ func (t *IconTheme) Lookup(icon string) string {
 		}
 		return ""
 	}
-	for _, e := range append(iconExts, ".xpm") {
-		icon = strings.TrimSuffix(icon, e)
+	for _, extension := range append(iconExts, ".xpm") {
+		icon = strings.TrimSuffix(icon, extension)
 	}
-	for _, th := range t.chain {
-		if p := t.inTheme(th, icon); p != "" {
-			return p
+	for _, iconTheme := range it.chain {
+		if path := it.inTheme(iconTheme, icon); path != "" {
+			return path
 		}
 	}
-	for _, d := range t.pixmap {
-		if p := t.file(d, icon); p != "" {
-			return p
+	for _, pixmapDir := range it.pixmapDirs {
+		if path := it.file(pixmapDir, icon); path != "" {
+			return path
 		}
 	}
 	return ""
@@ -138,45 +138,45 @@ func (t *IconTheme) Lookup(icon string) string {
 
 // inTheme picks the directory whose size matches (or is closest), as in the
 // spec's LookupIcon; scale 1 directories only.
-func (t *IconTheme) inTheme(th *theme, icon string) string {
+func (it *IconTheme) inTheme(iconTheme *theme, icon string) string {
 	best, bestDist := "", 1<<30
-	for _, d := range th.dirs {
-		if d.scale != 1 {
+	for _, dir := range iconTheme.dirs {
+		if dir.scale != 1 {
 			continue
 		}
-		for _, b := range t.bases {
-			p := t.file(filepath.Join(b, th.name, d.path), icon)
-			if p == "" {
+		for _, baseDir := range it.bases {
+			path := it.file(filepath.Join(baseDir, iconTheme.name, dir.path), icon)
+			if path == "" {
 				continue
 			}
-			if d.matches(t.size) {
-				return p
+			if dir.matches(it.size) {
+				return path
 			}
-			if dist := d.distance(t.size); dist < bestDist {
-				best, bestDist = p, dist
+			if dist := dir.distance(it.size); dist < bestDist {
+				best, bestDist = path, dist
 			}
 		}
 	}
 	return best
 }
 
-func (d themeDir) matches(size int) bool {
+func (td themeDir) matches(size int) bool {
 	switch {
-	case d.scalable:
-		return d.min <= size && size <= d.max
-	case d.threshold:
-		return d.size-d.thr <= size && size <= d.size+d.thr
+	case td.isScalable:
+		return td.min <= size && size <= td.max
+	case td.hasThreshold:
+		return td.size-td.thresholdSize <= size && size <= td.size+td.thresholdSize
 	}
-	return d.size == size
+	return td.size == size
 }
 
-func (d themeDir) distance(size int) int {
-	lo, hi := d.size, d.size
+func (td themeDir) distance(size int) int {
+	lo, hi := td.size, td.size
 	switch {
-	case d.scalable:
-		lo, hi = d.min, d.max
-	case d.threshold:
-		lo, hi = d.size-d.thr, d.size+d.thr
+	case td.isScalable:
+		lo, hi = td.min, td.max
+	case td.hasThreshold:
+		lo, hi = td.size-td.thresholdSize, td.size+td.thresholdSize
 	}
 	switch {
 	case size < lo:
@@ -188,20 +188,20 @@ func (d themeDir) distance(size int) int {
 }
 
 // file returns dir/icon.png or .svg when the directory has it.
-func (t *IconTheme) file(dir, icon string) string {
-	names, ok := t.files[dir]
+func (it *IconTheme) file(dir, icon string) string {
+	names, ok := it.files[dir]
 	if !ok {
 		names = map[string]bool{}
-		if ents, err := os.ReadDir(dir); err == nil {
-			for _, e := range ents {
-				names[e.Name()] = true
+		if dirEntries, err := os.ReadDir(dir); err == nil {
+			for _, dirEntry := range dirEntries {
+				names[dirEntry.Name()] = true
 			}
 		}
-		t.files[dir] = names
+		it.files[dir] = names
 	}
-	for _, e := range iconExts {
-		if names[icon+e] {
-			return filepath.Join(dir, icon+e)
+	for _, dirEntry := range iconExts {
+		if names[icon+dirEntry] {
+			return filepath.Join(dir, icon+dirEntry)
 		}
 	}
 	return ""
@@ -210,52 +210,52 @@ func (t *IconTheme) file(dir, icon string) string {
 // ImageType returns the MIME type of a PNG or SVG file, judged by its first
 // bytes, or "".
 func ImageType(path string) string {
-	b, err := readHead(path)
+	head, err := readHead(path)
 	if err != nil {
 		return ""
 	}
-	if len(b) > 1024 {
-		b = b[:1024]
+	if len(head) > 1024 {
+		head = head[:1024]
 	}
 	switch {
-	case strings.HasPrefix(string(b), "\x89PNG\r\n\x1a\n"):
+	case strings.HasPrefix(string(head), "\x89PNG\r\n\x1a\n"):
 		return "image/png"
-	case strings.Contains(string(b), "<svg"):
+	case strings.Contains(string(head), "<svg"):
 		return "image/svg+xml"
 	}
 	return ""
 }
 
-func hasExt(p string) bool {
-	for _, e := range iconExts {
-		if strings.HasSuffix(strings.ToLower(p), e) {
+func hasExt(path string) bool {
+	for _, extension := range iconExts {
+		if strings.HasSuffix(strings.ToLower(path), extension) {
 			return true
 		}
 	}
 	return false
 }
 
-func atoi(s string, def int) int {
-	if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil {
-		return n
+func parseInt(text string, fallback int) int {
+	if number, err := strconv.Atoi(strings.TrimSpace(text)); err == nil {
+		return number
 	}
-	return def
+	return fallback
 }
 
 // iniGroups parses a small ini file into groups of keys.
-func iniGroups(b []byte) map[string]map[string]string {
+func iniGroups(content []byte) map[string]map[string]string {
 	out := map[string]map[string]string{}
-	var cur map[string]string
-	for _, line := range strings.Split(string(b), "\n") {
+	var currentGroup map[string]string
+	for _, line := range strings.Split(string(content), "\n") {
 		line = strings.TrimSpace(line)
 		switch {
 		case line == "" || line[0] == '#' || line[0] == ';':
 		case line[0] == '[' && strings.HasSuffix(line, "]"):
-			cur = map[string]string{}
-			out[line[1:len(line)-1]] = cur
-		case cur != nil:
-			if k, v, ok := strings.Cut(line, "="); ok {
-				cur[strings.TrimSpace(k)] = strings.TrimSpace(v)
+			currentGroup = map[string]string{}
+			out[line[1:len(line)-1]] = currentGroup
+		case currentGroup != nil:
+			if key, value, ok := strings.Cut(line, "="); ok {
+				currentGroup[strings.TrimSpace(key)] = strings.TrimSpace(value)
 			}
 		}
 	}
@@ -270,15 +270,15 @@ func ThemeName() string {
 	if err != nil {
 		return ""
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "kdeglobals")); err == nil {
-		if v := iniGroups(b)["Icons"]["Theme"]; v != "" {
-			return v
+	if content, err := os.ReadFile(filepath.Join(dir, "kdeglobals")); err == nil {
+		if themeName := iniGroups(content)["Icons"]["Theme"]; themeName != "" {
+			return themeName
 		}
 	}
-	for _, g := range []string{"gtk-4.0", "gtk-3.0"} {
-		if b, err := os.ReadFile(filepath.Join(dir, g, "settings.ini")); err == nil {
-			if v := iniGroups(b)["Settings"]["gtk-icon-theme-name"]; v != "" {
-				return v
+	for _, gtkDir := range []string{"gtk-4.0", "gtk-3.0"} {
+		if content, err := os.ReadFile(filepath.Join(dir, gtkDir, "settings.ini")); err == nil {
+			if themeName := iniGroups(content)["Settings"]["gtk-icon-theme-name"]; themeName != "" {
+				return themeName
 			}
 		}
 	}

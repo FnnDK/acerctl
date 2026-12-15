@@ -25,10 +25,10 @@ func (a *App) TrayShown() bool { return !usercfg.Load().TrayHidden }
 
 // SetTrayShown turns the tray icon on or off.
 func (a *App) SetTrayShown(on bool) error {
-	s := usercfg.Load()
-	s.TrayHidden = !on
-	if err := usercfg.Save(s); err != nil {
-		return uiError(err)
+	config := usercfg.Load()
+	config.TrayHidden = !on
+	if err := usercfg.Save(config); err != nil {
+		return toUIError(err)
 	}
 	a.ensureAgent()
 	return nil
@@ -42,10 +42,10 @@ func (a *App) SetLang(lang string) error {
 	if lang != "pt" && lang != "en" {
 		lang = ""
 	}
-	s := usercfg.Load()
-	s.Lang = lang
-	if err := usercfg.Save(s); err != nil {
-		return uiError(err)
+	config := usercfg.Load()
+	config.Lang = lang
+	if err := usercfg.Save(config); err != nil {
+		return toUIError(err)
 	}
 	a.ensureAgent()
 	return nil
@@ -69,28 +69,28 @@ func (a *App) ensureAgent() {
 			return
 		}
 	}
-	var running bool
-	_ = conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, agentName).Store(&running)
-	if running {
+	var isRunning bool
+	_ = conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, agentName).Store(&isRunning)
+	if isRunning {
 		conn.Object(agentName, agentPath).Go(agentName+".Reload", 0, nil)
 		return
 	}
-	need := !usercfg.Load().TrayHidden
-	if cl, err := a.client(); err == nil {
-		if v, err := cl.Property(client.IfSystem, "SenseKey"); err == nil && v.Value() == "app" {
-			need = true
+	isNeeded := !usercfg.Load().TrayHidden
+	if daemonClient, err := a.client(); err == nil {
+		if senseKey, err := daemonClient.Property(client.IfSystem, "SenseKey"); err == nil && senseKey.Value() == "app" {
+			isNeeded = true
 		}
 	}
-	if !need {
+	if !isNeeded {
 		return
 	}
-	bin, err := exec.LookPath(agentBinary)
+	binaryPath, err := exec.LookPath(agentBinary)
 	if err != nil {
-		bin = "/usr/local/bin/" + agentBinary
+		binaryPath = "/usr/local/bin/" + agentBinary
 	}
-	cmd := exec.Command(bin)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err == nil {
-		go func() { _ = cmd.Wait() }()
+	command := exec.Command(binaryPath)
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := command.Start(); err == nil {
+		go func() { _ = command.Wait() }()
 	}
 }

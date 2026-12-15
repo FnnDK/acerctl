@@ -41,45 +41,45 @@ type Limits struct {
 
 // Validate checks a scenario against the hardware and normalises Apps to
 // lower-case basenames.
-func (s *Scenario) Validate(l Limits) error {
+func (s *Scenario) Validate(limits Limits) error {
 	s.Name = strings.TrimSpace(s.Name)
 	if s.Name == "" {
 		return errors.New("name is required")
 	}
-	for _, m := range []string{s.ModeAC, s.ModeBattery} {
-		if m != "" && !contains(l.Profiles, m) {
-			return fmt.Errorf("profile %q not in %v", m, l.Profiles)
+	for _, profile := range []string{s.ModeAC, s.ModeBattery} {
+		if profile != "" && !contains(limits.Profiles, profile) {
+			return fmt.Errorf("profile %q not in %v", profile, limits.Profiles)
 		}
 	}
-	for id, f := range s.Fans {
-		if !contains(l.FanIDs, id) {
-			return fmt.Errorf("unknown fan %q (ids: %v)", id, l.FanIDs)
+	for id, fan := range s.Fans {
+		if !contains(limits.FanIDs, id) {
+			return fmt.Errorf("unknown fan %q (ids: %v)", id, limits.FanIDs)
 		}
-		switch f.Mode {
+		switch fan.Mode {
 		case "auto", "max":
-			f.Speed = 0
-			s.Fans[id] = f
+			fan.Speed = 0
+			s.Fans[id] = fan
 		case "manual":
-			if min, max := l.FanRange(id); f.Speed < min || f.Speed > max {
-				return fmt.Errorf("%d%% is outside the %s range %d-%d", f.Speed, id, min, max)
+			if min, max := limits.FanRange(id); fan.Speed < min || fan.Speed > max {
+				return fmt.Errorf("%d%% is outside the %s range %d-%d", fan.Speed, id, min, max)
 			}
 		default:
-			return fmt.Errorf("unknown fan mode %q (auto, max, manual)", f.Mode)
+			return fmt.Errorf("unknown fan mode %q (auto, max, manual)", fan.Mode)
 		}
 	}
 	if s.KbdTimeout != nil {
-		ok := false
-		for _, t := range l.KbdTimeouts {
-			ok = ok || t == *s.KbdTimeout
+		isAllowed := false
+		for _, timeout := range limits.KbdTimeouts {
+			isAllowed = isAllowed || timeout == *s.KbdTimeout
 		}
-		if !ok {
-			return fmt.Errorf("keyboard timeout %d not in %v", *s.KbdTimeout, l.KbdTimeouts)
+		if !isAllowed {
+			return fmt.Errorf("keyboard timeout %d not in %v", *s.KbdTimeout, limits.KbdTimeouts)
 		}
 	}
 	apps := []string{}
-	for _, a := range s.Apps {
-		if a = NormalizeApp(a); a != "" && !contains(apps, a) {
-			apps = append(apps, a)
+	for _, app := range s.Apps {
+		if app = NormalizeApp(app); app != "" && !contains(apps, app) {
+			apps = append(apps, app)
 		}
 	}
 	s.Apps = apps
@@ -87,12 +87,12 @@ func (s *Scenario) Validate(l Limits) error {
 }
 
 // NormalizeApp turns "C:\Games\Foo.exe" or "/usr/bin/foo" into "foo.exe"/"foo".
-func NormalizeApp(a string) string {
-	a = strings.TrimSpace(a)
-	if i := strings.LastIndexAny(a, `/\`); i >= 0 {
-		a = a[i+1:]
+func NormalizeApp(app string) string {
+	app = strings.TrimSpace(app)
+	if i := strings.LastIndexAny(app, `/\`); i >= 0 {
+		app = app[i+1:]
 	}
-	return strings.ToLower(a)
+	return strings.ToLower(app)
 }
 
 // Store is the list of scenarios with a file behind it.
@@ -107,20 +107,20 @@ type appEntry struct{ app, scenario string }
 
 // Load reads the file if it exists; a missing file is an empty list.
 func Load(path string) *Store {
-	s := &Store{path: path}
-	b, err := os.ReadFile(path)
+	store := &Store{path: path}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			slog.Warn("scenarios: cannot read", "path", path, "err", err)
 		}
-		return s
+		return store
 	}
-	if err := json.Unmarshal(b, &s.list); err != nil {
+	if err := json.Unmarshal(data, &store.list); err != nil {
 		slog.Warn("scenarios: ignoring corrupt file", "path", path, "err", err)
-		s.list = nil
+		store.list = nil
 	}
-	s.index()
-	return s
+	store.index()
+	return store
 }
 
 // index lists every app with its scenario, scenarios in name order.
@@ -128,9 +128,9 @@ func (s *Store) index() {
 	sorted := append([]Scenario(nil), s.list...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
 	s.apps = s.apps[:0]
-	for _, sc := range sorted {
-		for _, a := range sc.Apps {
-			s.apps = append(s.apps, appEntry{a, sc.Name})
+	for _, scenario := range sorted {
+		for _, app := range scenario.Apps {
+			s.apps = append(s.apps, appEntry{app, scenario.Name})
 		}
 	}
 }
@@ -148,25 +148,25 @@ func (s *Store) List() []Scenario {
 func (s *Store) Get(name string) (Scenario, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, sc := range s.list {
-		if sc.Name == name {
-			return sc, true
+	for _, scenario := range s.list {
+		if scenario.Name == name {
+			return scenario, true
 		}
 	}
 	return Scenario{}, false
 }
 
 // Put creates or replaces a scenario by name.
-func (s *Store) Put(sc Scenario) error {
+func (s *Store) Put(scenario Scenario) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.list {
-		if s.list[i].Name == sc.Name {
-			s.list[i] = sc
+		if s.list[i].Name == scenario.Name {
+			s.list[i] = scenario
 			return s.write()
 		}
 	}
-	s.list = append(s.list, sc)
+	s.list = append(s.list, scenario)
 	return s.write()
 }
 
@@ -189,10 +189,10 @@ func (s *Store) Delete(name string) (bool, error) {
 func (s *Store) ForApp(names []string) (scenario, app string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, e := range s.apps {
-		for _, n := range names {
-			if MatchApp(e.app, n) {
-				return e.scenario, e.app
+	for _, entry := range s.apps {
+		for _, name := range names {
+			if MatchApp(entry.app, name) {
+				return entry.scenario, entry.app
 			}
 		}
 	}
@@ -207,8 +207,8 @@ func MatchApp(app, name string) bool {
 	if name == "" || app == "" {
 		return false
 	}
-	a, n := strings.TrimSuffix(app, ".exe"), strings.TrimSuffix(name, ".exe")
-	if a == n {
+	appStem, nameStem := strings.TrimSuffix(app, ".exe"), strings.TrimSuffix(name, ".exe")
+	if appStem == nameStem {
 		return true
 	}
 	return len(name) == 15 && strings.HasPrefix(app, name)
@@ -222,17 +222,17 @@ func (s *Store) write() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(s.list, "", "  ")
+	data, _ := json.MarshalIndent(s.list, "", "  ")
 	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return err
 	}
 	return os.Rename(tmp, s.path)
 }
 
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
+func contains(list []string, item string) bool {
+	for _, element := range list {
+		if element == item {
 			return true
 		}
 	}

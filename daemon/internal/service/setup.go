@@ -12,36 +12,36 @@ import (
 // firmware asks for at the next boot when the signing key was enrolled.
 // These change the boot configuration, so polkit always asks for a password.
 func (s *systemIface) ApplySetup(sender dbus.Sender, ids []string) (string, *dbus.Error) {
-	d := s.d
-	if d.hw.Setup == nil {
-		return "", errNotSupported("system setup")
+	daemon := s.daemon
+	if daemon.hw.Setup == nil {
+		return "", newNotSupportedError("system setup")
 	}
 	items := map[string]string{}
-	for _, it := range d.hw.Setup.Items() {
-		items[it.ID] = it.State
+	for _, item := range daemon.hw.Setup.Items() {
+		items[item.ID] = item.State
 	}
 	for _, id := range ids {
-		state, ok := items[id]
-		if !ok || !(state == "needed" || state == "ask" || (id == "signing_key" && state == "reboot")) {
-			return "", errInvalid("%s: nothing to apply (state %q)", id, state)
+		itemState, ok := items[id]
+		if !ok || !(itemState == "needed" || itemState == "ask" || (id == "signing_key" && itemState == "reboot")) {
+			return "", newInvalidError("%s: nothing to apply (state %q)", id, itemState)
 		}
 	}
-	if err := d.authorize(sender, actionSetup); err != nil {
+	if err := daemon.authorize(sender, actionSetup); err != nil {
 		return "", err
 	}
 	code := ""
 	for _, id := range ids {
-		c, err := d.hw.Setup.Apply(id)
+		appliedCode, err := daemon.hw.Setup.Apply(id)
 		if err != nil {
-			d.refreshSetup()
-			return "", errHardware(err)
+			daemon.refreshSetup()
+			return "", newHardwareError(err)
 		}
-		if c != "" {
-			code = c
+		if appliedCode != "" {
+			code = appliedCode
 		}
 		slog.Info("setup applied", "item", id)
 	}
-	d.refreshSetup()
+	daemon.refreshSetup()
 	return code, nil
 }
 
@@ -51,7 +51,7 @@ func (s *systemIface) ApplySetup(sender dbus.Sender, ids []string) (string, *dbu
 // system may have changed behind acerd (DKMS builds the modules once the
 // kernel headers are installed). It only reads, like a property, so no polkit.
 func (s *systemIface) RefreshSetup() *dbus.Error {
-	s.d.refreshSetup()
+	s.daemon.refreshSetup()
 	return nil
 }
 
@@ -61,11 +61,11 @@ func (d *Daemon) setupItems() []map[string]dbus.Variant {
 	if d.hw.Setup == nil {
 		return out
 	}
-	for _, it := range d.hw.Setup.Items() {
+	for _, item := range d.hw.Setup.Items() {
 		out = append(out, map[string]dbus.Variant{
-			"id":     dbus.MakeVariant(it.ID),
-			"state":  dbus.MakeVariant(it.State),
-			"detail": dbus.MakeVariant(it.Detail),
+			"id":     dbus.MakeVariant(item.ID),
+			"state":  dbus.MakeVariant(item.State),
+			"detail": dbus.MakeVariant(item.Detail),
 		})
 	}
 	return out

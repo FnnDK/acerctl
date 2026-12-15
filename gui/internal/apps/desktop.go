@@ -48,42 +48,42 @@ func DefaultOptions(lang string) Options {
 func DataDirs() []string {
 	var dirs []string
 	home, _ := os.UserHomeDir()
-	if d := os.Getenv("XDG_DATA_HOME"); d != "" {
-		dirs = append(dirs, d)
+	if dir := os.Getenv("XDG_DATA_HOME"); dir != "" {
+		dirs = append(dirs, dir)
 	} else if home != "" {
 		dirs = append(dirs, filepath.Join(home, ".local/share"))
 	}
-	sys := os.Getenv("XDG_DATA_DIRS")
-	if sys == "" {
-		sys = "/usr/local/share:/usr/share"
+	systemDirs := os.Getenv("XDG_DATA_DIRS")
+	if systemDirs == "" {
+		systemDirs = "/usr/local/share:/usr/share"
 	}
-	dirs = append(dirs, filepath.SplitList(sys)...)
+	dirs = append(dirs, filepath.SplitList(systemDirs)...)
 	if home != "" {
 		dirs = append(dirs, filepath.Join(home, ".local/share/flatpak/exports/share"))
 	}
 	dirs = append(dirs, "/var/lib/flatpak/exports/share", "/var/lib/snapd/desktop")
-	var out []string
+	var uniqueDirs []string
 	seen := map[string]bool{}
-	for _, d := range dirs {
-		if d = filepath.Clean(d); d != "." && !seen[d] {
-			seen[d] = true
-			out = append(out, d)
+	for _, dir := range dirs {
+		if dir = filepath.Clean(dir); dir != "." && !seen[dir] {
+			seen[dir] = true
+			uniqueDirs = append(uniqueDirs, dir)
 		}
 	}
-	return out
+	return uniqueDirs
 }
 
 // Scan lists the applications shown in the desktop menu, sorted by name. An
 // ID found in several directories counts once, from the first; Hidden and
 // NoDisplay entries (and those for other desktops) are left out.
-func Scan(o Options) []Entry {
-	r := newResolver()
+func Scan(options Options) []Entry {
+	pathResolver := newResolver()
 	seen := map[string]bool{}
-	var out []Entry
-	for _, d := range o.DataDirs {
-		root := filepath.Join(d, "applications")
-		_ = filepath.WalkDir(root, func(path string, de fs.DirEntry, err error) error {
-			if err != nil || de.IsDir() || !strings.HasSuffix(path, ".desktop") {
+	var entries []Entry
+	for _, dataDir := range options.DataDirs {
+		root := filepath.Join(dataDir, "applications")
+		_ = filepath.WalkDir(root, func(path string, dirEntry fs.DirEntry, err error) error {
+			if err != nil || dirEntry.IsDir() || !strings.HasSuffix(path, ".desktop") {
 				return nil
 			}
 			rel, _ := filepath.Rel(root, path)
@@ -92,157 +92,157 @@ func Scan(o Options) []Entry {
 				return nil
 			}
 			seen[id] = true
-			b, err := os.ReadFile(path)
+			content, err := os.ReadFile(path)
 			if err != nil {
 				return nil
 			}
-			if e, ok := parseEntry(b, id, o, r, flatpakRootOf(d)); ok {
-				out = append(out, e)
+			if entry, ok := parseEntry(content, id, options, pathResolver, flatpakRootOf(dataDir)); ok {
+				entries = append(entries, entry)
 			}
 			return nil
 		})
 	}
-	if o.Icons != nil {
-		for i := range out {
-			out[i].IconPath = o.Icons.Lookup(out[i].IconPath)
+	if options.Icons != nil {
+		for i := range entries {
+			entries[i].IconPath = options.Icons.Lookup(entries[i].IconPath)
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
-	return out
+	sort.SliceStable(entries, func(i, j int) bool { return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name) })
+	return entries
 }
 
 // flatpakRootOf returns the Flatpak installation behind an exports dir.
 func flatpakRootOf(dataDir string) string {
-	if r, ok := strings.CutSuffix(dataDir, "/exports/share"); ok {
-		return r
+	if root, ok := strings.CutSuffix(dataDir, "/exports/share"); ok {
+		return root
 	}
 	return ""
 }
 
 // parseEntry reads the [Desktop Entry] group; IconPath holds the Icon value
 // until Scan resolves it.
-func parseEntry(b []byte, id string, o Options, r *resolver, flatpakRoot string) (Entry, bool) {
-	kv := desktopGroup(b)
-	if kv["Type"] != "Application" || kv["Hidden"] == "true" || kv["NoDisplay"] == "true" {
+func parseEntry(content []byte, id string, options Options, pathResolver *resolver, flatpakRoot string) (Entry, bool) {
+	keyValues := desktopGroup(content)
+	if keyValues["Type"] != "Application" || keyValues["Hidden"] == "true" || keyValues["NoDisplay"] == "true" {
 		return Entry{}, false
 	}
-	if only := list(kv["OnlyShowIn"]); len(only) > 0 && !overlaps(only, o.Desktops) {
+	if only := splitList(keyValues["OnlyShowIn"]); len(only) > 0 && !hasOverlap(only, options.Desktops) {
 		return Entry{}, false
 	}
-	if overlaps(list(kv["NotShowIn"]), o.Desktops) {
+	if hasOverlap(splitList(keyValues["NotShowIn"]), options.Desktops) {
 		return Entry{}, false
 	}
-	if te := kv["TryExec"]; te != "" {
-		if strings.Contains(te, "/") {
-			if _, err := os.Stat(te); err != nil {
+	if tryExec := keyValues["TryExec"]; tryExec != "" {
+		if strings.Contains(tryExec, "/") {
+			if _, err := os.Stat(tryExec); err != nil {
 				return Entry{}, false
 			}
-		} else if _, err := r.lookPath(te); err != nil {
+		} else if _, err := pathResolver.lookPath(tryExec); err != nil {
 			return Entry{}, false
 		}
 	}
-	loc := func(k string) string {
-		for _, l := range locales(o.Lang) {
-			if v := kv[k+"["+l+"]"]; v != "" {
-				return v
+	readLocalized := func(key string) string {
+		for _, locale := range locales(options.Lang) {
+			if value := keyValues[key+"["+locale+"]"]; value != "" {
+				return value
 			}
 		}
-		return kv[k]
+		return keyValues[key]
 	}
-	e := Entry{
-		ID: id, Name: loc("Name"), Generic: loc("GenericName"), Comment: loc("Comment"),
-		Keywords: list(loc("Keywords")), IconPath: kv["Icon"], WMClass: kv["StartupWMClass"],
-		Flatpak: kv["X-Flatpak"],
+	entry := Entry{
+		ID: id, Name: readLocalized("Name"), Generic: readLocalized("GenericName"), Comment: readLocalized("Comment"),
+		Keywords: splitList(readLocalized("Keywords")), IconPath: keyValues["Icon"], WMClass: keyValues["StartupWMClass"],
+		Flatpak: keyValues["X-Flatpak"],
 	}
-	if e.Name == "" || kv["Exec"] == "" {
+	if entry.Name == "" || keyValues["Exec"] == "" {
 		return Entry{}, false
 	}
-	e.Match, e.Via, e.ViaKind = r.names(splitExec(kv["Exec"]), flatpakRoot)
-	if kv["DBusActivatable"] == "true" || e.Via == "gapplication" {
-		if names := r.dbusNames(strings.TrimSuffix(id, ".desktop"), o.DataDirs); len(names) > 0 {
-			e.Match, e.Via, e.ViaKind = appendNew(names, e.Match...), "", ""
+	entry.Match, entry.Via, entry.ViaKind = pathResolver.resolveNames(splitExec(keyValues["Exec"]), flatpakRoot)
+	if keyValues["DBusActivatable"] == "true" || entry.Via == "gapplication" {
+		if names := pathResolver.findDBusNames(strings.TrimSuffix(id, ".desktop"), options.DataDirs); len(names) > 0 {
+			entry.Match, entry.Via, entry.ViaKind = appendNew(names, entry.Match...), "", ""
 		}
 	}
-	if e.Match == nil {
-		e.Match = []string{}
+	if entry.Match == nil {
+		entry.Match = []string{}
 	}
-	return e, true
+	return entry, true
 }
 
 // desktopGroup returns the unescaped keys of the [Desktop Entry] group.
-func desktopGroup(b []byte) map[string]string {
-	kv := map[string]string{}
-	in := false
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	sc.Buffer(make([]byte, 0, 4096), 1<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+func desktopGroup(content []byte) map[string]string {
+	keyValues := map[string]string{}
+	isInGroup := false
+	scanner := bufio.NewScanner(bytes.NewReader(content))
+	scanner.Buffer(make([]byte, 0, 4096), 1<<20)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
 		if line == "" || line[0] == '#' {
 			continue
 		}
 		if line[0] == '[' {
-			if in {
+			if isInGroup {
 				break
 			}
-			in = line == "[Desktop Entry]"
+			isInGroup = line == "[Desktop Entry]"
 			continue
 		}
-		if k, v, ok := strings.Cut(line, "="); in && ok {
-			k = strings.TrimSpace(k)
-			if _, dup := kv[k]; !dup {
-				kv[k] = unescape(strings.TrimSpace(v))
+		if key, value, ok := strings.Cut(line, "="); isInGroup && ok {
+			key = strings.TrimSpace(key)
+			if _, dup := keyValues[key]; !dup {
+				keyValues[key] = unescape(strings.TrimSpace(value))
 			}
 		}
 	}
-	return kv
+	return keyValues
 }
 
 // unescape resolves the escapes of string values (\s \n \t \r \\).
-func unescape(v string) string {
-	if !strings.Contains(v, `\`) {
-		return v
+func unescape(value string) string {
+	if !strings.Contains(value, `\`) {
+		return value
 	}
-	var sb strings.Builder
-	for i := 0; i < len(v); i++ {
-		if v[i] == '\\' && i+1 < len(v) {
+	var builder strings.Builder
+	for i := 0; i < len(value); i++ {
+		if value[i] == '\\' && i+1 < len(value) {
 			i++
-			switch v[i] {
+			switch value[i] {
 			case 's':
-				sb.WriteByte(' ')
+				builder.WriteByte(' ')
 			case 'n':
-				sb.WriteByte('\n')
+				builder.WriteByte('\n')
 			case 't':
-				sb.WriteByte('\t')
+				builder.WriteByte('\t')
 			case 'r':
-				sb.WriteByte('\r')
+				builder.WriteByte('\r')
 			case '\\':
-				sb.WriteByte('\\')
+				builder.WriteByte('\\')
 			default: // \; in lists and others stay for the next step
-				sb.WriteByte('\\')
-				sb.WriteByte(v[i])
+				builder.WriteByte('\\')
+				builder.WriteByte(value[i])
 			}
 			continue
 		}
-		sb.WriteByte(v[i])
+		builder.WriteByte(value[i])
 	}
-	return sb.String()
+	return builder.String()
 }
 
 // list splits a ;-separated value.
-func list(v string) []string {
-	var out []string
-	for _, s := range strings.Split(v, ";") {
-		if s = strings.TrimSpace(strings.ReplaceAll(s, `\`, "")); s != "" {
-			out = append(out, s)
+func splitList(value string) []string {
+	var items []string
+	for _, part := range strings.Split(value, ";") {
+		if part = strings.TrimSpace(strings.ReplaceAll(part, `\`, "")); part != "" {
+			items = append(items, part)
 		}
 	}
-	return out
+	return items
 }
 
-func overlaps(a, b []string) bool {
-	for _, x := range a {
-		for _, y := range b {
-			if x != "" && strings.EqualFold(x, y) {
+func hasOverlap(first, second []string) bool {
+	for _, firstItem := range first {
+		for _, secondItem := range second {
+			if firstItem != "" && strings.EqualFold(firstItem, secondItem) {
 				return true
 			}
 		}
@@ -256,22 +256,22 @@ func locales(lang string) []string {
 	if lang == "" {
 		return nil
 	}
-	var out []string
+	var suffixes []string
 	for _, env := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
-		l := os.Getenv(env)
-		if l == "" {
+		locale := os.Getenv(env)
+		if locale == "" {
 			continue
 		}
-		if i := strings.IndexAny(l, ".@"); i >= 0 {
-			l = l[:i]
+		if i := strings.IndexAny(locale, ".@"); i >= 0 {
+			locale = locale[:i]
 		}
-		if strings.HasPrefix(l, lang+"_") {
-			out = append(out, l)
+		if strings.HasPrefix(locale, lang+"_") {
+			suffixes = append(suffixes, locale)
 		}
 		break
 	}
-	if lang == "pt" && indexOf(out, "pt_BR") < 0 {
-		out = append(out, "pt_BR")
+	if lang == "pt" && indexOf(suffixes, "pt_BR") < 0 {
+		suffixes = append(suffixes, "pt_BR")
 	}
-	return append(out, lang)
+	return append(suffixes, lang)
 }

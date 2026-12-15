@@ -38,12 +38,12 @@ type Watcher struct {
 	procRoot string // "/proc"; tests point it elsewhere
 	seatFile string // logind's seat0 state, holds ACTIVE_UID
 
-	mu      sync.Mutex // guards t and last (reader and timers goroutines)
-	t       tracker
-	last    Match
-	pending chan Match
-	recheck chan int
-	rescan  chan struct{}
+	mu        sync.Mutex // guards tracked and lastMatch (reader and timers goroutines)
+	tracked   tracker
+	lastMatch Match
+	pending   chan Match
+	recheck   chan int
+	rescan    chan struct{}
 }
 
 // New builds a watcher over the real /proc.
@@ -55,32 +55,32 @@ func New(forApp func([]string) (string, string), onChange func(string, string)) 
 // running processes, delivers the first OnChange and keeps watching until
 // ctx is done.
 func (w *Watcher) Start(ctx context.Context) error {
-	c, err := openProcConn()
+	connection, err := openProcConn()
 	if err != nil {
 		return err
 	}
 	w.pending = make(chan Match, 1)
 	w.recheck = make(chan int, 16)
 	w.rescan = make(chan struct{}, 1)
-	w.last = Match{Scenario: "\x00"} // the first changed() always delivers, even ""
+	w.lastMatch = Match{Scenario: "\x00"} // the first notifyIfChanged() always delivers, even ""
 	go w.deliver(ctx)
 
-	go w.read(ctx, c)
+	go w.read(ctx, connection)
 	go w.timers(ctx)
 	return nil
 }
 
 // read handles the events on the reader goroutine itself: a hand-off to
 // another goroutine per datagram costs more than the matching.
-func (w *Watcher) read(ctx context.Context, c *procConn) {
-	defer c.close()
+func (w *Watcher) read(ctx context.Context, connection *procConn) {
+	defer connection.close()
 	w.mu.Lock()
 	w.scan()
-	w.changed()
+	w.notifyIfChanged()
 	w.mu.Unlock()
-	buf := make([]byte, 8192)
+	buffer := make([]byte, 8192)
 	for ctx.Err() == nil {
-		evs, err := c.read(buf)
+		events, err := connection.read(buffer)
 		switch {
 		case err == errOverrun:
 			slog.Warn("app sync: events lost; rescanning /proc")
@@ -90,13 +90,13 @@ func (w *Watcher) read(ctx context.Context, c *procConn) {
 		case err != nil:
 			slog.Warn("app sync: proc connector read", "err", err)
 			time.Sleep(time.Second)
-		case len(evs) > 0:
+		case len(events) > 0:
 			w.mu.Lock()
-			for _, e := range evs {
-				if e.exec {
-					w.exec(e.pid, false)
+			for _, procEvent := range events {
+				if procEvent.isExec {
+					w.exec(procEvent.pid, false)
 				} else {
-					w.exit(e.pid)
+					w.exit(procEvent.pid)
 				}
 			}
 			w.mu.Unlock()
@@ -106,8 +106,8 @@ func (w *Watcher) read(ctx context.Context, c *procConn) {
 
 // timers runs the Wine rechecks, rescans and the liveness check.
 func (w *Watcher) timers(ctx context.Context) {
-	live := time.NewTicker(liveEvery)
-	defer live.Stop()
+	liveTicker := time.NewTicker(liveEvery)
+	defer liveTicker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -118,13 +118,13 @@ func (w *Watcher) timers(ctx context.Context) {
 			w.mu.Unlock()
 		case <-w.rescan:
 			w.mu.Lock()
-			w.t = tracker{}
+			w.tracked = tracker{}
 			w.scan()
-			w.changed()
+			w.notifyIfChanged()
 			w.mu.Unlock()
-		case <-live.C:
+		case <-liveTicker.C:
 			w.mu.Lock()
-			for _, pid := range w.t.pids() {
+			for _, pid := range w.tracked.pids() {
 				if _, err := os.Stat(filepath.Join(w.procRoot, strconv.Itoa(pid))); err != nil {
 					w.exit(pid)
 				}
@@ -144,37 +144,37 @@ func (w *Watcher) Rescan() {
 
 // scan rebuilds the tracked set from /proc (start-up and lost events).
 func (w *Watcher) scan() {
-	alive := map[int]bool{}
+	alivePIDs := map[int]bool{}
 	entries, _ := os.ReadDir(w.procRoot)
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
+	for _, dirEntry := range entries {
+		pid, err := strconv.Atoi(dirEntry.Name())
 		if err != nil {
 			continue
 		}
-		alive[pid] = true
-		if !w.t.has(pid) {
+		alivePIDs[pid] = true
+		if !w.tracked.has(pid) {
 			w.exec(pid, true)
 		}
 	}
-	for _, pid := range w.t.pids() {
-		if !alive[pid] {
+	for _, pid := range w.tracked.pids() {
+		if !alivePIDs[pid] {
 			w.exit(pid)
 		}
 	}
 }
 
 // exec looks at a process that just started (or is looked at again).
-func (w *Watcher) exec(pid int, again bool) {
-	names, wine := w.names(pid)
+func (w *Watcher) exec(pid int, isRetry bool) {
+	names, isWineProcess := w.readNames(pid)
 	if len(names) == 0 {
 		return
 	}
-	scen, app := w.ForApp(names)
-	if scen == "" {
-		if w.t.remove(pid) { // re-exec'd into something else
-			w.changed()
+	scenario, app := w.ForApp(names)
+	if scenario == "" {
+		if w.tracked.remove(pid) { // re-exec'd into something else
+			w.notifyIfChanged()
 		}
-		if wine && !again {
+		if isWineProcess && !isRetry {
 			time.AfterFunc(wineRecheck, func() {
 				select {
 				case w.recheck <- pid:
@@ -184,28 +184,28 @@ func (w *Watcher) exec(pid int, again bool) {
 		}
 		return
 	}
-	if !w.userProcess(pid) {
+	if !w.isUserProcess(pid) {
 		return
 	}
-	if w.t.add(pid, Match{scen, app}) {
-		slog.Info("app sync: app started", "pid", pid, "names", names, "scenario", scen)
+	if w.tracked.add(pid, Match{scenario, app}) {
+		slog.Info("app sync: app started", "pid", pid, "names", names, "scenario", scenario)
 	}
-	w.changed()
+	w.notifyIfChanged()
 }
 
 func (w *Watcher) exit(pid int) {
-	if w.t.remove(pid) {
+	if w.tracked.remove(pid) {
 		slog.Info("app sync: app exited", "pid", pid)
-		w.changed()
+		w.notifyIfChanged()
 	}
 }
 
-func (w *Watcher) changed() {
-	top := w.t.top()
-	if top == w.last {
+func (w *Watcher) notifyIfChanged() {
+	top := w.tracked.top()
+	if top == w.lastMatch {
 		return
 	}
-	w.last = top
+	w.lastMatch = top
 	select { // keep only the latest value
 	case <-w.pending:
 	default:
@@ -218,43 +218,43 @@ func (w *Watcher) deliver(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case m := <-w.pending:
-			w.OnChange(m.Scenario, m.App)
+		case match := <-w.pending:
+			w.OnChange(match.Scenario, match.App)
 		}
 	}
 }
 
-// names returns comm and, when comm is not enough (truncated to 15 chars or
+// readNames returns comm and, when comm is not enough (truncated to 15 chars or
 // a Wine loader), the argv[0] basename plus argv[1] after a Wine loader;
-// wine tells whether the process looks like Wine/Proton.
-func (w *Watcher) names(pid int) (names []string, wine bool) {
+// isWineProcess tells whether the process looks like Wine/Proton.
+func (w *Watcher) readNames(pid int) (names []string, isWineProcess bool) {
 	dir := w.procRoot + "/" + strconv.Itoa(pid)
-	c, ok := readSmall(dir + "/comm")
+	comm, ok := readSmall(dir + "/comm")
 	if !ok {
 		return nil, false
 	}
-	names = append(names, c)
-	if len(c) < 15 && !isWine(c) {
+	names = append(names, comm)
+	if len(comm) < 15 && !isWine(comm) {
 		return names, false // the common case: one read per exec
 	}
-	cmd, _ := os.ReadFile(filepath.Join(dir, "cmdline"))
-	argv := strings.Split(strings.TrimRight(string(cmd), "\x00"), "\x00")
+	cmdline, _ := os.ReadFile(filepath.Join(dir, "cmdline"))
+	argv := strings.Split(strings.TrimRight(string(cmdline), "\x00"), "\x00")
 	if len(argv) > 0 && argv[0] != "" {
-		a0 := base(argv[0])
-		names = append(names, a0)
-		if isWine(a0) && len(argv) > 1 {
+		programName := base(argv[0])
+		names = append(names, programName)
+		if isWine(programName) && len(argv) > 1 {
 			names = append(names, base(argv[1]))
 		}
 	}
-	for _, n := range names {
-		wine = wine || isWine(n)
+	for _, name := range names {
+		isWineProcess = isWineProcess || isWine(name)
 	}
-	return names, wine
+	return names, isWineProcess
 }
 
-// userProcess tells whether pid belongs to the user of the active session
+// isUserProcess tells whether pid belongs to the user of the active session
 // on seat0; without logind data any regular user (uid >= 1000) counts.
-func (w *Watcher) userProcess(pid int) bool {
+func (w *Watcher) isUserProcess(pid int) bool {
 	uid := w.procUID(pid)
 	if uid < 0 {
 		return false
@@ -266,16 +266,16 @@ func (w *Watcher) userProcess(pid int) bool {
 }
 
 func (w *Watcher) procUID(pid int) int {
-	f, err := os.Open(filepath.Join(w.procRoot, strconv.Itoa(pid), "status"))
+	statusFile, err := os.Open(filepath.Join(w.procRoot, strconv.Itoa(pid), "status"))
 	if err != nil {
 		return -1
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if rest, ok := strings.CutPrefix(sc.Text(), "Uid:"); ok {
-			if fs := strings.Fields(rest); len(fs) > 0 {
-				if uid, err := strconv.Atoi(fs[0]); err == nil {
+	defer statusFile.Close()
+	scanner := bufio.NewScanner(statusFile)
+	for scanner.Scan() {
+		if rest, ok := strings.CutPrefix(scanner.Text(), "Uid:"); ok {
+			if fields := strings.Fields(rest); len(fields) > 0 {
+				if uid, err := strconv.Atoi(fields[0]); err == nil {
 					return uid
 				}
 			}
@@ -285,13 +285,13 @@ func (w *Watcher) procUID(pid int) int {
 }
 
 func (w *Watcher) activeUID() int {
-	b, err := os.ReadFile(w.seatFile)
+	content, err := os.ReadFile(w.seatFile)
 	if err != nil {
 		return -1
 	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if v, ok := strings.CutPrefix(line, "ACTIVE_UID="); ok {
-			if uid, err := strconv.Atoi(v); err == nil {
+	for _, line := range strings.Split(string(content), "\n") {
+		if value, ok := strings.CutPrefix(line, "ACTIVE_UID="); ok {
+			if uid, err := strconv.Atoi(value); err == nil {
 				return uid
 			}
 		}
@@ -306,47 +306,47 @@ func readSmall(path string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	var buf [64]byte
-	n, err := syscall.Read(fd, buf[:])
+	var buffer [64]byte
+	length, err := syscall.Read(fd, buffer[:])
 	syscall.Close(fd)
-	if err != nil || n <= 0 {
+	if err != nil || length <= 0 {
 		return "", false
 	}
-	return strings.TrimSpace(string(buf[:n])), true
+	return strings.TrimSpace(string(buffer[:length])), true
 }
 
-func base(p string) string {
-	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
-		return p[i+1:]
+func base(path string) string {
+	if i := strings.LastIndexAny(path, `/\`); i >= 0 {
+		return path[i+1:]
 	}
-	return p
+	return path
 }
 
-func isWine(n string) bool {
-	n = strings.ToLower(n)
-	return strings.Contains(n, "wine") || strings.Contains(n, "preloader") || strings.Contains(n, "proton")
+func isWine(name string) bool {
+	name = strings.ToLower(name)
+	return strings.Contains(name, "wine") || strings.Contains(name, "preloader") || strings.Contains(name, "proton")
 }
 
 // tracker keeps the matching processes in start order; the newest one
 // decides the scenario.
-type tracker struct{ list []entry }
+type tracker struct{ entries []entry }
 
 type entry struct {
-	pid int
-	m   Match
+	pid   int
+	match Match
 }
 
 // add records pid (moving it to the top); true when it was new.
-func (t *tracker) add(pid int, m Match) bool {
+func (t *tracker) add(pid int, match Match) bool {
 	isNew := !t.remove(pid)
-	t.list = append(t.list, entry{pid, m})
+	t.entries = append(t.entries, entry{pid, match})
 	return isNew
 }
 
 func (t *tracker) remove(pid int) bool {
-	for i, e := range t.list {
-		if e.pid == pid {
-			t.list = append(t.list[:i], t.list[i+1:]...)
+	for i, tracked := range t.entries {
+		if tracked.pid == pid {
+			t.entries = append(t.entries[:i], t.entries[i+1:]...)
 			return true
 		}
 	}
@@ -354,8 +354,8 @@ func (t *tracker) remove(pid int) bool {
 }
 
 func (t *tracker) has(pid int) bool {
-	for _, e := range t.list {
-		if e.pid == pid {
+	for _, tracked := range t.entries {
+		if tracked.pid == pid {
 			return true
 		}
 	}
@@ -363,16 +363,16 @@ func (t *tracker) has(pid int) bool {
 }
 
 func (t *tracker) top() Match {
-	if len(t.list) == 0 {
+	if len(t.entries) == 0 {
 		return Match{}
 	}
-	return t.list[len(t.list)-1].m
+	return t.entries[len(t.entries)-1].match
 }
 
 func (t *tracker) pids() []int {
-	out := make([]int, len(t.list))
-	for i, e := range t.list {
-		out[i] = e.pid
+	pids := make([]int, len(t.entries))
+	for i, tracked := range t.entries {
+		pids[i] = tracked.pid
 	}
-	return out
+	return pids
 }

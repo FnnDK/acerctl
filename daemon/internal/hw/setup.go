@@ -56,23 +56,23 @@ var acerWMIGUIDs = []string{
 	"79772EC5-04B1-4BFD-843C-61E7F77B6CC9", // battery
 }
 
-// validatedCaps are acer_wmi force_caps values checked on the real machine
+// validatedForceCaps are acer_wmi force_caps values checked on the real machine
 // for models the kernel's quirk table does not list yet (the upstream patch
 // of STATUS, backlog 1): they add fan control (pwm) to predator_v4.
-var validatedCaps = map[string]string{"Nitro ANV15-52": "0x1C26"}
+var validatedForceCaps = map[string]string{"Nitro ANV15-52": "0x1C26"}
 
 type realSetup struct{}
 
 func (realSetup) Items() []SetupItem {
 	var items []SetupItem
-	if it, ok := blacklistItem(); ok {
-		items = append(items, it)
+	if item, ok := blacklistItem(); ok {
+		items = append(items, item)
 	}
-	if it, ok := acerWMIItem(); ok {
-		items = append(items, it)
+	if item, ok := acerWMIItem(); ok {
+		items = append(items, item)
 	}
-	if it, ok := modulesItem(); ok {
-		items = append(items, it)
+	if item, ok := modulesItem(); ok {
+		items = append(items, item)
 	}
 	return items
 }
@@ -92,13 +92,13 @@ func (realSetup) Apply(id string) (string, error) {
 // ---- acer_wmi --------------------------------------------------------------
 
 func acerWMIOptions() string {
-	opts := "predator_v4=1"
-	if p, err := readStr("/sys/class/dmi/id/product_name"); err == nil {
-		if caps, ok := validatedCaps[p]; ok {
-			opts += " force_caps=" + caps
+	options := "predator_v4=1"
+	if product, err := readStr("/sys/class/dmi/id/product_name"); err == nil {
+		if forceCaps, ok := validatedForceCaps[product]; ok {
+			options += " force_caps=" + forceCaps
 		}
 	}
-	return opts
+	return options
 }
 
 // acerWMIItem: the firmware reports thermal profiles (acer-wmi-extras reads
@@ -111,21 +111,21 @@ func acerWMIItem() (SetupItem, bool) {
 	if !exists("/sys/module/acer_wmi") || hasPlatformProfile() {
 		return SetupItem{}, false
 	}
-	if sp, err := readStr(filepath.Join(extrasDir, "supported_profiles")); err != nil || sp == "" {
+	if supportedProfiles, err := readStr(filepath.Join(extrasDir, "supported_profiles")); err != nil || supportedProfiles == "" {
 		return SetupItem{}, false
 	}
 	if !exists("/sys/module/acer_wmi/parameters/predator_v4") {
 		return SetupItem{ID: "acer_wmi", State: "manual", Detail: "oldkernel"}, true
 	}
-	it := SetupItem{ID: "acer_wmi", State: "needed", Detail: acerWMIOptions()}
+	item := SetupItem{ID: "acer_wmi", State: "needed", Detail: acerWMIOptions()}
 	if modprobeHasPredatorV4() {
-		it.State = "reboot"
+		item.State = "reboot"
 	}
-	return it, true
+	return item, true
 }
 
 func hasPlatformProfile() bool {
-	return len(glob(ppClassGlob)) > 0 || exists(ppLegacy)
+	return len(glob(platformProfileClassGlob)) > 0 || exists(platformProfileLegacyPath)
 }
 
 // modprobeHasPredatorV4 reports an "options acer_wmi ... predator_v4=1" line
@@ -133,12 +133,12 @@ func hasPlatformProfile() bool {
 func modprobeHasPredatorV4() bool { return predatorV4In("/etc/modprobe.d") }
 
 func predatorV4In(dir string) bool {
-	for _, f := range glob(filepath.Join(dir, "*.conf")) {
-		b, err := readFile(f)
+	for _, path := range glob(filepath.Join(dir, "*.conf")) {
+		contents, err := readFile(path)
 		if err != nil {
 			continue
 		}
-		for _, line := range strings.Split(string(b), "\n") {
+		for _, line := range strings.Split(string(contents), "\n") {
 			fields := strings.Fields(line)
 			if len(fields) >= 3 && fields[0] == "options" && fields[1] == "acer_wmi" && strings.Contains(line, "predator_v4=1") {
 				return true
@@ -148,8 +148,8 @@ func predatorV4In(dir string) bool {
 	return false
 }
 
-func writeAcerWMIOptions(opts string) error {
-	content := "# Written by acerd (acerctl setup): thermal profiles and fans from the firmware.\noptions acer_wmi " + opts + "\n"
+func writeAcerWMIOptions(options string) error {
+	content := "# Written by acerd (acerctl setup): thermal profiles and fans from the firmware.\noptions acer_wmi " + options + "\n"
 	if DryRun {
 		slog.Info("dry-run: skip write", "path", setupModprobe, "value", strings.TrimSpace(content))
 		return nil
@@ -201,32 +201,32 @@ func blacklistItem() (SetupItem, bool) {
 func acerWMIBlocks() (files, other []string) {
 	seen := map[string]bool{}
 	for i, dir := range modprobeDirs {
-		for _, f := range glob(filepath.Join(dir, "*.conf")) {
-			name := filepath.Base(f)
+		for _, path := range glob(filepath.Join(dir, "*.conf")) {
+			name := filepath.Base(path)
 			if seen[name] {
 				continue
 			}
 			seen[name] = true
-			b, err := readFile(f)
-			if err != nil || len(acerWMIBlockLines(string(b))) == 0 {
+			contents, err := readFile(path)
+			if err != nil || len(acerWMIBlockLines(string(contents))) == 0 {
 				continue
 			}
 			if i == 0 {
-				files = append(files, f)
+				files = append(files, path)
 			} else {
-				other = append(other, f)
+				other = append(other, path)
 			}
 		}
 	}
 	if cmdline, err := readStr("/proc/cmdline"); err == nil {
-		for _, p := range strings.Fields(cmdline) {
-			k, v, _ := strings.Cut(p, "=")
-			if k != "modprobe.blacklist" && k != "module_blacklist" {
+		for _, parameter := range strings.Fields(cmdline) {
+			key, value, _ := strings.Cut(parameter, "=")
+			if key != "modprobe.blacklist" && key != "module_blacklist" {
 				continue
 			}
-			for _, m := range strings.Split(v, ",") {
-				if isAcerWMIName(m) {
-					other = append(other, p)
+			for _, module := range strings.Split(value, ",") {
+				if isAcerWMIName(module) {
+					other = append(other, parameter)
 					break
 				}
 			}
@@ -235,29 +235,29 @@ func acerWMIBlocks() (files, other []string) {
 	return files, other
 }
 
-func isAcerWMIName(m string) bool { return m == "acer_wmi" || m == "acer-wmi" }
+func isAcerWMIName(module string) bool { return module == "acer_wmi" || module == "acer-wmi" }
 
 // acerWMIBlockLines returns the indexes of the lines of a modprobe.d file that
 // keep acer_wmi from loading: "blacklist acer_wmi" (no loading by alias, the
 // way the WMI bus loads it) or "install acer_wmi" with true/false as the
 // command (loading does nothing). Other install commands still load it.
 func acerWMIBlockLines(conf string) []int {
-	var idx []int
+	var lineIndexes []int
 	for i, line := range strings.Split(conf, "\n") {
-		f := strings.Fields(line)
-		if len(f) < 2 || !isAcerWMIName(f[1]) {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || !isAcerWMIName(fields[1]) {
 			continue
 		}
 		switch {
-		case f[0] == "blacklist":
-			idx = append(idx, i)
-		case f[0] == "install" && len(f) >= 3:
-			if c := filepath.Base(f[2]); c == "true" || c == "false" {
-				idx = append(idx, i)
+		case fields[0] == "blacklist":
+			lineIndexes = append(lineIndexes, i)
+		case fields[0] == "install" && len(fields) >= 3:
+			if command := filepath.Base(fields[2]); command == "true" || command == "false" {
+				lineIndexes = append(lineIndexes, i)
 			}
 		}
 	}
-	return idx
+	return lineIndexes
 }
 
 // acerWMIWaitsForBoot: nothing blocks acer_wmi, but it is not loaded and
@@ -268,8 +268,8 @@ func acerWMIWaitsForBoot() bool {
 	if Root != "" || exists("/sys/module/acer_wmi") {
 		return false
 	}
-	for _, m := range otherAcerModules {
-		if exists("/sys/module/" + m) {
+	for _, module := range otherAcerModules {
+		if exists("/sys/module/" + module) {
 			return false
 		}
 	}
@@ -286,46 +286,46 @@ func unblockAcerWMI() error {
 	if len(other) > 0 {
 		return fmt.Errorf("acer_wmi is also blocked in %s, which acerd does not edit", strings.Join(other, ", "))
 	}
-	for _, f := range files {
-		b, err := readFile(f)
+	for _, path := range files {
+		contents, err := readFile(path)
 		if err != nil {
 			return err
 		}
-		kept, empty := withoutAcerWMIBlocks(string(b))
+		kept, isEmpty := withoutAcerWMIBlocks(string(contents))
 		for _, dir := range modprobeDirs[1:] {
-			empty = empty && !exists(filepath.Join(dir, filepath.Base(f)))
+			isEmpty = isEmpty && !exists(filepath.Join(dir, filepath.Base(path)))
 		}
 		if DryRun {
-			slog.Info("dry-run: skip unblocking acer_wmi", "path", f, "remove", empty)
+			slog.Info("dry-run: skip unblocking acer_wmi", "path", path, "remove", isEmpty)
 			continue
 		}
-		if empty {
-			err = os.Remove(rooted(f))
+		if isEmpty {
+			err = os.Remove(rooted(path))
 		} else {
-			err = os.WriteFile(rooted(f), []byte(kept), 0o644)
+			err = os.WriteFile(rooted(path), []byte(kept), 0o644)
 		}
 		if err != nil {
 			return err
 		}
-		slog.Info("setup: acer_wmi unblocked", "path", f, "removed", empty)
+		slog.Info("setup: acer_wmi unblocked", "path", path, "removed", isEmpty)
 	}
 	return nil
 }
 
-// withoutAcerWMIBlocks comments out the lines that block acer_wmi; empty
+// withoutAcerWMIBlocks comments out the lines that block acer_wmi; isEmpty
 // tells that the file then has no directive left.
-func withoutAcerWMIBlocks(conf string) (kept string, empty bool) {
+func withoutAcerWMIBlocks(conf string) (kept string, isEmpty bool) {
 	lines := strings.Split(conf, "\n")
 	for _, i := range acerWMIBlockLines(conf) {
 		lines[i] = "# Disabled by acerd (acerctl setup) so that acer_wmi loads: " + strings.TrimSpace(lines[i])
 	}
-	empty = true
-	for _, l := range lines {
-		if s := strings.TrimSpace(l); s != "" && !strings.HasPrefix(s, "#") {
-			empty = false
+	isEmpty = true
+	for _, line := range lines {
+		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			isEmpty = false
 		}
 	}
-	return strings.Join(lines, "\n"), empty
+	return strings.Join(lines, "\n"), isEmpty
 }
 
 // ---- modules and the signing key -------------------------------------------
@@ -341,21 +341,21 @@ func modulesItem() (SetupItem, bool) {
 		return SetupItem{ID: "modules", State: "manual", Detail: whyNotOnDisk()}, true
 	}
 	if sigRequired() {
-		switch ks := keyState(); ks {
+		switch state := keyState(); state {
 		case "notenrolled":
 			return SetupItem{ID: "signing_key", State: "needed"}, true
 		case "pending":
 			return SetupItem{ID: "signing_key", State: "reboot"}, true
 		case "nokey", "nomokutil":
-			return SetupItem{ID: "signing_key", State: "manual", Detail: ks}, true
+			return SetupItem{ID: "signing_key", State: "manual", Detail: state}, true
 		}
 	}
 	return SetupItem{ID: "modules", State: "manual", Detail: "notloaded"}, true
 }
 
 func hasAcerWMI() bool {
-	for _, g := range acerWMIGUIDs {
-		if len(glob("/sys/bus/wmi/devices/"+g+"*")) > 0 {
+	for _, guid := range acerWMIGUIDs {
+		if len(glob("/sys/bus/wmi/devices/"+guid+"*")) > 0 {
 			return true
 		}
 	}
@@ -379,7 +379,7 @@ func whyNotOnDisk() string {
 	if len(glob("/usr/src/acerctl-*/dkms.conf")) == 0 {
 		return "missing"
 	}
-	if rel, err := readStr("/proc/sys/kernel/osrelease"); err == nil && !exists(filepath.Join("/lib/modules", rel, "build")) {
+	if release, err := readStr("/proc/sys/kernel/osrelease"); err == nil && !exists(filepath.Join("/lib/modules", release, "build")) {
 		return "noheaders"
 	}
 	return "notbuilt"
@@ -387,11 +387,11 @@ func whyNotOnDisk() string {
 
 // sigRequired: the kernel only loads signed modules (Secure Boot lockdown).
 func sigRequired() bool {
-	if v, _ := readStr("/sys/module/module/parameters/sig_enforce"); v == "Y" {
+	if enforce, _ := readStr("/sys/module/module/parameters/sig_enforce"); enforce == "Y" {
 		return true
 	}
-	l, _ := readStr("/sys/kernel/security/lockdown")
-	return strings.Contains(l, "[integrity]") || strings.Contains(l, "[confidentiality]")
+	lockdown, _ := readStr("/sys/kernel/security/lockdown")
+	return strings.Contains(lockdown, "[integrity]") || strings.Contains(lockdown, "[confidentiality]")
 }
 
 // signingCert is the public key the modules are signed with: DKMS installs
@@ -406,15 +406,15 @@ func signingCert() string {
 	} else if out, err := exec.Command("modinfo", "-n", "acer_wmi_extras").Output(); err == nil && isDKMSPath(string(out)) {
 		certs = dkmsCerts
 	}
-	for _, c := range certs {
-		if exists(c) {
-			return c
+	for _, candidate := range certs {
+		if exists(candidate) {
+			return candidate
 		}
 	}
 	return ""
 }
 
-func isDKMSPath(p string) bool { return strings.Contains(p, "/updates/dkms/") }
+func isDKMSPath(path string) bool { return strings.Contains(path, "/updates/dkms/") }
 
 // keyState of the signing key in the firmware's MOK list: enrolled,
 // notenrolled, pending (enrollment requested, waiting for the next boot),
@@ -431,12 +431,12 @@ func keyState() string {
 		return "nomokutil"
 	}
 	out, err := exec.Command("mokutil", "--test-key", cert).CombinedOutput()
-	st := parseTestKey(string(out))
-	if st == "" {
+	state := parseTestKey(string(out))
+	if state == "" {
 		slog.Warn("setup: unexpected mokutil answer", "out", strings.TrimSpace(string(out)), "err", err)
 		return "notenrolled"
 	}
-	return st
+	return state
 }
 
 // parseTestKey reads mokutil --test-key; its exit status differs between
@@ -482,17 +482,17 @@ func enrollSigningKey() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("mokutil --generate-hash: %w", err)
 	}
-	f, err := os.CreateTemp("", "acerd-mok-*")
+	hashFile, err := os.CreateTemp("", "acerd-mok-*")
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(f.Name())
-	if _, err := f.Write(hash); err != nil {
-		f.Close()
+	defer os.Remove(hashFile.Name())
+	if _, err := hashFile.Write(hash); err != nil {
+		hashFile.Close()
 		return "", err
 	}
-	f.Close()
-	if out, err := exec.Command("mokutil", "--import", cert, "--hash-file", f.Name()).CombinedOutput(); err != nil {
+	hashFile.Close()
+	if out, err := exec.Command("mokutil", "--import", cert, "--hash-file", hashFile.Name()).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("mokutil --import: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return code, nil
@@ -503,11 +503,11 @@ func enrollSigningKey() (string, error) {
 // which no program can do, so short is fine (the screen accepts from one
 // character). Digits only, as that screen uses a US keyboard map.
 func oneTimeCode() (string, error) {
-	n, err := rand.Int(rand.Reader, big.NewInt(90))
+	offset, err := rand.Int(rand.Reader, big.NewInt(90))
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%d", 10+n.Int64()), nil
+	return fmt.Sprintf("%d", 10+offset.Int64()), nil
 }
 
 // ---- simulated -------------------------------------------------------------

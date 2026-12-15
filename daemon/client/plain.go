@@ -5,33 +5,33 @@ import "github.com/godbus/dbus/v5"
 // Plain unwraps D-Bus variants (and the nested maps the daemon uses) into
 // plain Go values, ready for JSON or simple type switches.
 func Plain(v interface{}) interface{} {
-	switch t := v.(type) {
+	switch typed := v.(type) {
 	case dbus.Variant:
-		return Plain(t.Value())
+		return Plain(typed.Value())
 	case map[string]dbus.Variant:
-		m := map[string]interface{}{}
-		for k, x := range t {
-			m[k] = Plain(x)
+		plain := map[string]interface{}{}
+		for key, item := range typed {
+			plain[key] = Plain(item)
 		}
-		return m
+		return plain
 	case map[string]map[string]dbus.Variant:
-		m := map[string]interface{}{}
-		for k, x := range t {
-			m[k] = Plain(x)
+		plain := map[string]interface{}{}
+		for key, item := range typed {
+			plain[key] = Plain(item)
 		}
-		return m
+		return plain
 	case map[string]map[string]interface{}:
-		return t
+		return typed
 	case map[string]interface{}:
-		m := map[string]interface{}{}
-		for k, x := range t {
-			m[k] = Plain(x)
+		plain := map[string]interface{}{}
+		for key, item := range typed {
+			plain[key] = Plain(item)
 		}
-		return m
+		return plain
 	case []map[string]dbus.Variant:
-		out := make([]interface{}, len(t))
-		for i, x := range t {
-			out[i] = Plain(x)
+		out := make([]interface{}, len(typed))
+		for i, item := range typed {
+			out[i] = Plain(item)
 		}
 		return out
 	}
@@ -40,9 +40,9 @@ func Plain(v interface{}) interface{} {
 
 // PlainMap is Plain for values known to be dictionaries; never nil.
 func PlainMap(v interface{}) map[string]interface{} {
-	m, _ := Plain(v).(map[string]interface{})
-	if m == nil {
-		m = map[string]interface{}{}
+	plain, _ := Plain(v).(map[string]interface{})
+	if plain == nil {
+		plain = map[string]interface{}{}
 	}
-	return m
+	return plain
 }

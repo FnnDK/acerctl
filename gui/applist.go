@@ -30,42 +30,42 @@ var appCache struct {
 
 // InstalledApps lists the desktop menu's applications, named in lang.
 func (a *App) InstalledApps(lang string) []apps.Entry {
-	o := apps.DefaultOptions(lang)
-	theme := a.setting(ifNamespace, "icon-theme")
+	scanOptions := apps.DefaultOptions(lang)
+	theme := a.readSetting(interfaceNamespace, "icon-theme")
 	if theme == "" {
 		theme = apps.ThemeName()
 	}
-	o.Icons = apps.NewIconTheme(theme, iconSize, o.DataDirs)
-	list := apps.Scan(o)
+	scanOptions.Icons = apps.NewIconTheme(theme, iconSize, scanOptions.DataDirs)
+	entries := apps.Scan(scanOptions)
 	appCache.Lock()
 	defer appCache.Unlock()
-	for i := range list {
-		list[i].Icon = iconURL(list[i].IconPath)
+	for i := range entries {
+		entries[i].Icon = registerIconURL(entries[i].IconPath)
 	}
-	appCache.lang, appCache.at, appCache.list = lang, time.Now(), list
-	return list
+	appCache.lang, appCache.at, appCache.list = lang, time.Now(), entries
+	return entries
 }
 
 // RunningApps lists the user's processes under the names App Sync sees,
 // with the menu entry each belongs to.
 func (a *App) RunningApps(lang string) []apps.Process {
 	appCache.Lock()
-	list, fresh := appCache.list, appCache.lang == lang && time.Since(appCache.at) < time.Minute
+	entries, isFresh := appCache.list, appCache.lang == lang && time.Since(appCache.at) < time.Minute
 	appCache.Unlock()
-	if !fresh {
-		list = a.InstalledApps(lang)
+	if !isFresh {
+		entries = a.InstalledApps(lang)
 	}
-	return apps.Processes("/proc", os.Getuid(), list)
+	return apps.Processes("/proc", os.Getuid(), entries)
 }
 
-// iconURL registers an icon file; appCache must be locked.
-func iconURL(path string) string {
+// registerIconURL registers an icon file; appCache must be locked.
+func registerIconURL(path string) string {
 	if path == "" {
 		return ""
 	}
-	h := fnv.New64a()
-	h.Write([]byte(path))
-	id := fmt.Sprintf("%016x", h.Sum64())
+	hasher := fnv.New64a()
+	hasher.Write([]byte(path))
+	id := fmt.Sprintf("%016x", hasher.Sum64())
 	if appCache.icons == nil {
 		appCache.icons = map[string]string{}
 	}
@@ -84,18 +84,18 @@ func appIconMiddleware(next http.Handler) http.Handler {
 		appCache.Lock()
 		path := appCache.icons[id]
 		appCache.Unlock()
-		typ := ""
+		imageType := ""
 		if path != "" {
-			typ = apps.ImageType(path)
+			imageType = apps.ImageType(path)
 		}
-		b, err := os.ReadFile(path)
-		if typ == "" || err != nil || len(b) > 4<<20 {
+		content, err := os.ReadFile(path)
+		if imageType == "" || err != nil || len(content) > 4<<20 {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", typ)
+		w.Header().Set("Content-Type", imageType)
 		w.Header().Set("Cache-Control", "max-age=3600")
-		_, _ = w.Write(b)
+		_, _ = w.Write(content)
 	})
 }
 

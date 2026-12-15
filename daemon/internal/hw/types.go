@@ -88,9 +88,9 @@ type BatteryControl interface {
 	HasChargeLimit() bool
 	HasCalibration() bool
 	ChargeLimit() (bool, error)
-	SetChargeLimit(on bool) error
+	SetChargeLimit(isOn bool) error
 	Calibrating() (bool, error)
-	SetCalibrating(on bool) error
+	SetCalibrating(isOn bool) error
 }
 
 // BatteryInfo is the generic power_supply view plus the acer_battery hwmon.
@@ -133,17 +133,17 @@ type Hardware struct {
 // Capabilities builds the System.Capabilities dictionary from what was
 // probed. Keys are only present when the backend exists.
 func (h *Hardware) Capabilities() map[string]interface{} {
-	caps := map[string]interface{}{}
+	capabilities := map[string]interface{}{}
 	if h.Profiles != nil {
-		caps["profiles"] = h.Profiles.Supported()
-		caps["profiles_from_firmware"] = h.Profiles.FromFirmware()
+		capabilities["profiles"] = h.Profiles.Supported()
+		capabilities["profiles_from_firmware"] = h.Profiles.FromFirmware()
 	}
 	if h.Fans != nil && h.Fans.Controllable() {
 		ranges := map[string]Range{}
 		for _, id := range h.Fans.IDs() {
 			ranges[id] = h.Fans.Range(id)
 		}
-		caps["fans"] = map[string]interface{}{
+		capabilities["fans"] = map[string]interface{}{
 			"ids":   h.Fans.IDs(),
 			"modes": []string{"auto", "max", "manual"},
 			"range": ranges,
@@ -151,43 +151,43 @@ func (h *Hardware) Capabilities() map[string]interface{} {
 		}
 	}
 	if h.Keyboard != nil {
-		rgb, zones := false, uint32(0)
+		isRGB, zones := false, uint32(0)
 		if h.Lights != nil {
-			for _, d := range h.Lights.Devices() {
-				if d.ID == "keyboard" {
-					rgb, zones = true, d.Zones
+			for _, device := range h.Lights.Devices() {
+				if device.ID == "keyboard" {
+					isRGB, zones = true, device.Zones
 				}
 			}
 		}
-		caps["kbd_backlight"] = map[string]interface{}{
+		capabilities["kbd_backlight"] = map[string]interface{}{
 			"timeouts": h.Keyboard.Timeouts(),
-			"rgb":      rgb,
+			"rgb":      isRGB,
 			"zones":    zones,
 		}
 	}
 	if h.Lights != nil {
-		caps["lighting"] = lightCaps(h.Lights.Devices())
+		capabilities["lighting"] = lightCaps(h.Lights.Devices())
 	}
 	if h.USB != nil {
-		caps["usb_charging"] = h.USB.Values()
+		capabilities["usb_charging"] = h.USB.Values()
 	}
 	if h.BatteryCtl != nil || (h.Battery != nil && h.Battery.HasSensors()) {
-		b := map[string]interface{}{
+		batteryCapabilities := map[string]interface{}{
 			"charge_limit": h.BatteryCtl != nil && h.BatteryCtl.HasChargeLimit(),
 			"calibration":  h.BatteryCtl != nil && h.BatteryCtl.HasCalibration(),
 			"sensors":      h.Battery != nil && h.Battery.HasSensors(),
 		}
-		caps["battery"] = b
+		capabilities["battery"] = batteryCapabilities
 	}
-	caps["gpu"] = map[string]interface{}{"nvml": h.GPU != nil, "oc": false}
-	caps["cpu_power_limit"] = false
-	caps["sense_key"] = h.SenseKey
+	capabilities["gpu"] = map[string]interface{}{"nvml": h.GPU != nil, "oc": false}
+	capabilities["cpu_power_limit"] = false
+	capabilities["sense_key"] = h.SenseKey
 	if product, ok := h.Model["product"].(string); ok {
-		if has, known := Numpad(product); known {
-			caps["numpad"] = has
+		if hasNumpad, isKnown := Numpad(product); isKnown {
+			capabilities["numpad"] = hasNumpad
 		}
 	}
-	return caps
+	return capabilities
 }
 
 // NoTemp is the Health.Temp value when there is no battery sensor.

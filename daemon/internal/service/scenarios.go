@@ -16,27 +16,27 @@ import (
 
 // ---- io.github.fnndk.Acerd1.Scenarios --------------------------------------
 
-type scenariosIface struct{ d *Daemon }
+type scenariosIface struct{ daemon *Daemon }
 
 func (s *scenariosIface) Apply(sender dbus.Sender, name string) *dbus.Error {
-	d := s.d
-	if err := d.authorize(sender, actionControl); err != nil {
+	daemon := s.daemon
+	if err := daemon.authorize(sender, actionControl); err != nil {
 		return err
 	}
-	sc, ok := d.sc.Get(name)
+	scenario, ok := daemon.scenarioStore.Get(name)
 	if !ok {
-		return errInvalid("no scenario named %q", name)
+		return newInvalidError("no scenario named %q", name)
 	}
-	if err := sc.Validate(d.limits()); err != nil { // the hardware may have changed
-		return errInvalid("%v", err)
+	if err := scenario.Validate(daemon.limits()); err != nil { // the hardware may have changed
+		return newInvalidError("%v", err)
 	}
-	d.syncMu.Lock()
-	defer d.syncMu.Unlock()
-	d.rememberRevert()
-	if err := d.applyScenario(sc, sc.Name); err != nil {
-		return errHardware(err)
+	daemon.syncMu.Lock()
+	defer daemon.syncMu.Unlock()
+	daemon.rememberRevert()
+	if err := daemon.applyScenario(scenario, scenario.Name); err != nil {
+		return newHardwareError(err)
 	}
-	slog.Info("scenario applied", "name", sc.Name)
+	slog.Info("scenario applied", "name", scenario.Name)
 	return nil
 }
 
@@ -46,14 +46,14 @@ func (s *scenariosIface) Apply(sender dbus.Sender, name string) *dbus.Error {
 // applied before this existed) only Active is cleared. With no active
 // scenario it does nothing.
 func (s *scenariosIface) Deactivate(sender dbus.Sender) *dbus.Error {
-	d := s.d
-	if err := d.authorize(sender, actionControl); err != nil {
+	daemon := s.daemon
+	if err := daemon.authorize(sender, actionControl); err != nil {
 		return err
 	}
-	d.syncMu.Lock()
-	defer d.syncMu.Unlock()
+	daemon.syncMu.Lock()
+	defer daemon.syncMu.Unlock()
 	var data state.Data
-	d.st.View(func(s state.Data) { data = s })
+	daemon.stateStore.View(func(stored state.Data) { data = stored })
 	if data.Scenario == "" {
 		return nil
 	}
@@ -63,133 +63,133 @@ func (s *scenariosIface) Deactivate(sender dbus.Sender) *dbus.Error {
 		// SyncApplied stays, so the app still running does not bring the
 		// scenario back; it is cleared when the app exits.
 		back = data.SyncRevert
-		d.st.Update(func(s *state.Data) { s.SyncRevert = nil })
+		daemon.stateStore.Update(func(stored *state.Data) { stored.SyncRevert = nil })
 	case data.ManualRevert != nil:
 		back = data.ManualRevert
 	}
 	if back == nil {
-		d.setActive("")
-		d.st.Update(func(s *state.Data) { s.ManualRevert = nil })
+		daemon.setActive("")
+		daemon.stateStore.Update(func(stored *state.Data) { stored.ManualRevert = nil })
 		slog.Info("scenario deactivated; nothing saved to go back to", "name", data.Scenario)
 		return nil
 	}
-	err := d.applyScenario(*back, back.Name)
+	err := daemon.applyScenario(*back, back.Name)
 	if back.Name == "" {
-		d.st.Update(func(s *state.Data) { s.ManualRevert = nil })
+		daemon.stateStore.Update(func(stored *state.Data) { stored.ManualRevert = nil })
 	}
 	slog.Info("scenario deactivated", "name", data.Scenario, "back_to", back.Name)
 	if err != nil {
-		return errHardware(err)
+		return newHardwareError(err)
 	}
 	return nil
 }
 
-func (s *scenariosIface) Save(sender dbus.Sender, v map[string]dbus.Variant) *dbus.Error {
-	d := s.d
-	if err := d.authorize(sender, actionControl); err != nil {
+func (s *scenariosIface) Save(sender dbus.Sender, fields map[string]dbus.Variant) *dbus.Error {
+	daemon := s.daemon
+	if err := daemon.authorize(sender, actionControl); err != nil {
 		return err
 	}
-	sc, err := scenarioFromVariant(v)
+	scenario, err := parseScenarioVariant(fields)
 	if err != nil {
-		return errInvalid("%v", err)
+		return newInvalidError("%v", err)
 	}
-	if err := sc.Validate(d.limits()); err != nil {
-		return errInvalid("%v", err)
+	if err := scenario.Validate(daemon.limits()); err != nil {
+		return newInvalidError("%v", err)
 	}
-	if err := d.sc.Put(sc); err != nil {
-		return errHardware(err)
+	if err := daemon.scenarioStore.Put(scenario); err != nil {
+		return newHardwareError(err)
 	}
-	d.scenariosChanged()
+	daemon.publishScenarioList()
 	return nil
 }
 
 func (s *scenariosIface) Delete(sender dbus.Sender, name string) *dbus.Error {
-	d := s.d
-	if err := d.authorize(sender, actionControl); err != nil {
+	daemon := s.daemon
+	if err := daemon.authorize(sender, actionControl); err != nil {
 		return err
 	}
-	found, err := d.sc.Delete(name)
+	wasFound, err := daemon.scenarioStore.Delete(name)
 	if err != nil {
-		return errHardware(err)
+		return newHardwareError(err)
 	}
-	if !found {
-		return errInvalid("no scenario named %q", name)
+	if !wasFound {
+		return newInvalidError("no scenario named %q", name)
 	}
 	var active string
-	d.st.View(func(s state.Data) { active = s.Scenario })
+	daemon.stateStore.View(func(data state.Data) { active = data.Scenario })
 	if active == name {
-		d.setActive("")
-		d.st.Update(func(s *state.Data) { s.ManualRevert = nil })
+		daemon.setActive("")
+		daemon.stateStore.Update(func(data *state.Data) { data.ManualRevert = nil })
 	}
-	d.scenariosChanged()
+	daemon.publishScenarioList()
 	return nil
 }
 
-func (s *scenariosIface) SetAppSync(sender dbus.Sender, enabled bool) *dbus.Error {
-	d := s.d
-	if err := d.authorize(sender, actionControl); err != nil {
+func (s *scenariosIface) SetAppSync(sender dbus.Sender, isEnabled bool) *dbus.Error {
+	daemon := s.daemon
+	if err := daemon.authorize(sender, actionControl); err != nil {
 		return err
 	}
-	if err := d.setAppSync(enabled); err != nil {
-		return errHardware(err)
+	if err := daemon.setAppSync(isEnabled); err != nil {
+		return newHardwareError(err)
 	}
-	d.st.Update(func(s *state.Data) { s.AppSync = enabled })
+	daemon.stateStore.Update(func(data *state.Data) { data.AppSync = isEnabled })
 	return nil
 }
 
 // ---- applying --------------------------------------------------------------
 
 func (d *Daemon) limits() scenarios.Limits {
-	l := scenarios.Limits{FanRange: func(string) (uint32, uint32) { return 0, 0 }}
+	limits := scenarios.Limits{FanRange: func(string) (uint32, uint32) { return 0, 0 }}
 	if d.hw.Profiles != nil {
-		l.Profiles = d.hw.Profiles.Supported()
+		limits.Profiles = d.hw.Profiles.Supported()
 	}
 	if d.hw.Fans != nil && d.hw.Fans.Controllable() {
-		l.FanIDs = d.hw.Fans.IDs()
-		l.FanRange = func(id string) (uint32, uint32) { r := d.hw.Fans.Range(id); return r.Min, r.Max }
+		limits.FanIDs = d.hw.Fans.IDs()
+		limits.FanRange = func(id string) (uint32, uint32) { fanRange := d.hw.Fans.Range(id); return fanRange.Min, fanRange.Max }
 	}
 	if d.hw.Keyboard != nil {
-		l.KbdTimeouts = d.hw.Keyboard.Timeouts()
+		limits.KbdTimeouts = d.hw.Keyboard.Timeouts()
 	}
-	return l
+	return limits
 }
 
 // applyScenario writes the scenario into the remembered state (so source
 // changes, resume and boot follow it), applies it and marks active as the
 // active scenario. The caller holds syncMu.
-func (d *Daemon) applyScenario(sc scenarios.Scenario, active string) error {
-	d.st.Update(func(s *state.Data) {
-		if sc.ModeAC != "" {
-			s.ModeAC = sc.ModeAC
+func (d *Daemon) applyScenario(scenario scenarios.Scenario, active string) error {
+	d.stateStore.Update(func(data *state.Data) {
+		if scenario.ModeAC != "" {
+			data.ModeAC = scenario.ModeAC
 		}
-		if sc.ModeBattery != "" {
-			s.ModeBattery = sc.ModeBattery
+		if scenario.ModeBattery != "" {
+			data.ModeBattery = scenario.ModeBattery
 		}
-		for id, f := range sc.Fans {
-			if s.Fans == nil {
-				s.Fans = map[string]state.Fan{}
+		for id, fan := range scenario.Fans {
+			if data.Fans == nil {
+				data.Fans = map[string]state.Fan{}
 			}
-			s.Fans[id] = state.Fan{Mode: f.Mode, Speed: f.Speed}
+			data.Fans[id] = state.Fan{Mode: fan.Mode, Speed: fan.Speed}
 		}
 	})
 	var errs []error
-	if d.hw.Profiles != nil && (sc.ModeAC != "" || sc.ModeBattery != "") {
+	if d.hw.Profiles != nil && (scenario.ModeAC != "" || scenario.ModeBattery != "") {
 		d.mu.Lock()
-		allowed, cur, source := d.allowed, d.current, d.power.Source
+		allowed, current, source := d.allowed, d.current, d.power.Source
 		d.mu.Unlock()
-		if target := rules.Fallback(allowed, d.st.ModeFor(source)); target != "" && target != cur {
+		if target := rules.Fallback(allowed, d.stateStore.ModeFor(source)); target != "" && target != current {
 			if err := d.applyMode(target, false); err != nil {
 				errs = append(errs, fmt.Errorf("profile %s: %w", target, err))
 			}
 		}
 	}
-	if len(sc.Fans) > 0 && d.hw.Fans != nil && d.hw.Fans.Controllable() {
-		for id, f := range sc.Fans {
+	if len(scenario.Fans) > 0 && d.hw.Fans != nil && d.hw.Fans.Controllable() {
+		for id, fan := range scenario.Fans {
 			var err error
-			if f.Mode == "manual" {
-				err = d.hw.Fans.SetSpeed(id, f.Speed)
+			if fan.Mode == "manual" {
+				err = d.hw.Fans.SetSpeed(id, fan.Speed)
 			} else {
-				err = d.hw.Fans.SetMode(id, f.Mode)
+				err = d.hw.Fans.SetMode(id, fan.Mode)
 			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("fan %s: %w", id, err))
@@ -197,9 +197,9 @@ func (d *Daemon) applyScenario(sc scenarios.Scenario, active string) error {
 		}
 		d.refreshFans(true)
 	}
-	if sc.KbdTimeout != nil && d.hw.Keyboard != nil {
-		if cur, err := d.hw.Keyboard.Timeout(); err != nil || cur != *sc.KbdTimeout {
-			if err := d.hw.Keyboard.SetTimeout(*sc.KbdTimeout); err != nil {
+	if scenario.KbdTimeout != nil && d.hw.Keyboard != nil {
+		if current, err := d.hw.Keyboard.Timeout(); err != nil || current != *scenario.KbdTimeout {
+			if err := d.hw.Keyboard.SetTimeout(*scenario.KbdTimeout); err != nil {
 				errs = append(errs, fmt.Errorf("keyboard timeout: %w", err))
 			}
 		}
@@ -212,7 +212,7 @@ func (d *Daemon) applyScenario(sc scenarios.Scenario, active string) error {
 // setActive marks the active scenario, as applied by hand: App Sync sets
 // ActiveApp after it.
 func (d *Daemon) setActive(name string) {
-	d.st.Update(func(s *state.Data) { s.Scenario = name })
+	d.stateStore.Update(func(data *state.Data) { data.Scenario = name })
 	d.setProp(ifScenarios, "Active", name)
 	d.setProp(ifScenarios, "ActiveApp", "")
 }
@@ -222,11 +222,11 @@ func (d *Daemon) setActive(name string) {
 // before it is no longer something to go back to.
 func (d *Daemon) leaveScenario() {
 	var active string
-	d.st.View(func(s state.Data) { active = s.Scenario })
+	d.stateStore.View(func(data state.Data) { active = data.Scenario })
 	if active != "" {
 		slog.Info("scenario left by a manual change", "name", active)
 		d.setActive("")
-		d.st.Update(func(s *state.Data) { s.ManualRevert = nil })
+		d.stateStore.Update(func(data *state.Data) { data.ManualRevert = nil })
 	}
 }
 
@@ -236,60 +236,60 @@ func (d *Daemon) leaveScenario() {
 // setting from before the first. The caller holds syncMu.
 func (d *Daemon) rememberRevert() {
 	var data state.Data
-	d.st.View(func(s state.Data) { data = s })
+	d.stateStore.View(func(stored state.Data) { data = stored })
 	if data.Scenario != "" && data.ManualRevert != nil {
 		return
 	}
-	snap := d.snapshot()
-	snap.Name = ""
+	previous := d.snapshot()
+	previous.Name = ""
 	if data.Scenario != "" && data.Scenario == data.SyncApplied && data.SyncRevert != nil {
-		snap = *data.SyncRevert
+		previous = *data.SyncRevert
 	}
-	d.st.Update(func(s *state.Data) { s.ManualRevert = &snap })
+	d.stateStore.Update(func(stored *state.Data) { stored.ManualRevert = &previous })
 }
 
 // snapshot is the current setting as an unnamed scenario, named after the
 // active scenario so that going back restores Active too.
 func (d *Daemon) snapshot() scenarios.Scenario {
 	var data state.Data
-	d.st.View(func(s state.Data) { data = s })
+	d.stateStore.View(func(stored state.Data) { data = stored })
 	d.mu.Lock()
-	cur, source := d.current, d.power.Source
+	current, source := d.current, d.power.Source
 	d.mu.Unlock()
-	sc := scenarios.Scenario{Name: data.Scenario, ModeAC: data.ModeAC, ModeBattery: data.ModeBattery}
-	if source == "battery" && sc.ModeBattery == "" {
-		sc.ModeBattery = cur
-	} else if source != "battery" && sc.ModeAC == "" {
-		sc.ModeAC = cur
+	scenario := scenarios.Scenario{Name: data.Scenario, ModeAC: data.ModeAC, ModeBattery: data.ModeBattery}
+	if source == "battery" && scenario.ModeBattery == "" {
+		scenario.ModeBattery = current
+	} else if source != "battery" && scenario.ModeAC == "" {
+		scenario.ModeAC = current
 	}
 	if d.hw.Fans != nil && d.hw.Fans.Controllable() {
-		if st, err := d.hw.Fans.State(); err == nil {
-			sc.Fans = map[string]scenarios.Fan{}
-			for id, f := range st {
-				sc.Fans[id] = scenarios.Fan{Mode: f.Mode, Speed: f.Speed}
+		if fanStates, err := d.hw.Fans.State(); err == nil {
+			scenario.Fans = map[string]scenarios.Fan{}
+			for id, fan := range fanStates {
+				scenario.Fans[id] = scenarios.Fan{Mode: fan.Mode, Speed: fan.Speed}
 			}
 		}
 	}
 	if d.hw.Keyboard != nil {
-		if t, err := d.hw.Keyboard.Timeout(); err == nil {
-			sc.KbdTimeout = &t
+		if timeout, err := d.hw.Keyboard.Timeout(); err == nil {
+			scenario.KbdTimeout = &timeout
 		}
 	}
-	return sc
+	return scenario
 }
 
 // ---- App Sync --------------------------------------------------------------
 
 // setAppSync starts or stops the process watcher.
-func (d *Daemon) setAppSync(on bool) error {
+func (d *Daemon) setAppSync(isOn bool) error {
 	d.syncMu.Lock()
-	if on == (d.syncStop != nil) {
+	if isOn == (d.syncStop != nil) {
 		d.syncMu.Unlock()
 		return nil
 	}
-	if on {
+	if isOn {
 		ctx, cancel := context.WithCancel(d.ctx)
-		d.syncWatch = appsync.New(d.sc.ForApp, d.onAppSync)
+		d.syncWatch = appsync.New(d.scenarioStore.ForApp, d.onAppSync)
 		if err := d.syncWatch.Start(ctx); err != nil {
 			cancel()
 			d.syncWatch = nil
@@ -324,43 +324,43 @@ func (d *Daemon) onAppSync(name, app string) {
 		return
 	}
 	var data state.Data
-	d.st.View(func(s state.Data) { data = s })
+	d.stateStore.View(func(stored state.Data) { data = stored })
 	if name == data.SyncApplied { // another app of the same scenario is now the newest
 		if data.Scenario == name {
 			d.setProp(ifScenarios, "ActiveApp", app)
 		}
 		return // or the user took over (a manual change, Deactivate): leave it
 	}
-	sc, ok := d.sc.Get(name)
+	scenario, ok := d.scenarioStore.Get(name)
 	if !ok {
 		return
 	}
-	if err := sc.Validate(d.limits()); err != nil {
+	if err := scenario.Validate(d.limits()); err != nil {
 		slog.Warn("app sync: scenario no longer valid", "name", name, "err", err)
 		return
 	}
 	var revert *scenarios.Scenario
-	d.st.View(func(s state.Data) { revert = s.SyncRevert })
+	d.stateStore.View(func(stored state.Data) { revert = stored.SyncRevert })
 	if revert == nil {
-		snap := d.snapshot()
-		d.st.Update(func(s *state.Data) { s.SyncRevert = &snap })
+		previous := d.snapshot()
+		d.stateStore.Update(func(stored *state.Data) { stored.SyncRevert = &previous })
 	}
-	if err := d.applyScenario(sc, sc.Name); err != nil {
+	if err := d.applyScenario(scenario, scenario.Name); err != nil {
 		slog.Error("app sync: apply failed", "name", name, "err", err)
 	}
-	d.st.Update(func(s *state.Data) { s.SyncApplied = sc.Name })
+	d.stateStore.Update(func(stored *state.Data) { stored.SyncApplied = scenario.Name })
 	d.setProp(ifScenarios, "ActiveApp", app)
-	slog.Info("app sync: scenario applied", "name", sc.Name, "app", app)
+	slog.Info("app sync: scenario applied", "name", scenario.Name, "app", app)
 }
 
 // revertAppSync goes back to what ran before App Sync stepped in, unless the
 // user changed something meanwhile. The caller holds syncMu.
 func (d *Daemon) revertAppSync() {
 	var data state.Data
-	d.st.View(func(s state.Data) { data = s })
+	d.stateStore.View(func(stored state.Data) { data = stored })
 	if data.SyncRevert == nil { // nothing held, or deactivated by hand
 		if data.SyncApplied != "" {
-			d.st.Update(func(s *state.Data) { s.SyncApplied = "" })
+			d.stateStore.Update(func(stored *state.Data) { stored.SyncApplied = "" })
 		}
 		return
 	}
@@ -372,10 +372,10 @@ func (d *Daemon) revertAppSync() {
 	} else {
 		slog.Info("app sync: settings changed by hand meanwhile; not reverting")
 	}
-	d.st.Update(func(s *state.Data) { s.SyncRevert, s.SyncApplied = nil, "" })
+	d.stateStore.Update(func(stored *state.Data) { stored.SyncRevert, stored.SyncApplied = nil, "" })
 }
 
-func (d *Daemon) scenariosChanged() {
+func (d *Daemon) publishScenarioList() {
 	d.setProp(ifScenarios, "List", d.scenarioList())
 	d.syncMu.Lock()
 	if d.syncWatch != nil {
@@ -388,121 +388,121 @@ func (d *Daemon) scenariosChanged() {
 
 func (d *Daemon) scenarioList() []map[string]dbus.Variant {
 	out := []map[string]dbus.Variant{}
-	for _, sc := range d.sc.List() {
-		out = append(out, scenarioToVariant(sc))
+	for _, scenario := range d.scenarioStore.List() {
+		out = append(out, toScenarioVariant(scenario))
 	}
 	return out
 }
 
-func scenarioToVariant(sc scenarios.Scenario) map[string]dbus.Variant {
-	m := map[string]dbus.Variant{"name": dbus.MakeVariant(sc.Name)}
-	if sc.ModeAC != "" {
-		m["mode_ac"] = dbus.MakeVariant(sc.ModeAC)
+func toScenarioVariant(scenario scenarios.Scenario) map[string]dbus.Variant {
+	fields := map[string]dbus.Variant{"name": dbus.MakeVariant(scenario.Name)}
+	if scenario.ModeAC != "" {
+		fields["mode_ac"] = dbus.MakeVariant(scenario.ModeAC)
 	}
-	if sc.ModeBattery != "" {
-		m["mode_battery"] = dbus.MakeVariant(sc.ModeBattery)
+	if scenario.ModeBattery != "" {
+		fields["mode_battery"] = dbus.MakeVariant(scenario.ModeBattery)
 	}
-	if len(sc.Fans) > 0 {
+	if len(scenario.Fans) > 0 {
 		fans := map[string]map[string]dbus.Variant{}
-		for id, f := range sc.Fans {
-			fm := map[string]dbus.Variant{"mode": dbus.MakeVariant(f.Mode)}
-			if f.Mode == "manual" {
-				fm["speed"] = dbus.MakeVariant(f.Speed)
+		for id, fan := range scenario.Fans {
+			fanFields := map[string]dbus.Variant{"mode": dbus.MakeVariant(fan.Mode)}
+			if fan.Mode == "manual" {
+				fanFields["speed"] = dbus.MakeVariant(fan.Speed)
 			}
-			fans[id] = fm
+			fans[id] = fanFields
 		}
-		m["fans"] = dbus.MakeVariant(fans)
+		fields["fans"] = dbus.MakeVariant(fans)
 	}
-	if sc.KbdTimeout != nil {
-		m["kbd_timeout_s"] = dbus.MakeVariant(*sc.KbdTimeout)
+	if scenario.KbdTimeout != nil {
+		fields["kbd_timeout_s"] = dbus.MakeVariant(*scenario.KbdTimeout)
 	}
-	m["apps"] = dbus.MakeVariant(append([]string{}, sc.Apps...))
-	return m
+	fields["apps"] = dbus.MakeVariant(append([]string{}, scenario.Apps...))
+	return fields
 }
 
-func scenarioFromVariant(m map[string]dbus.Variant) (scenarios.Scenario, error) {
-	var sc scenarios.Scenario
-	for k, v := range m {
+func parseScenarioVariant(fields map[string]dbus.Variant) (scenarios.Scenario, error) {
+	var scenario scenarios.Scenario
+	for key, value := range fields {
 		var ok bool
-		switch k {
+		switch key {
 		case "name":
-			sc.Name, ok = v.Value().(string)
+			scenario.Name, ok = value.Value().(string)
 		case "mode_ac":
-			sc.ModeAC, ok = v.Value().(string)
+			scenario.ModeAC, ok = value.Value().(string)
 		case "mode_battery":
-			sc.ModeBattery, ok = v.Value().(string)
+			scenario.ModeBattery, ok = value.Value().(string)
 		case "kbd_timeout_s":
-			var t uint32
-			if t, ok = toUint32(v.Value()); ok {
-				sc.KbdTimeout = &t
+			var seconds uint32
+			if seconds, ok = toUint32(value.Value()); ok {
+				scenario.KbdTimeout = &seconds
 			}
 		case "apps":
-			sc.Apps, ok = v.Value().([]string)
+			scenario.Apps, ok = value.Value().([]string)
 		case "fans":
-			sc.Fans, ok = fansFromVariant(v.Value())
+			scenario.Fans, ok = parseFansVariant(value.Value())
 		default:
-			return sc, fmt.Errorf("unknown key %q", k)
+			return scenario, fmt.Errorf("unknown key %q", key)
 		}
 		if !ok {
-			return sc, fmt.Errorf("key %q has the wrong type %s", k, v.Signature())
+			return scenario, fmt.Errorf("key %q has the wrong type %s", key, value.Signature())
 		}
 	}
-	return sc, nil
+	return scenario, nil
 }
 
-// fansFromVariant accepts a{sa{sv}} and also a{sv} holding a{sv} values.
-func fansFromVariant(v interface{}) (map[string]scenarios.Fan, bool) {
+// parseFansVariant accepts a{sa{sv}} and also a{sv} holding a{sv} values.
+func parseFansVariant(value interface{}) (map[string]scenarios.Fan, bool) {
 	raw := map[string]map[string]dbus.Variant{}
-	switch t := v.(type) {
+	switch typed := value.(type) {
 	case map[string]map[string]dbus.Variant:
-		raw = t
+		raw = typed
 	case map[string]dbus.Variant:
-		for id, inner := range t {
-			m, ok := inner.Value().(map[string]dbus.Variant)
+		for id, inner := range typed {
+			fanFields, ok := inner.Value().(map[string]dbus.Variant)
 			if !ok {
 				return nil, false
 			}
-			raw[id] = m
+			raw[id] = fanFields
 		}
 	default:
 		return nil, false
 	}
 	out := map[string]scenarios.Fan{}
-	for id, m := range raw {
-		var f scenarios.Fan
-		for k, v := range m {
+	for id, fanFields := range raw {
+		var fan scenarios.Fan
+		for key, field := range fanFields {
 			var ok bool
-			switch k {
+			switch key {
 			case "mode":
-				f.Mode, ok = v.Value().(string)
+				fan.Mode, ok = field.Value().(string)
 			case "speed":
-				f.Speed, ok = toUint32(v.Value())
+				fan.Speed, ok = toUint32(field.Value())
 			}
 			if !ok {
 				return nil, false
 			}
 		}
-		out[id] = f
+		out[id] = fan
 	}
 	return out, true
 }
 
-func toUint32(v interface{}) (uint32, bool) {
-	switch n := v.(type) {
+func toUint32(value interface{}) (uint32, bool) {
+	switch number := value.(type) {
 	case uint32:
-		return n, true
+		return number, true
 	case int32:
-		return uint32(n), n >= 0
+		return uint32(number), number >= 0
 	case uint16:
-		return uint32(n), true
+		return uint32(number), true
 	case int16:
-		return uint32(n), n >= 0
+		return uint32(number), number >= 0
 	case byte:
-		return uint32(n), true
+		return uint32(number), true
 	case uint64:
-		return uint32(n), n <= 1<<32-1
+		return uint32(number), number <= 1<<32-1
 	case int64:
-		return uint32(n), n >= 0 && n <= 1<<32-1
+		return uint32(number), number >= 0 && number <= 1<<32-1
 	}
 	return 0, false
 }
@@ -510,15 +510,15 @@ func toUint32(v interface{}) (uint32, bool) {
 // startAppSync resumes App Sync at start-up when it was on; when it was off
 // but a revert is pending (the daemon died mid-game), it reverts now.
 func (d *Daemon) startAppSync() {
-	var on, pending bool
-	d.st.View(func(s state.Data) { on, pending = s.AppSync, s.SyncRevert != nil })
-	if on {
+	var isOn, isPending bool
+	d.stateStore.View(func(data state.Data) { isOn, isPending = data.AppSync, data.SyncRevert != nil })
+	if isOn {
 		if err := d.setAppSync(true); err != nil {
 			slog.Warn("app sync: cannot start", "err", err)
 		}
 		return
 	}
-	if pending {
+	if isPending {
 		d.syncMu.Lock()
 		d.revertAppSync()
 		d.syncMu.Unlock()
