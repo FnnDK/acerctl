@@ -114,7 +114,7 @@ Detection at probe: `kbd timeout: yes, usb charging: yes, profiles: yes (mask 0x
 
 ## 11. Predator lighting (public sources; not verified here)
 
-No Predator has been tested by this project. The simulated Predators (`acerd --simulate PHN16-72` or `PH16-71`) reproduce what these public projects report:
+No Predator has been tested by this project. The simulated Predators (`acerd --simulate PHN16-72`, `PH16-71` or `PH16-72`) reproduce what these public projects report (the PH16-72 is a mock with both a light bar and a logo, as its product photos show):
 
 - [cleyton1986/predator-sense](https://github.com/cleyton1986/predator-sense) (GPL-3.0), `PH16-71-FINDINGS.md`, measured on a **Predator PH16-71** (sections cited as PS §n);
 - [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense) `four_zone_mode` / `per_zone_mode`, and [nekro-sense](https://github.com/fredac100/nekro-sense) (GPL-3.0, its fork for the **PHN16-72**: 4-zone keyboard and RGB logo).

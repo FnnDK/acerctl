@@ -237,7 +237,7 @@ textarea { resize: vertical; min-height: 70px; font-family: var(--mono); font-si
 [data-fx=neon], [data-fx=wave] { animation: fx-hue var(--fx-dur, 3s) linear infinite; }
 @keyframes fx-breathe { 50% { opacity: .3; } }
 @keyframes fx-hue { to { filter: hue-rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { [data-fx], [data-fx] .keys { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { [data-fx], [data-fx] * { animation: none !important; } }
 
 .toasts { position: fixed; right: calc(var(--win-margin) + 18px); bottom: calc(var(--win-margin) + 18px); display: grid; gap: 8px; z-index: 60; width: min(380px, 90vw); }
 .toast { background: var(--surface-3); border: 1px solid var(--border); border-left: 3px solid var(--info); border-radius: 10px; padding: 10px 14px; box-shadow: 0 8px 30px rgba(0,0,0,.4); animation: slide .2s ease; }
@@ -312,6 +312,13 @@ textarea { resize: vertical; min-height: 70px; font-family: var(--mono); font-si
 
 /* ---------- lighting ---------- */
 .light-slider { flex: 0 1 320px; }
+/* each drawing over the settings of the devices it shows: the keyboard's in one card, the others in a card each */
+.light-group + .light-group { margin-top: 28px; }
+.light-art { margin: 4px 0 18px; }
+.light-card + .light-card { margin-top: 16px; }
+.light-section { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); }
+.light-card > .light-section:first-child,
+.light-card > .hidden:first-child + [data-devs] > .light-section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .colors { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
 .colors .color { display: grid; justify-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .colors input[type=color] { width: 44px; height: 30px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); cursor: pointer; }
