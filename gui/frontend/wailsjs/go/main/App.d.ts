@@ -9,6 +9,8 @@ export function ApplySetup(arg1:Array<string>):Promise<string>;
 
 export function ApplyUpdate():Promise<void>;
 
+export function ApplyUpdateVersion(arg1:string):Promise<void>;
+
 export function Autostart():Promise<boolean>;
 
 export function CheckUpdate():Promise<void>;
@@ -76,3 +78,5 @@ export function Titlebar():Promise<main.Titlebar>;
 export function ToggleMaximise():Promise<void>;
 
 export function TrayShown():Promise<boolean>;
+
+export function UpdateReleases():Promise<Array<Record<string, any>>>;

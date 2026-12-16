@@ -158,3 +158,37 @@ func TestUpdateResume(t *testing.T) {
 		}
 	})
 }
+
+func TestUpdateOtherVersions(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/tags/v0.1.9":
+			fmt.Fprint(w, `{"tag_name":"v0.1.9","assets":[{"name":"SHA256SUMS"}]}`)
+		case "/":
+			fmt.Fprint(w, `[{"tag_name":"v0.1.11","prerelease":true,"published_at":"2026-12-02T10:00:00Z","assets":[{"name":"SHA256SUMS"},{"name":"SHA256SUMS.sig"}]},
+				{"tag_name":"v0.1.10","assets":[]}]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	daemon, _ := newUpdateDaemon(t, update.Install{Manager: update.DNF, Packages: []string{"acerctl"}}, false)
+	daemon.initUpdate()
+	daemon.updater.client.API = server.URL
+	iface := &updateIface{daemon}
+
+	releases, dbusErr := iface.Releases()
+	if dbusErr != nil || len(releases) != 2 || releases[0]["Version"].Value() != "0.1.11" ||
+		releases[0]["Prerelease"].Value() != true || releases[1]["Signed"].Value() != false {
+		t.Fatalf("releases: %v, %v", releases, dbusErr)
+	}
+	// refused before polkit: the installed version, an unsigned one, one GitHub lacks
+	for version, want := range map[string]string{"0.1.10": "already installed", "0.1.9": "no signed SHA256SUMS", "0.1.8": "404"} {
+		if dbusErr := iface.ApplyVersion("", version); dbusErr == nil || !strings.Contains(fmt.Sprint(dbusErr.Body...), want) {
+			t.Errorf("ApplyVersion(%s): %v, want %q", version, dbusErr, want)
+		}
+	}
+	if values := daemon.updateValues(); values["State"] != updateIdle || values["Target"] != "" {
+		t.Fatalf("a refused install changed the state: %v", values)
+	}
+}

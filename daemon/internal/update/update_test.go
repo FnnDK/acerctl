@@ -79,6 +79,26 @@ func TestParseRelease(t *testing.T) {
 	}
 }
 
+func TestParseReleases(t *testing.T) {
+	releases, err := parseReleases([]byte(`[
+		{"tag_name":"v0.2.1","draft":true,"assets":[]},
+		{"tag_name":"v0.2.0","prerelease":true,"published_at":"2026-12-16T12:56:19Z","body":"## New\r\n\r\n- one","assets":[{"name":"SHA256SUMS"},{"name":"SHA256SUMS.sig"}]},
+		{"tag_name":"nightly","assets":[]},
+		{"tag_name":"v0.1.10","html_url":"https://github.com/FnnDK/acerctl/releases/tag/v0.1.10","assets":[{"name":"SHA256SUMS"}]}]`))
+	if err != nil || len(releases) != 2 {
+		t.Fatalf("got %+v, %v", releases, err)
+	}
+	if newest := releases[0]; newest.Version != "0.2.0" || !newest.Prerelease || !newest.Signed || newest.Published != "2026-12-16T12:56:19Z" || newest.Notes != "## New\n\n- one" {
+		t.Fatalf("pre-release: %+v", newest)
+	}
+	if oldest := releases[1]; oldest.Version != "0.1.10" || oldest.Prerelease || oldest.Signed {
+		t.Fatalf("unsigned release: %+v", oldest)
+	}
+	if _, err := parseReleases([]byte(`{"message":"API rate limit exceeded"}`)); err == nil {
+		t.Fatal("an error object read as a list")
+	}
+}
+
 func TestParseSums(t *testing.T) {
 	hash := strings.Repeat("ab", 32)
 	hashesByName, err := ParseSums([]byte(hash + "  a.rpm\n" + hash + " *b_1_all.deb\n"))
@@ -127,15 +147,27 @@ func TestFiles(t *testing.T) {
 
 func TestCommand(t *testing.T) {
 	install := Install{Manager: RPMOSTree, Packages: []string{"acerctl", "akmod-acerctl"}}
-	got := Command(install, []string{"/d/a.rpm", "/d/b.rpm"})
 	want := []string{"rpm-ostree", "install", "--idempotent", "--uninstall=acerctl", "--uninstall=akmod-acerctl", "/d/a.rpm", "/d/b.rpm"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("rpm-ostree: %v", got)
+	for _, isDowngrade := range []bool{false, true} {
+		if got := Command(install, []string{"/d/a.rpm", "/d/b.rpm"}, isDowngrade); !reflect.DeepEqual(got, want) {
+			t.Fatalf("rpm-ostree (downgrade %v): %v", isDowngrade, got)
+		}
 	}
-	if got := Command(Install{Manager: APT}, []string{"/d/a.deb"}); !reflect.DeepEqual(got, []string{"apt-get", "install", "-y", "/d/a.deb"}) {
-		t.Fatalf("apt: %v", got)
+	for _, testCase := range []struct {
+		manager     string
+		isDowngrade bool
+		want        []string
+	}{
+		{APT, false, []string{"apt-get", "install", "-y", "/d/a"}},
+		{APT, true, []string{"apt-get", "install", "-y", "--allow-downgrades", "/d/a"}},
+		{DNF, false, []string{"dnf", "install", "-y", "/d/a"}},
+		{DNF, true, []string{"dnf", "downgrade", "-y", "/d/a"}},
+	} {
+		if got := Command(Install{Manager: testCase.manager}, []string{"/d/a"}, testCase.isDowngrade); !reflect.DeepEqual(got, testCase.want) {
+			t.Fatalf("%s (downgrade %v): %v", testCase.manager, testCase.isDowngrade, got)
+		}
 	}
-	if Command(Install{}, nil) != nil {
+	if Command(Install{}, nil, false) != nil {
 		t.Fatal("a command without a manager")
 	}
 }
@@ -183,6 +215,16 @@ func startReleaseServer(t *testing.T, key ed25519.PrivateKey, files map[string][
 		}
 		fmt.Fprint(w, `{"tag_name":"v0.1.11","assets":[{"name":"SHA256SUMS"},{"name":"SHA256SUMS.sig"}]}`)
 	})
+	mux.HandleFunc("/tags/v0.1.11", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"tag_name":"v0.1.11","prerelease":true,"assets":[{"name":"SHA256SUMS"},{"name":"SHA256SUMS.sig"}]}`)
+	})
+	mux.HandleFunc("/{$}", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("per_page") != "10" {
+			http.Error(w, "per_page", http.StatusBadRequest)
+			return
+		}
+		fmt.Fprint(w, `[{"tag_name":"v0.1.11","assets":[{"name":"SHA256SUMS"},{"name":"SHA256SUMS.sig"}]},{"tag_name":"v0.1.10","assets":[]}]`)
+	})
 	mux.HandleFunc("/download/v0.1.11/", func(w http.ResponseWriter, r *http.Request) {
 		name := filepath.Base(r.URL.Path)
 		switch {
@@ -210,12 +252,21 @@ func TestClientEndToEnd(t *testing.T) {
 	files := map[string][]byte{"acerctl-0.1.11-1.fc44.x86_64.rpm": []byte("rpm"), "acerctl-kmod-common-0.1.11-1.fc44.noarch.rpm": []byte("common")}
 	srv := startReleaseServer(t, priv, files, "acerctl-kmod-common-0.1.11-1.fc44.noarch.rpm")
 	client := New("acerd-test")
-	client.API, client.Download, client.Key = srv.URL+"/latest", srv.URL+"/download/", pub
+	client.API, client.Download, client.Key = srv.URL, srv.URL+"/download/", pub
 	ctx := context.Background()
 
 	release, err := client.Latest(ctx)
 	if err != nil || release.Version != "0.1.11" || !release.Signed {
 		t.Fatalf("latest: %+v, %v", release, err)
+	}
+	if tagged, err := client.Release(ctx, "0.1.11"); err != nil || tagged.Version != "0.1.11" || !tagged.Prerelease {
+		t.Fatalf("release by version: %+v, %v", tagged, err)
+	}
+	if _, err := client.Release(ctx, "0.1.11/../x"); err == nil {
+		t.Fatal("odd version asked for")
+	}
+	if listed, err := client.List(ctx, 10); err != nil || len(listed) != 2 || !listed[0].Signed || listed[1].Signed {
+		t.Fatalf("list: %+v, %v", listed, err)
 	}
 	sums, err := client.Sums(ctx, release)
 	if err != nil || len(sums) != 2 {

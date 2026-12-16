@@ -14,6 +14,10 @@ export function ApplyUpdate() {
   return window['go']['main']['App']['ApplyUpdate']();
 }
 
+export function ApplyUpdateVersion(arg1) {
+  return window['go']['main']['App']['ApplyUpdateVersion'](arg1);
+}
+
 export function Autostart() {
   return window['go']['main']['App']['Autostart']();
 }
@@ -148,4 +152,8 @@ export function ToggleMaximise() {
 
 export function TrayShown() {
   return window['go']['main']['App']['TrayShown']();
+}
+
+export function UpdateReleases() {
+  return window['go']['main']['App']['UpdateReleases']();
 }
