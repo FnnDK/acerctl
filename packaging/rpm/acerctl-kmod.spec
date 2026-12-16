@@ -8,7 +8,7 @@
 %global debug_package %{nil}
 
 Name:           acerctl-kmod
-Version:        0.1.11
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Kernel modules of acerctl (acer-wmi-extras, acer-wmi-battery)
 
@@ -53,6 +53,10 @@ done
 %{?akmod_install}
 
 %changelog
+* Wed Dec 16 2026 FnnDK <fernando.resende.k@gmail.com> - 0.2.0-1
+- Released with acerctl 0.2.0; the module sources follow checkpatch
+  (KERNEL_VERSION spacing, DEVICE_ATTR_ADMIN_RW), no change in behaviour
+
 * Tue Dec 08 2026 FnnDK <fernando.resende.k@gmail.com> - 0.1.11-1
 - Released with acerctl 0.1.11; no changes in the modules
 
