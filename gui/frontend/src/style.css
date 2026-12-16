@@ -234,6 +234,8 @@ textarea { resize: vertical; min-height: 70px; font-family: var(--mono); font-si
 .note > .btn { flex: none; align-self: center; margin-left: auto; }
 .note.warn { background: rgba(255,176,32,.10); border-color: rgba(255,176,32,.40); color: var(--warn); }
 .note.warn svg { color: var(--warn); }
+.note.warn > .btn { background: color-mix(in srgb, var(--surface-2) 25%, transparent); } /* the yellow shows through */
+.note.warn > .btn:hover:not(:disabled) { background: color-mix(in srgb, var(--surface-3) 60%, transparent); }
 
 .toasts { position: fixed; right: calc(var(--win-margin) + 18px); bottom: calc(var(--win-margin) + 18px); display: grid; gap: 8px; z-index: 60; width: min(380px, 90vw); }
 .toast { background: var(--surface-3); border: 1px solid var(--border); border-left: 3px solid var(--info); border-radius: 10px; padding: 10px 14px; box-shadow: 0 8px 30px rgba(0,0,0,.4); animation: slide .2s ease; }
