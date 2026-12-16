@@ -127,7 +127,9 @@ type Hardware struct {
 	Battery    BatteryInfo
 	GPU        GPU
 	SenseKey   bool
-	Setup      Setup // system changes the app can make (setup.go)
+	WMIEvents  WMIEvents // events of acer_wmi's GUID, where the Turbo key arrives (wmievents.go)
+	Setup      Setup     // system changes the app can make (setup.go)
+	Simulator  Simulator // only on a simulated machine (sim.go)
 }
 
 // Capabilities builds the System.Capabilities dictionary from what was

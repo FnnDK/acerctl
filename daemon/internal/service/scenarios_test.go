@@ -1,14 +1,11 @@
 package service
 
 import (
-	"context"
 	"fmt"
-	"path/filepath"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
 
-	"acerctl/daemon/internal/hw"
 	"acerctl/daemon/internal/scenarios"
 	"acerctl/daemon/internal/state"
 )
@@ -17,24 +14,7 @@ import (
 func startScenarioDaemon(t *testing.T) (*Daemon, *dbus.Conn) {
 	t.Helper()
 	startPrivateBus(t)
-	hardware, err := hw.Simulate("ANV15-52")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	daemon := New(Config{Session: true, NoPolkit: true, Version: "test"}, hardware,
-		state.Load(filepath.Join(dir, "state.json")), scenarios.Load(filepath.Join(dir, "scenarios.json")))
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { daemon.Run(ctx); close(done) }()
-	t.Cleanup(func() { cancel(); <-done })
-	conn, err := dbus.ConnectSessionBus()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { conn.Close() })
-	waitFor(t, "acerd exported", func() bool { return currentMode(conn) != "" })
-	return daemon, conn
+	return startModelDaemon(t, "ANV15-52")
 }
 
 func call(t *testing.T, conn *dbus.Conn, method string, args ...interface{}) {

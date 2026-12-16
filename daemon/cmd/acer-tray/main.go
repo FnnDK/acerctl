@@ -1,8 +1,9 @@
 // acer-tray is the session agent of acerctl: the tray icon
-// (StatusNotifierItem) with the quick modes, and the process that opens the
-// app when the Sense key is set to "app" (a system service cannot start
-// desktop apps; acerd sends System.SenseKeyPressed). It exits when neither
-// is wanted: tray icon hidden in the user settings and the key cycling modes.
+// (StatusNotifierItem) with the quick modes, the process that opens the app
+// when the Sense key is set to "app" (a system service cannot start desktop
+// apps; acerd sends System.SenseKeyPressed) and the notifications of the
+// Turbo key. It exits when none is wanted: tray icon hidden in the user
+// settings, the Sense key cycling modes and no Turbo key seen.
 package main
 
 import (
@@ -89,7 +90,7 @@ func main() {
 	go func() { <-signals; trayAgent.quit() }()
 
 	if trayAgent.config.TrayHidden {
-		trayAgent.daemonLoop() // only for the Sense key
+		trayAgent.daemonLoop() // only for the Sense and Turbo keys
 		return
 	}
 	systray.Run(trayAgent.onReady, nil)
@@ -108,6 +109,7 @@ type agent struct {
 	refresh chan struct{}
 
 	updateState string // Update.State at the last redraw, "" before the first
+	hasTurboKey bool   // acerd has seen the Turbo key: the agent announces its presses
 }
 
 // Reload is called by the GUI after it changes the user settings.
@@ -146,10 +148,10 @@ func (a *agent) quit() {
 // exitIfIdle ends the agent when it has nothing to do.
 func (a *agent) exitIfIdle() {
 	a.mu.Lock()
-	isIdle := a.config.TrayHidden && a.keyMode != "" && a.keyMode != "app"
+	isIdle := a.config.TrayHidden && a.keyMode != "" && a.keyMode != "app" && !a.hasTurboKey
 	a.mu.Unlock()
 	if isIdle {
-		slog.Info("tray hidden and Sense key cycling modes: nothing to do")
+		slog.Info("tray hidden, Sense key cycling modes and no Turbo key: nothing to do")
 		a.quit()
 	}
 }
@@ -205,6 +207,8 @@ func (a *agent) serve(daemonClient *client.Client) {
 	// Only acerd itself may send the key press (the bus resolves the name to its owner).
 	_ = conn.AddMatchSignal(dbus.WithMatchSender(client.BusName), dbus.WithMatchObjectPath(client.ObjPath),
 		dbus.WithMatchInterface(client.IfSystem), dbus.WithMatchMember("SenseKeyPressed"))
+	_ = conn.AddMatchSignal(dbus.WithMatchSender(client.BusName), dbus.WithMatchObjectPath(client.ObjPath),
+		dbus.WithMatchInterface(client.IfSystem), dbus.WithMatchMember("TurboKeyPressed"))
 	_ = conn.AddMatchSignal(dbus.WithMatchSender("org.freedesktop.DBus"),
 		dbus.WithMatchMember("NameOwnerChanged"), dbus.WithMatchArg(0, client.BusName))
 	owner := ""
@@ -232,6 +236,10 @@ func (a *agent) serve(daemonClient *client.Client) {
 				if dbusSignal.Sender == owner && len(dbusSignal.Body) == 1 && dbusSignal.Body[0] == "app" {
 					openApp()
 				}
+			case client.IfSystem + ".TurboKeyPressed":
+				if dbusSignal.Sender == owner {
+					a.announceTurboKey(dbusSignal.Body)
+				}
 			case "org.freedesktop.DBus.NameOwnerChanged":
 				if len(dbusSignal.Body) == 3 && dbusSignal.Body[2] == "" {
 					conn.RemoveSignal(signals)
@@ -256,6 +264,10 @@ func (a *agent) update() {
 		a.keyMode = senseKey
 		a.mu.Unlock()
 	}
+	isTurboKeySeen := hasTurboKey(daemonClient)
+	a.mu.Lock()
+	a.hasTurboKey = isTurboKeySeen
+	a.mu.Unlock()
 	a.exitIfIdle()
 	a.poke()
 }

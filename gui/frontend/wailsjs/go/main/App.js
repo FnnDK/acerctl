@@ -122,6 +122,10 @@ export function SetTrayShown(arg1) {
   return window['go']['main']['App']['SetTrayShown'](arg1);
 }
 
+export function SetTurboKey(arg1) {
+  return window['go']['main']['App']['SetTurboKey'](arg1);
+}
+
 export function SetUpdateAutoCheck(arg1) {
   return window['go']['main']['App']['SetUpdateAutoCheck'](arg1);
 }

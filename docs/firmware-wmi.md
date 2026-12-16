@@ -11,6 +11,7 @@ Technical reference for what the BIOS of an Acer Nitro/Predator exposes to the o
 | Manual/max fan | hwmon `acer` `pwm1`/`pwm2` + `pwm*_enable` (0 max, 1 manual, 2 auto) | Only with the `.pwm` quirk or `force_caps=0x1C26` (bits wireless, bluetooth, function-mode, profile, hwmon, pwm). The model is not in the driver's DMI table. |
 | Airplane mode key | `acer_wireless` (ACPI `10251229`) + `acer_wmi` rfkill | — |
 | Sense key (NitroSense button) | PS/2 keyboard, scancode `0xF5` → `KEY_PROG1` (148) via systemd hwdb | **Not** a WMI event on this model; up to user space. |
+| Turbo / mode key | none on this model | On the Predators it is a WMI event that `acer_wmi` acts on (§13). |
 | Fn hotkeys | EC `_Qxx` → `HKEV` → WMI event `676AA15E…` handled by `acer_wmi` (0x84 = keyboard backlight toggle, 0x61/0x62/0x63 brightness) | — |
 | 80 % charge limit, calibration, battery temperature | `acer-wmi-battery` (battery GUID, methods 19/20/21) | Out-of-tree module, coexists with `acer_wmi`. |
 | Audio, Wi-Fi, GPU | `sof-hda-dsp` + Realtek, `mt7921`, `nvidia`/`i915` | — |
@@ -129,7 +130,7 @@ No Predator has been tested by this project. The simulated Predators (`acerd --s
 - **Light bar, PH16-71** (PS §4, §10): speed 1–5, brightness 0–100; effect 0 is a solid colour, not off. After boot or after being dark it stays off until **one breathing frame** is sent, although the readback already shows the new state. The bar has three physical zones but no per-zone path is known (PS §9, §11).
 - **USB keyboard, PH16-71** (Chicony `04F2:0117`, PS §7): SET_REPORT session `B1 00 00 00 00 00 00 4E`, `14 00 00 RR GG BB 00 00`, `08 02 <effect> <speed 1-9> <brightness 0-0x32> 01 <dir> <checksum>`; 13 effects plus off (predator-sense `keyboard_rgb.rs`: only wave and rainbow ignore the colour, only wave takes a direction, static has no speed); **no readback**; its own ~30 s idle timer (PS §24), which the keyboard timeout of §5 does not reach.
 - **Boot and resume** (PS §20, §22): the PH16-71 loses its lighting; `acerd` reapplies the last effect it set (`state.json`).
-- **Keys** (PS §14, §15, §25): the mode key is WMI event 0x7 / key 5, cycled by `acer_wmi` with `predator_v4` (the profile indices are those of §4: 0, 1, 4, 5, 6). The PredatorSense key arrives as HID usage `0xFF81` on the keyboard's interface 2, with no evdev key: `acerd`'s Sense key detection (`KEY_PROG1`) does not see it yet.
+- **Keys** (PS §14, §15, §25): the mode key is WMI event 0x7 / key 5, cycled by `acer_wmi` with `predator_v4` (the profile indices are those of §4: 0, 1, 4, 5, 6); how `acerd` handles it is §13. The PredatorSense key arrives as HID usage `0xFF81` on the keyboard's interface 2, with no evdev key: `acerd`'s Sense key detection (`KEY_PROG1`) does not see it yet.
 
 How `acerd` maps this (`daemon/internal/hw/light.go`): devices `keyboard`, `lightbar`, `logo`; effect names as above, plus the USB keyboard's (`snake`, `ripple`, `rainbow`, `rain`, `lightning`, `spot`, `stars`, `fireball`, `snow`, `heartbeat`); brightness always in percent (scaling to 0–0x32 is a backend's job); direction `left` = 1, `right` = 2. There is no real backend yet: one needs a module or hidraw path tested on the hardware.
 
@@ -159,3 +160,26 @@ Source: a user's survey v3 report ([issue #2](https://github.com/FnnDK/acerctl/i
 - **Keyboard and keys:** internal i8042 keyboard; the reporter says the Sense key works (`KEY_PROG1`). The SinoWealth USB keyboard and mouse in the report are external. No EC HID device (`1025:174B`).
 - **Leftovers of another tool:** `/etc/modprobe.d/blacklist-acer_wmi.conf` and the `damx-daemon`/`linuwu_sense` units (Div-Acer-Manager-Max), as on the Aspire (issue #1); `acer_wmi` had been loaded by hand. `acerd`'s setup reports and offers to remove it (item `blacklist`, `docs/api-dbus.md` §2).
 - **Open:** probes (`tools/survey.sh --probes` with `acerd` stopped) for the SMM paths (method 3, misc settings 2/6/8/9, fan behaviour); what `FTBL` and `FMKY` mean.
+
+## 13. The Turbo key (mode key)
+
+No laptop with the key has been tested by this project: the ANV15-52 has neither the key nor Turbo. Sources: the kernel's `acer-wmi.c` (`acer_wmi_notify`, `acer_thermal_profile_change`, `acer_toggle_turbo`, master of 2026-12) and `drivers/platform/wmi/core.c` (`wmi_notify_device`); [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense) (`turbo_sense/turbo_state`, `osd/linuwu_turbo_osd.py`); [wobqqq/predator-sense](https://github.com/wobqqq/predator-sense) (`config/linuwu_sense-options.conf`, `bin/turbo`); [cleyton1986/predator-sense](https://github.com/cleyton1986/predator-sense) `PH16-71-FINDINGS.md` §14 and §25 (PS §n, measured on a PH16-71).
+
+**How it arrives.** It is not a keyboard key. The firmware raises the Acer WMI event (`676AA15E…`, §2) with function 0x7 (`WMID_GAMING_TURBO_KEY_EVENT`) and a key number in its `EventDetail`; there is no evdev event, not even `MSC_SCAN` (PS §25 watched every input node of a PH16-71). `acer_wmi` handles it inside its notify handler:
+
+| Key number | Models (mainline quirks) | What `acer_wmi` does |
+|---|---|---|
+| 4, with `ACER_CAP_TURBO_LED` (quirk `.turbo`) | PH315-53 (no thermal profiles); PH16-72, PHN16-72, PT14-51 (with thermal profiles) | `acer_toggle_turbo()`: reads the Turbo LED (`GetGamingLED`), switches it (`SetGamingLED` `0x10001` on, `0x1` off), all fans to turbo or back to auto, and the OC misc settings to turbo or normal. The profile does not change. |
+| 4 without the Turbo LED ("models without a turbo button report their mode key as 0x4"), or 5 | with a platform profile (`predator_v4`, quirks with `.platform_profile`); the PH16-71 sends 5 (PS §25) | `acer_thermal_profile_change()`: with `cycle_gaming_thermal_profile=1` (the default; the parameter is writable at run time) `platform_profile_cycle()` goes to the next of the driver's five choices, Eco on AC and Turbo on battery included (§8); with `0` it toggles Turbo (5) and the last other profile, writing 5 also where the firmware mask has no Turbo. Then `platform_profile_notify()`. |
+
+Linuwu-Sense handles the same events; its `turbo_sense/turbo_state` (read-only, the Turbo LED state, `sysfs_notify` on each toggle) exists only for the key-4 Turbo LED path, and its GTK OSD script polls that file. wobqqq/predator-sense loads Linuwu-Sense with `cycle_gaming_thermal_profile=0`, so the button toggles Turbo (`performance`) and the profile before it.
+
+**What user space can see.** The event's payload goes to `acer_wmi` only. A second module cannot take it: a legacy handler on the GUID fails with `AE_ALREADY_ACQUIRED` (§9), and a WMI driver bound to the GUID, which current cores call next to the legacy handler, disables the event for `acer_wmi` too when it unbinds (`WExx(0)` on remove), while older cores call only the driver. So `acer-wmi-extras` stays away from it. Two traces remain:
+
+1. **The WMI core's netlink copy.** `wmi_notify_device` sends every WMI event as an ACPI netlink event (`acpi_bus_generate_netlink_event`; generic netlink family `acpi_event`, multicast group `acpi_mc_group`, the same messages `acpid` reads): class `wmi`, bus id the `PNP0C14` device holding the GUID, type the notification id, data 0. On the ANV15-52 that is `PNP0C14:00` (the parent in the path of `/sys/bus/wmi/devices/676AA15E-6A47-4D9F-A2CC-1E6D18D14026-0`) and `0xBC` (its `notify_id` file reads `BC`). It carries no payload: Fn hotkeys, AC changes and the gaming keys all look alike. Joining the group needs no privilege: checked as a user on the ANV15-52 (2026-12-16).
+2. **The profile change** `acer_wmi` made, through `poll()` on `platform_profile`. It happens inside the handler, before the netlink copy goes out, so both arrive within milliseconds.
+
+A `platform_profile` change that `acerd` did not make and that follows a WMI event within a second is therefore the key: in mainline nothing else changes the profile inside the event handler (`acer_wmi` ignores the AC event), and changes made through the PPD or during a resume are already told apart (`docs/api-dbus.md` §11). The key-4 Turbo LED path changes no profile, so `acerd` does not see it and leaves it to `acer_wmi`; the fans going to maximum show in `Fans.State` within 60 s. How `acerd` acts on a press is `docs/api-dbus.md` §2 and §11.
+
+**Open, for a Predator owner** (`STATUS.md` lists the commands): which key number the key sends on each model (4 or 5), whether the ACPI netlink event arrives with each press, and whether the firmware itself changes the profile on AC events (which `acerd` guards against by ignoring presses within 2 s of a power source change).
+
