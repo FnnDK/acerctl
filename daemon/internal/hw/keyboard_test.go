@@ -10,6 +10,7 @@ func TestNumpad(t *testing.T) {
 		{"Nitro ANV15-52", true, true},
 		{"Nitro AN515-58", true, true},
 		{"Aspire AG15-71P", true, true},
+		{"Aspire AV15-51", true, true},
 		{"Predator PHN16-72 (simulated)", true, true},
 		{"Predator PH16-71", true, true},
 		{"Predator PH315-55", true, true},

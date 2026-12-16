@@ -42,7 +42,7 @@ go build ./cmd/acerctl && ./acerctl --session simulate turbo-key     # a simulat
 
 ## Known models
 
-`internal/hw/testdata/models` holds a fixture per known model (Nitro ANV15-52, Nitro AN515-58, Aspire AG15-71P, Predator PH16-71; its README says where each comes from). `go test ./internal/hw -run TestModels` runs the hardware layer on each; `sh tools/models-test.sh DIST` runs the installed packages on each in Fedora 44 and Ubuntu 24.04 containers (8 combinations, part of `tools/ci.sh` and the release workflow). After an intended change, `sh tools/models-test.sh --update` rewrites the expected results; review the diff before committing.
+`internal/hw/testdata/models` holds a fixture per known model (Nitro ANV15-52, Nitro AN515-58, Aspire AG15-71P, Aspire AV15-51, Predator PH16-71; its README says where each comes from). `go test ./internal/hw -run TestModels` runs the hardware layer on each; `sh tools/models-test.sh DIST` runs the installed packages on each in Fedora 44 and Ubuntu 24.04 containers (10 combinations, part of `tools/ci.sh` and the release workflow). After an intended change, `sh tools/models-test.sh --update` rewrites the expected results; review the diff before committing.
 
 ## CLI
 
