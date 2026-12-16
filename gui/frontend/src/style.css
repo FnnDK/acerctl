@@ -181,6 +181,8 @@ main { grid-column: 2; grid-row: 2; overflow-y: auto; padding: 10px 30px 40px; m
 
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; border-top: 1px solid var(--border); }
 .setting:first-of-type { border-top: 0; padding-top: 0; }
+/* the last row shown in its block ends on the card's own padding */
+.setting:not(:has(~ :not(.hidden))) { padding-bottom: 0; }
 .setting .label { flex: 1 1 auto; min-width: 0; }
 .setting .label b { display: block; font-weight: 600; }
 .setting .label span { color: var(--muted); font-size: 13px; }
