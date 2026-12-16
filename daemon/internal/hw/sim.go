@@ -25,18 +25,26 @@ var (
 	ecEffects        = []string{"static", "breathing", "neon", "wave", "shifting", "zoom", "meteor", "twinkling"}
 	lightbarEffects  = []string{"static", "breathing", "neon", "wave", "twinkling"}
 	leftRight        = []string{"left", "right"}
-	nitroHealth      = Health{Cycles: 41, Full: 54_000_000, Design: 57_480_000, Status: "Not charging", Voltage: 16440, Temp: 25.6}
+	// lighting devices the simulated Predators share
+	usbKeyboard = LightDevice{ID: "keyboard", Effects: []string{"static", "breathing", "wave", "snake", "ripple", "rainbow", "rain",
+		"lightning", "spot", "stars", "fireball", "snow", "heartbeat"}, Speed: Range{1, 9}, Directions: leftRight}
+	lightBar    = LightDevice{ID: "lightbar", Effects: lightbarEffects, Speed: Range{1, 5}, Directions: leftRight, Readback: true}
+	lidLogo     = LightDevice{ID: "logo", Effects: lightbarEffects, Speed: Range{1, 5}, Directions: leftRight, Readback: true}
+	nitroHealth = Health{Cycles: 41, Full: 54_000_000, Design: 57_480_000, Status: "Not charging", Voltage: 16440, Temp: 25.6}
 )
 
 // simModels are the models Simulate knows. The ANV15-52 and AG15-71P values
 // were read from the real machines (the AG15-71P has battery control only:
 // no operating modes, fans, dGPU, USB charging or keyboard backlight). The
-// two Predators follow what public sources report (docs/firmware-wmi.md §11),
+// Predators follow what public sources report (docs/firmware-wmi.md §11),
 // not a machine we could test, with the ANV15-52's battery:
 //   - PHN16-72: 4-zone keyboard (methods 6/20, target 1) and logo (method 20,
 //     target 2, the light bar channel of other models);
 //   - PH16-71: USB keyboard that cannot be read back, and a light bar
-//     (method 20, target 2); no single-colour backlight timeout.
+//     (method 20, target 2); no single-colour backlight timeout;
+//   - PH16-72: product photos show a light bar behind the lid and a lit lid
+//     logo, so a mock with both: the PH16-71's keyboard and light bar and the
+//     PHN16-72's logo (how its logo is reached is not known).
 var simModels = map[string]simModel{
 	"AG15-71P": {
 		product: "Aspire AG15-71P", bios: "V1.13",
@@ -55,7 +63,7 @@ var simModels = map[string]simModel{
 		health: nitroHealth,
 		lights: []LightDevice{
 			{ID: "keyboard", Effects: ecEffects, Zones: 4, Speed: Range{1, 9}, Directions: leftRight, Readback: true},
-			{ID: "logo", Effects: lightbarEffects, Speed: Range{1, 5}, Directions: leftRight, Readback: true},
+			lidLogo,
 		},
 		initial: map[string]LightState{
 			"keyboard": {Effect: "static", Brightness: 80, Colors: []string{"#00a2ff", "#3d7bff", "#7a54ff", "#b833ff"}},
@@ -67,13 +75,20 @@ var simModels = map[string]simModel{
 		profiles: predatorProfiles,
 		hasFans:  true, hasGPU: true, hasUSBCharging: true,
 		health: nitroHealth,
-		lights: []LightDevice{
-			{ID: "keyboard", Effects: []string{"static", "breathing", "wave", "snake", "ripple", "rainbow", "rain",
-				"lightning", "spot", "stars", "fireball", "snow", "heartbeat"}, Speed: Range{1, 9}, Directions: leftRight},
-			{ID: "lightbar", Effects: lightbarEffects, Speed: Range{1, 5}, Directions: leftRight, Readback: true},
-		},
+		lights: []LightDevice{usbKeyboard, lightBar},
 		initial: map[string]LightState{
 			"lightbar": {Effect: "breathing", Speed: 3, Brightness: 100, Colors: []string{"#00a2ff"}},
+		},
+	},
+	"PH16-72": {
+		product: "Predator PH16-72", bios: "V1.31",
+		profiles: predatorProfiles,
+		hasFans:  true, hasGPU: true, hasUSBCharging: true,
+		health: nitroHealth,
+		lights: []LightDevice{usbKeyboard, lightBar, lidLogo},
+		initial: map[string]LightState{
+			"lightbar": {Effect: "breathing", Speed: 3, Brightness: 100, Colors: []string{"#00a2ff"}},
+			"logo":     {Effect: "static", Brightness: 100, Colors: []string{"#00a2ff"}},
 		},
 	},
 }

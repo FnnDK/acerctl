@@ -2,7 +2,7 @@
 // keypad. Lit as one colour on single-colour backlights, or key by key from
 // an RGB device's state.
 import type { Dict } from '../core'
-import { setEffectPreview, type LightDevice } from '../lightDevice'
+import { colorAt, setEffectPreview, type LightDevice } from '../lightDevice'
 import './Keyboard.css'
 
 // The main block under the function row, as rows of key widths in key units;
@@ -100,17 +100,11 @@ export function setKeyboardLit(keyboard: SVGElement, isLit: boolean) {
 
 /** RGB keyboard: each key in the colour of its zone (or the rainbow), dimmed by the brightness. */
 export function paintKeyboard(keyboard: SVGElement, lightState: Dict | undefined, device: LightDevice) {
-  const colors: string[] = lightState?.colors ?? []
   const brightness = (lightState?.brightness ?? 0) / 100
   keyboard.classList.add('rgb')
   setEffectPreview(keyboard, lightState, device)
   keyboard.querySelectorAll<SVGElement>('.key').forEach(key => {
-    const position = Number(key.dataset.x)
-    let color = ''
-    if (lightState && brightness > 0) {
-      color = colors.length === 0 ? `hsl(${Math.round(position * 300)} 90% 60%)`
-        : colors[Math.min(colors.length - 1, Math.floor(position * colors.length))]
-    }
+    const color = colorAt(Number(key.dataset.x), lightState)
     // as the single-colour backlight (.lit): the colour on the border with a
     // glow, a faint tint inside; brightness dims the border and the glow
     key.style.fill = color ? `color-mix(in srgb, ${color} ${Math.round(4 + 4 * brightness)}%, #26212b)` : ''
