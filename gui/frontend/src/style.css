@@ -208,6 +208,11 @@ select, input[type=text], input[type=number], textarea {
   padding: 8px 10px; outline: none;
 }
 select:focus, input:focus, textarea:focus { border-color: var(--accent-2); }
+/* a unit attached to the end of an input: <span class="input-append"><input><span>%</span></span> */
+.input-append { display: flex; }
+.input-append > input { flex: 1; min-width: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+.input-append > span { display: flex; align-items: center; padding: 0 10px; background: var(--surface-3); color: var(--muted); border: 1px solid var(--border); border-left: 0; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.input-append:focus-within > span { border-color: var(--accent-2); }
 textarea { resize: vertical; min-height: 70px; font-family: var(--mono); font-size: 13px; }
 
 
@@ -369,7 +374,7 @@ textarea { resize: vertical; min-height: 70px; font-family: var(--mono); font-si
 .field > span { color: var(--muted); font-size: 13px; }
 .fan-edit { display: flex; gap: 8px; align-items: center; }
 .fan-edit > .dropdown { flex: 1; min-width: 0; }
-.fan-edit > input { flex: none; width: 72px; }
+.fan-edit > .input-append { flex: none; width: 96px; }
 
 
 @media (max-width: 900px) { .tiles.three { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

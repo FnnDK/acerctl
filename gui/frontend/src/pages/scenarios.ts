@@ -59,7 +59,7 @@ function openEditor(scenario: Dict | null, title: string) {
     ${fanIds().length ? `<div class="grid g2">${fanIds().map(id => `
       <label class="field" data-fan="${id}"><span>${t('fan.' + id)}</span>
         <div class="fan-edit"><select>${optionsHtml(fanModes, fans[id]?.mode, mode => t('fan.' + mode))}</select>
-          <input type="number" min="0" max="100" value="${fans[id]?.speed ?? 50}" title="%"></div>
+          <span class="input-append" data-speed><input type="number" min="0" max="100" value="${fans[id]?.speed ?? 50}"><span>%</span></span></div>
       </label>`).join('')}</div>` : ''}
     ${timeouts.length ? `<label class="field"><span>${t('scn.kbd_timeout')}</span><select data-field="kbd">${optionsHtml(timeouts.map(String), scenario?.kbd_timeout_s != null ? String(scenario.kbd_timeout_s) : undefined, seconds => timeoutText(Number(seconds)))}</select></label>` : ''}
     <div data-apps></div>
@@ -77,7 +77,7 @@ function openEditor(scenario: Dict | null, title: string) {
   const fanRows = () => dialog.panel.querySelectorAll<HTMLElement>('[data-fan]')
   // the speed field only for a fan set to manual
   const showSpeedFields = () => fanRows().forEach(row => {
-    setHidden(row, 'input', find<HTMLSelectElement>(row, 'select').value !== 'manual')
+    setHidden(row, '[data-speed]', find<HTMLSelectElement>(row, 'select').value !== 'manual')
   })
   dialog.panel.addEventListener('change', showSpeedFields)
   showSpeedFields()
