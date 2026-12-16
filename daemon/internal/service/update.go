@@ -141,6 +141,7 @@ func (u *updateIface) Releases() ([]map[string]dbus.Variant, *dbus.Error) {
 			"Version":    dbus.MakeVariant(release.Version),
 			"URL":        dbus.MakeVariant(release.URL),
 			"Published":  dbus.MakeVariant(release.Published),
+			"Notes":      dbus.MakeVariant(release.Notes),
 			"Prerelease": dbus.MakeVariant(release.Prerelease),
 			"Signed":     dbus.MakeVariant(release.Signed),
 		})

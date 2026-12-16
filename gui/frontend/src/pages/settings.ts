@@ -1,6 +1,6 @@
 import { App, capabilities, elementFrom, escapeHtml, find, isFahrenheit, runAction, setHidden, setText, state, type State } from '../core'
 import { bindSegmentedControl, SegmentedControl } from '../components/SegmentedControl'
-import { openReleaseList } from '../components/ReleaseList'
+import { openReleaseList, openReleaseNotes } from '../components/ReleaseList'
 import { bindSwitch, Switch } from '../components/Switch'
 import { openSetup, setupItems, isSetupPending } from '../setup'
 import { lang, savedLang, setLang, t, type Lang } from '../i18n'
@@ -91,7 +91,13 @@ export function settings(): Page {
   updateButton('apply').onclick = () => runAction(App.ApplyUpdate())
   updateButton('relaunch').onclick = () => runAction(App.Relaunch())
   updateButton('reboot').onclick = () => runAction(App.Reboot())
-  updateButton('notes').onclick = () => { const url = state.update?.URL; if (url) BrowserOpenURL(url) }
+  // the newest release's notes in a dialog; its page on GitHub when they cannot be read
+  updateButton('notes').onclick = async () => {
+    const latest = state.update?.Latest
+    const release = await App.UpdateReleases().then(list => list.find(candidate => candidate.Version === latest), () => undefined)
+    if (release) openReleaseNotes(release, BrowserOpenURL)
+    else if (state.update?.URL) BrowserOpenURL(state.update.URL)
+  }
   updateButton('versions').onclick = () => {
     const installed = state.system?.Version ?? ''
     openReleaseList({
@@ -100,7 +106,7 @@ export function settings(): Page {
       cannotInstallNote: t('upd.script_hint', installed),
       loadReleases: () => App.UpdateReleases(),
       install: version => runAction(App.ApplyUpdateVersion(version)),
-      openNotes: BrowserOpenURL,
+      openUrl: BrowserOpenURL,
       installOption: '--' + flavor,
     })
   }

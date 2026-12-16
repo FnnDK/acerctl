@@ -82,13 +82,13 @@ func TestParseRelease(t *testing.T) {
 func TestParseReleases(t *testing.T) {
 	releases, err := parseReleases([]byte(`[
 		{"tag_name":"v0.2.1","draft":true,"assets":[]},
-		{"tag_name":"v0.2.0","prerelease":true,"published_at":"2026-12-16T12:56:19Z","assets":[{"name":"SHA256SUMS"},{"name":"SHA256SUMS.sig"}]},
+		{"tag_name":"v0.2.0","prerelease":true,"published_at":"2026-12-16T12:56:19Z","body":"## New\r\n\r\n- one","assets":[{"name":"SHA256SUMS"},{"name":"SHA256SUMS.sig"}]},
 		{"tag_name":"nightly","assets":[]},
 		{"tag_name":"v0.1.10","html_url":"https://github.com/FnnDK/acerctl/releases/tag/v0.1.10","assets":[{"name":"SHA256SUMS"}]}]`))
 	if err != nil || len(releases) != 2 {
 		t.Fatalf("got %+v, %v", releases, err)
 	}
-	if newest := releases[0]; newest.Version != "0.2.0" || !newest.Prerelease || !newest.Signed || newest.Published != "2026-12-16T12:56:19Z" {
+	if newest := releases[0]; newest.Version != "0.2.0" || !newest.Prerelease || !newest.Signed || newest.Published != "2026-12-16T12:56:19Z" || newest.Notes != "## New\n\n- one" {
 		t.Fatalf("pre-release: %+v", newest)
 	}
 	if oldest := releases[1]; oldest.Version != "0.1.10" || oldest.Prerelease || oldest.Signed {

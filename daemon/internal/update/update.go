@@ -34,6 +34,7 @@ const (
 	maxAPIBytes     = 4 << 20   // the release JSON (one release, or a page of them)
 	maxSumsBytes    = 64 << 10  // SHA256SUMS
 	maxPackageBytes = 256 << 20 // one package
+	maxNotesBytes   = 64 << 10  // one release's notes, as acerd passes them on
 )
 
 // releaseKey is the public half of the key the release workflow signs
@@ -60,6 +61,7 @@ type Release struct {
 	URL        string // the release page
 	Prerelease bool
 	Published  string // RFC 3339, as GitHub gives it
+	Notes      string // the release notes, in Markdown, cut at maxNotesBytes
 	// Signed: the release has SHA256SUMS and SHA256SUMS.sig. Releases made
 	// before the updater have neither and are never installed by it.
 	Signed bool
@@ -130,6 +132,7 @@ type releasePayload struct {
 	Draft      bool   `json:"draft"`
 	Prerelease bool   `json:"prerelease"`
 	Published  string `json:"published_at"`
+	Body       string `json:"body"`
 	Assets     []struct {
 		Name string `json:"name"`
 	} `json:"assets"`
@@ -171,8 +174,12 @@ func (payload releasePayload) release() (Release, error) {
 	if !strings.HasPrefix(url, "https://github.com/") {
 		url = "https://github.com/" + Repo + "/releases/tag/" + payload.Tag
 	}
+	notes := strings.ReplaceAll(payload.Body, "\r\n", "\n")
+	if len(notes) > maxNotesBytes {
+		notes = strings.ToValidUTF8(notes[:maxNotesBytes], "") + "\n…"
+	}
 	return Release{Version: tagMatch[1], Tag: payload.Tag, URL: url, Prerelease: payload.Prerelease,
-		Published: payload.Published, Signed: hasSums && hasSignature}, nil
+		Published: payload.Published, Notes: notes, Signed: hasSums && hasSignature}, nil
 }
 
 // Sums downloads the release's SHA256SUMS and its signature, verifies the

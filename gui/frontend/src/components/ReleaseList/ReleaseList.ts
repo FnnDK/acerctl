@@ -1,11 +1,12 @@
 // ReleaseList: the dialog behind Settings › Updates › "Install other
 // versions": the newest releases on GitHub, pre-releases included, each with
-// its notes and an Install button (older versions too). Releases without a
+// its notes (ReleaseNotes) and an Install button (older versions too). Releases without a
 // signed SHA256SUMS cannot be installed from the app: they show the commands
 // that run that release's own install.sh instead.
-import { escapeHtml } from '../core'
-import { lang, t } from '../i18n'
-import { askConfirmation, openDialog } from './Dialog'
+import { escapeHtml } from '../../core'
+import { lang, t } from '../../i18n'
+import { askConfirmation, openDialog } from '../Dialog'
+import { openReleaseNotes } from './ReleaseNotes'
 import './ReleaseList.css'
 
 const REPO = 'FnnDK/acerctl'
@@ -20,7 +21,8 @@ export interface ReleaseListOptions {
   loadReleases(): Promise<Record<string, any>[]>
   /** starts installing version; true when it started */
   install(version: string): Promise<boolean>
-  openNotes(url: string): void
+  /** opens a link outside the app */
+  openUrl(url: string): void
   /** install.sh's product line option: --nitro, --predator or --acer */
   installOption: string
 }
@@ -64,7 +66,7 @@ function releaseHtml(release: Record<string, any>, options: ReleaseListOptions):
       ${isInstalled ? `<span class="badge active">${t('upd.installed')}</span>` : ''}
       <span class="small muted">${escapeHtml(date)}</span></div>
     <div class="release-actions">
-      ${release.URL ? `<button class="btn ghost sm" data-notes="${escapeHtml(release.URL)}">${t('upd.notes')}</button>` : ''}
+      <button class="btn ghost sm" data-notes="${escapeHtml(version)}">${t('upd.notes')}</button>
       ${action}
     </div>
   </div>`
@@ -81,11 +83,13 @@ export function openReleaseList(options: ReleaseListOptions): void {
       <div class="foot"><button class="btn" data-close>${t('close')}</button></div>`,
   })
   const rows = dialog.find('[data-rows]')
+  let releases: Record<string, any>[] = []
   dialog.find('[data-close]').onclick = () => dialog.close()
   rows.onclick = async e => {
     const button = (e.target as HTMLElement).closest<HTMLButtonElement>('button')
     if (!button) return
-    if (button.dataset.notes) options.openNotes(button.dataset.notes)
+    const noted = releases.find(release => release.Version === button.dataset.notes)
+    if (noted) openReleaseNotes(noted, options.openUrl)
     if (button.dataset.howto) openHowToInstall(button.dataset.howto, options.installOption)
     const version = button.dataset.install
     if (!version) return
@@ -96,7 +100,10 @@ export function openReleaseList(options: ReleaseListOptions): void {
     if (await options.install(version)) dialog.close()
   }
   options.loadReleases().then(
-    releases => { rows.innerHTML = releases.map(release => releaseHtml(release, options)).join('') },
+    loaded => {
+      releases = loaded
+      rows.innerHTML = releases.map(release => releaseHtml(release, options)).join('')
+    },
     error => { rows.innerHTML = `<p class="small muted">${escapeHtml(t('upd.versions_failed', String(error?.message ?? error)))}</p>` },
   )
 }
