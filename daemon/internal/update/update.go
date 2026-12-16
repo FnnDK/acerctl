@@ -31,7 +31,7 @@ const (
 	SumsName = "SHA256SUMS"
 	SigName  = "SHA256SUMS.sig"
 
-	maxAPIBytes     = 1 << 20   // the latest-release JSON
+	maxAPIBytes     = 4 << 20   // the release JSON (one release, or a page of them)
 	maxSumsBytes    = 64 << 10  // SHA256SUMS
 	maxPackageBytes = 256 << 20 // one package
 )
@@ -53,11 +53,13 @@ func parseKey(encoded string) ed25519.PublicKey {
 	return ed25519.PublicKey(raw)
 }
 
-// Release is the newest published release.
+// Release is one published release.
 type Release struct {
-	Version string // "0.1.11", without the v
-	Tag     string // "v0.1.11"
-	URL     string // the release page
+	Version    string // "0.1.11", without the v
+	Tag        string // "v0.1.11"
+	URL        string // the release page
+	Prerelease bool
+	Published  string // RFC 3339, as GitHub gives it
 	// Signed: the release has SHA256SUMS and SHA256SUMS.sig. Releases made
 	// before the updater have neither and are never installed by it.
 	Signed bool
@@ -66,7 +68,7 @@ type Release struct {
 // Client talks to GitHub. The zero value is not usable: see New.
 type Client struct {
 	HTTP      *http.Client
-	API       string // the latest-release endpoint
+	API       string // the releases endpoint: API+"/latest", API+"/tags/<tag>", API+"?per_page=n"
 	Download  string // assets are at Download + tag + "/" + name
 	Key       ed25519.PublicKey
 	UserAgent string
@@ -76,7 +78,7 @@ type Client struct {
 func New(userAgent string) *Client {
 	return &Client{
 		HTTP:      &http.Client{Timeout: 10 * time.Minute},
-		API:       "https://api.github.com/repos/" + Repo + "/releases/latest",
+		API:       "https://api.github.com/repos/" + Repo + "/releases",
 		Download:  "https://github.com/" + Repo + "/releases/download/",
 		Key:       PublicKey,
 		UserAgent: userAgent,
@@ -88,29 +90,77 @@ var tagPattern = regexp.MustCompile(`^v([0-9]+\.[0-9]+\.[0-9]+)$`)
 // Latest asks GitHub for the newest release that is neither a draft nor a
 // pre-release (the /releases/latest endpoint).
 func (c *Client) Latest(ctx context.Context) (Release, error) {
+	return c.fetchRelease(ctx, c.API+"/latest")
+}
+
+// Release asks GitHub for the release of one version ("0.1.11").
+func (c *Client) Release(ctx context.Context, version string) (Release, error) {
+	if _, ok := parseVersion(version); !ok || strings.ContainsAny(version, "-~+") {
+		return Release{}, fmt.Errorf("bad version %q", version)
+	}
+	return c.fetchRelease(ctx, c.API+"/tags/v"+version)
+}
+
+// List asks GitHub for the newest count releases, pre-releases included,
+// newest first. Drafts and tags that are not vX.Y.Z are left out.
+func (c *Client) List(ctx context.Context, count int) ([]Release, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	body, err := c.get(ctx, c.API, maxAPIBytes, "application/vnd.github+json")
+	body, err := c.get(ctx, fmt.Sprintf("%s?per_page=%d", c.API, count), maxAPIBytes, "application/vnd.github+json")
+	if err != nil {
+		return nil, err
+	}
+	return parseReleases(body)
+}
+
+func (c *Client) fetchRelease(ctx context.Context, url string) (Release, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	body, err := c.get(ctx, url, maxAPIBytes, "application/vnd.github+json")
 	if err != nil {
 		return Release{}, err
 	}
 	return parseRelease(body)
 }
 
+// releasePayload is the part of GitHub's release JSON acerd reads.
+type releasePayload struct {
+	Tag        string `json:"tag_name"`
+	URL        string `json:"html_url"`
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
+	Published  string `json:"published_at"`
+	Assets     []struct {
+		Name string `json:"name"`
+	} `json:"assets"`
+}
+
 func parseRelease(body []byte) (Release, error) {
-	var payload struct {
-		Tag    string `json:"tag_name"`
-		URL    string `json:"html_url"`
-		Assets []struct {
-			Name string `json:"name"`
-		} `json:"assets"`
-	}
+	var payload releasePayload
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return Release{}, fmt.Errorf("latest release: %w", err)
+		return Release{}, fmt.Errorf("release: %w", err)
 	}
+	return payload.release()
+}
+
+func parseReleases(body []byte) ([]Release, error) {
+	var payloads []releasePayload
+	if err := json.Unmarshal(body, &payloads); err != nil {
+		return nil, fmt.Errorf("releases: %w", err)
+	}
+	releases := []Release{}
+	for _, payload := range payloads {
+		if release, err := payload.release(); err == nil && !payload.Draft {
+			releases = append(releases, release)
+		}
+	}
+	return releases, nil
+}
+
+func (payload releasePayload) release() (Release, error) {
 	tagMatch := tagPattern.FindStringSubmatch(payload.Tag)
 	if tagMatch == nil {
-		return Release{}, fmt.Errorf("latest release: unexpected tag %q", payload.Tag)
+		return Release{}, fmt.Errorf("release: unexpected tag %q", payload.Tag)
 	}
 	var hasSums, hasSignature bool
 	for _, asset := range payload.Assets {
@@ -121,7 +171,8 @@ func parseRelease(body []byte) (Release, error) {
 	if !strings.HasPrefix(url, "https://github.com/") {
 		url = "https://github.com/" + Repo + "/releases/tag/" + payload.Tag
 	}
-	return Release{Version: tagMatch[1], Tag: payload.Tag, URL: url, Signed: hasSums && hasSignature}, nil
+	return Release{Version: tagMatch[1], Tag: payload.Tag, URL: url, Prerelease: payload.Prerelease,
+		Published: payload.Published, Signed: hasSums && hasSignature}, nil
 }
 
 // Sums downloads the release's SHA256SUMS and its signature, verifies the

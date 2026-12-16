@@ -1,5 +1,6 @@
 import { App, capabilities, elementFrom, escapeHtml, find, isFahrenheit, runAction, setHidden, setText, state, type State } from '../core'
 import { bindSegmentedControl, SegmentedControl } from '../components/SegmentedControl'
+import { openReleaseList } from '../components/ReleaseList'
 import { bindSwitch, Switch } from '../components/Switch'
 import { openSetup, setupItems, isSetupPending } from '../setup'
 import { lang, savedLang, setLang, t, type Lang } from '../i18n'
@@ -34,7 +35,8 @@ export function settings(): Page {
     </div>
     <div class="card mt hidden" data-upd-card>
       <h2>${t('set.updates')}</h2>
-      <div class="setting"><div class="label"><b data-upd-title></b><span data-upd-hint style="white-space:pre-wrap"></span></div>
+      <div class="setting"><div class="label"><b data-upd-title></b><span data-upd-hint style="white-space:pre-wrap"></span>
+          <button class="link-button" type="button" data-upd-versions>${t('upd.versions')}</button></div>
         <div class="row" style="gap:8px;flex:none">
           <button class="btn ghost hidden" data-upd-notes>${t('upd.notes')}</button>
           <button class="btn hidden" data-upd-check>${t('upd.check')}</button>
@@ -90,6 +92,18 @@ export function settings(): Page {
   updateButton('relaunch').onclick = () => runAction(App.Relaunch())
   updateButton('reboot').onclick = () => runAction(App.Reboot())
   updateButton('notes').onclick = () => { const url = state.update?.URL; if (url) BrowserOpenURL(url) }
+  updateButton('versions').onclick = () => {
+    const installed = state.system?.Version ?? ''
+    openReleaseList({
+      installedVersion: installed,
+      canInstall: !!state.update?.Manager,
+      cannotInstallNote: t('upd.script_hint', installed),
+      loadReleases: () => App.UpdateReleases(),
+      install: version => runAction(App.ApplyUpdateVersion(version)),
+      openNotes: BrowserOpenURL,
+      installOption: '--' + flavor,
+    })
+  }
   const autoCheckCheckbox = find<HTMLInputElement>(root, '[data-upd-auto]')
   bindSwitch(autoCheckCheckbox, isOn => runAction(App.SetUpdateAutoCheck(isOn)))
 
@@ -104,7 +118,7 @@ export function settings(): Page {
     const shownButtons = { notes: false, check: false, apply: false, relaunch: false, reboot: false }
     switch (update.State) {
       case 'checking': title = t('upd.checking'); break
-      case 'downloading': title = t('upd.downloading', update.Latest, update.Detail); break
+      case 'downloading': title = t('upd.downloading', update.Target || update.Latest, update.Detail); break
       case 'installing': title = t('upd.installing', update.Detail); hint = t('upd.installing_hint'); break
       case 'done': title = t('upd.done', update.Detail); hint = t('upd.done_hint'); shownButtons.relaunch = true; break
       case 'reboot': title = t('upd.reboot', update.Detail); hint = t('upd.reboot_hint'); shownButtons.reboot = true; break
@@ -125,6 +139,7 @@ export function settings(): Page {
     setText(root, '[data-upd-title]', title)
     setText(root, '[data-upd-hint]', hint)
     for (const [name, isShown] of Object.entries(shownButtons)) updateButton(name).classList.toggle('hidden', !isShown)
+    setHidden(root, '[data-upd-versions]', ['checking', 'downloading', 'installing'].includes(update.State))
     autoCheckCheckbox.checked = !!update.AutoCheck
   }
 

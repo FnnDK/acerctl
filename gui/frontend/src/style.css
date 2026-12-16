@@ -183,6 +183,7 @@ main { grid-column: 2; grid-row: 2; overflow-y: auto; padding: 10px 30px 40px; m
 .setting .label { flex: 1 1 auto; min-width: 0; }
 .setting .label b { display: block; font-weight: 600; }
 .setting .label span { color: var(--muted); font-size: 13px; }
+.setting .label > .link-button { display: block; margin-top: 6px; }
 
 .btn {
   border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
@@ -200,6 +201,9 @@ main { grid-column: 2; grid-row: 2; overflow-y: auto; padding: 10px 30px 40px; m
 .btn.primary.danger:hover:not(:disabled) { background: #e01b24; color: #1a1418; } /* darker, still saturated */
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn.sm { padding: 5px 11px; font-size: 13px; }
+/* a button that reads as a link */
+.link-button { -webkit-appearance: none; appearance: none; background: none; border: 0; padding: 0; color: var(--accent-2); font-size: 13px; cursor: pointer; }
+.link-button:hover { text-decoration: underline; }
 
 
 
