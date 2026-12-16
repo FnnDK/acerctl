@@ -17,9 +17,8 @@ machine in use: Performance mode, fans at max and three scenarios with App
 Sync on (the AG15-71P has no modes, fans or keyboard for a scenario), and
 the Predator's lights on. The Monitor page collects --monitor-wait seconds of
 history and is shown on its 2 min window. Pages in EXTRA_SHOTS get more
-captures: the rest of a long page (from a window as tall as it needs), an
-open colour picker. `wails dev` also opens its own window on the desktop
-meanwhile.
+captures: further down a long page, an open colour picker. `wails dev` also
+opens its own window on the desktop meanwhile.
 
 Needs: daemon/acerd and daemon/acerctl built (sh packaging/install-daemon.sh
 build), wails, google-chrome (or chromium) and python3-websocket.
@@ -70,19 +69,18 @@ SIMULATED_MACHINES = {
 }
 
 # Pages that get more than their first screen: (file name suffix, JavaScript
-# that returns how many pixels taller the window must be for the capture, or
-# null to skip it). The page is then scrolled to its end, and `after` runs.
-SCROLL_TO_END = "document.querySelector('main').scrollTop = 1e6"
+# that sets the page up and returns whether the capture applies, JavaScript
+# run after a pause or None: a panel to open, which a scroll would close).
 EXTRA_SHOTS = {
     'lighting': [
-        # the laptop drawing and its cards whole, from a taller window
+        # the laptop drawing at the top, its cards below it (the last print shows the rest)
         ('-2', "(() => { const main = document.querySelector('main'), group = document.querySelector('[data-chassis-group]');"
-               " if (!group || group.classList.contains('hidden')) return null;"
-               " const top = group.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop"
-               " - parseFloat(getComputedStyle(main).paddingTop);"
-               " return Math.max(0, Math.ceil(main.scrollHeight - top - main.clientHeight)) })()", None),
-        # the last colour on the page, its picker open
-        ('-color', "document.querySelector('main .color-picker') ? 0 : null",
+               " if (!group || group.classList.contains('hidden')) return false;"
+               " main.scrollTop += group.getBoundingClientRect().top - main.getBoundingClientRect().top"
+               " - parseFloat(getComputedStyle(main).paddingTop); return true })()", None),
+        # the end of the page, the last colour's picker open
+        ('-color', "(() => { const main = document.querySelector('main'); main.scrollTop = main.scrollHeight;"
+                   " return !!main.querySelector('.color-picker') })()",
                    "[...document.querySelectorAll('main .color-picker')].pop().click()"),
     ],
 }
@@ -150,11 +148,8 @@ def capture_screenshots(output_dir, monitor_wait_seconds):
         def evaluate_javascript(expression):
             return send_devtools_command('Runtime.evaluate', expression=expression, returnByValue=True).get('result', {}).get('value')
 
-        def set_window_size(height):
-            send_devtools_command('Emulation.setDeviceMetricsOverride', width=SCREENSHOT_SIZE_PX[0], height=height,
-                                  deviceScaleFactor=1, mobile=False)
-
-        set_window_size(SCREENSHOT_SIZE_PX[1])
+        send_devtools_command('Emulation.setDeviceMetricsOverride', width=SCREENSHOT_SIZE_PX[0], height=SCREENSHOT_SIZE_PX[1],
+                              deviceScaleFactor=1, mobile=False)
         send_devtools_command('Emulation.setDefaultBackgroundColorOverride', color={'r': 0, 'g': 0, 'b': 0, 'a': 0})
         send_devtools_command('Page.enable')
         send_devtools_command('Page.navigate', url=DEV_URL + '#monitor')
@@ -184,22 +179,14 @@ def capture_screenshots(output_dir, monitor_wait_seconds):
             time.sleep(3)
             evaluate_javascript('document.activeElement && document.activeElement.blur()')
             write_screenshot(page_name)
-            for suffix, extra_height_script, after_scroll in EXTRA_SHOTS.get(page_name, []):
-                extra_height = evaluate_javascript(extra_height_script)
-                if extra_height is None:
+            for suffix, set_up, then in EXTRA_SHOTS.get(page_name, []):
+                if not evaluate_javascript(set_up):
                     continue
-                if extra_height:
-                    set_window_size(SCREENSHOT_SIZE_PX[1] + extra_height)
-                    time.sleep(1)
-                evaluate_javascript(SCROLL_TO_END)
-                time.sleep(0.5)
-                if after_scroll:
-                    evaluate_javascript(after_scroll)
+                time.sleep(1)
+                if then:
+                    evaluate_javascript(then)
                     time.sleep(1)
                 write_screenshot(page_name + suffix)
-                if extra_height:
-                    set_window_size(SCREENSHOT_SIZE_PX[1])
-                    time.sleep(1)
         devtools_socket.close()
     finally:
         chrome_process.terminate()
