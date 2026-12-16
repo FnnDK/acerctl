@@ -83,8 +83,9 @@ type USBCharging interface {
 	Set(percent uint32) error
 }
 
-// LCDOverdrive is the panel's overdrive switch (acer-wmi-extras).
-type LCDOverdrive interface {
+// Switch is a firmware setting that is only on or off (acer-wmi-extras):
+// LCD overdrive, boot animation and sound.
+type Switch interface {
 	IsOn() (bool, error)
 	SetOn(isOn bool) error
 }
@@ -129,7 +130,8 @@ type Hardware struct {
 	Keyboard   Keyboard
 	Lights     Lighting
 	USB        USBCharging
-	Overdrive  LCDOverdrive
+	Overdrive  Switch // LCD overdrive
+	BootSound  Switch // boot animation and sound
 	BatteryCtl BatteryControl
 	Battery    BatteryInfo
 	GPU        GPU
@@ -182,6 +184,9 @@ func (h *Hardware) Capabilities() map[string]interface{} {
 	}
 	if h.Overdrive != nil {
 		capabilities["lcd_overdrive"] = true
+	}
+	if h.BootSound != nil {
+		capabilities["boot_sound"] = true
 	}
 	if h.BatteryCtl != nil || (h.Battery != nil && h.Battery.HasSensors()) {
 		batteryCapabilities := map[string]interface{}{

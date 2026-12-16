@@ -7,6 +7,7 @@
  *   - power-off USB charging threshold               (APGeAction WMI, fn 4)
  *   - thermal profiles the firmware really supports  (gaming WMI, misc 0x0A)
  *   - LCD panel overdrive                            (gaming WMI, methods 1/3)
+ *   - boot animation and sound on/off                (gaming WMI, misc 0x06)
  *   - battery voltage / current / temperature hwmon  (battery WMI, SBS commands)
  *
  * It uses only the legacy GUID-based WMI API, binds to no WMI device and
@@ -47,8 +48,12 @@
 /* AcerGamingFunction */
 #define GAMING_SET_PROFILE		1
 #define GAMING_GET_PROFILE		3
+#define GAMING_SET_MISC_SETTING		22
 #define GAMING_GET_MISC_SETTING		23
+#define MISC_BOOT_SOUND			0x06
 #define MISC_SUPPORTED_PROFILES		0x0A
+#define MISC_VALUE_SHIFT		8		/* byte 1, in and out */
+#define BOOT_SOUND_PROBE_TRIES		4
 
 /*
  * LCD overdrive, as Linuwu-Sense drives it: GetGamingProfile(0) answers
@@ -106,6 +111,7 @@ struct extras_data {
 	bool has_usb_charging;
 	bool has_gaming;
 	bool has_lcd_overdrive;
+	bool has_boot_sound;
 	bool has_battery;
 	int profiles_err;	/* of the read at probe, for the log only */
 	u8 profiles_mask;
@@ -498,6 +504,110 @@ static ssize_t lcd_overdrive_store(struct device *dev,
 static DEVICE_ATTR_RW(lcd_overdrive);
 
 /* ------------------------------------------------------------------ */
+/* Boot animation and sound                                             */
+
+/*
+ * Misc setting 6, as Linuwu-Sense drives it: byte 1 of the answer is 1 when
+ * the firmware plays its boot animation and sound, 0 when it does not; the
+ * Set takes the same value in byte 1. Firmware without the feature answers
+ * status 1 (Nitro ANV15-52); any value other than 0 or 1 is not taken as
+ * the feature either.
+ */
+static int boot_sound_get(u8 *on)
+{
+	u64 out;
+	u8 value;
+	int ret;
+
+	ret = extras_call_u32(GAMING_GUID, GAMING_GET_MISC_SETTING,
+			      MISC_BOOT_SOUND, &out);
+	if (ret)
+		return ret;
+	ret = extras_status(out);
+	if (ret)
+		return ret;
+	value = (out >> MISC_VALUE_SHIFT) & 0xff;
+	if (value > 1)
+		return -EPROTO;
+	*on = value;
+	return 0;
+}
+
+/* Not tried on hardware here either: the readback decides, as for overdrive. */
+static int boot_sound_set(struct device *dev, u8 on)
+{
+	u64 in = MISC_BOOT_SOUND | ((u64)on << MISC_VALUE_SHIFT);
+	u64 out;
+	u8 now = 0;
+	int ret;
+
+	ret = extras_call_u64(GAMING_GUID, GAMING_SET_MISC_SETTING, in, &out);
+	if (ret)
+		return ret;
+	ret = extras_status(out);
+	if (ret)
+		return ret;
+	ret = boot_sound_get(&now);
+	if (!ret && now == on)
+		return 0;
+	dev_warn(dev, "boot sound %u not taken: readback %d/%u\n", on, ret, now);
+	return ret ? ret : -EIO;
+}
+
+/*
+ * Two equal answers in a row. Unlike the overdrive's 8-byte answer, a 0 or
+ * 1 in byte 1 is easy to get by accident from a call racing another
+ * module's (docs/firmware-wmi.md §9), and a stray status 0 must not show
+ * the switch where the firmware has no such setting. Status 1 is final.
+ */
+static bool boot_sound_probe(void)
+{
+	u8 on, last = 0;
+	int i, ret, equal = 0;
+
+	for (i = 0; i < BOOT_SOUND_PROBE_TRIES && equal < 2; i++) {
+		if (i)
+			msleep(100);
+		ret = boot_sound_get(&on);
+		if (ret == -EOPNOTSUPP)
+			return false;
+		if (ret) {
+			equal = 0;
+			continue;
+		}
+		equal = (equal && on == last) ? equal + 1 : 1;
+		last = on;
+	}
+	return equal >= 2;
+}
+
+static ssize_t boot_sound_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	u8 on;
+	int ret = boot_sound_get(&on);
+
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "%u\n", on);
+}
+
+static ssize_t boot_sound_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	bool on;
+	int ret;
+
+	ret = kstrtobool(buf, &on);
+	if (ret)
+		return ret;
+	ret = boot_sound_set(dev, on);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(boot_sound);
+
+/* ------------------------------------------------------------------ */
 /* Battery (Smart Battery commands through the battery WMI interface)   */
 
 static int battery_info(u32 sbs_cmd, u32 *value)
@@ -615,6 +725,8 @@ static umode_t extras_attr_is_visible(struct kobject *kobj,
 		return d->has_gaming ? attr->mode : 0;
 	if (attr == &dev_attr_lcd_overdrive.attr)
 		return d->has_lcd_overdrive ? attr->mode : 0;
+	if (attr == &dev_attr_boot_sound.attr)
+		return d->has_boot_sound ? attr->mode : 0;
 	return attr->mode;
 }
 
@@ -625,6 +737,7 @@ static struct attribute *extras_attrs[] = {
 	&dev_attr_supported_profiles.attr,
 	&dev_attr_supported_profiles_mask.attr,
 	&dev_attr_lcd_overdrive.attr,
+	&dev_attr_boot_sound.attr,
 	NULL
 };
 
@@ -652,6 +765,7 @@ static int extras_probe(struct platform_device *pdev)
 	d->has_gaming = wmi_has_guid(GAMING_GUID);
 	d->profiles_err = d->has_gaming ? profiles_get(&d->profiles_mask) : -ENODEV;
 	d->has_lcd_overdrive = d->has_gaming && lcd_overdrive_probe();
+	d->has_boot_sound = d->has_gaming && boot_sound_probe();
 	if (wmi_has_guid(BATTERY_GUID) && battery_info(SBS_TEMPERATURE, &v) == 0 &&
 	    v >= 2000 && v <= U16_MAX)
 		d->has_battery = true;
@@ -668,16 +782,17 @@ static int extras_probe(struct platform_device *pdev)
 
 	if (d->profiles_err)
 		dev_info(&pdev->dev,
-			 "kbd timeout: %s, usb charging: %s, profiles: not read (%d)%s, lcd overdrive: %s, battery: %s\n",
+			 "kbd timeout: %s, usb charging: %s, profiles: not read (%d)%s, lcd overdrive: %s, boot sound: %s, battery: %s\n",
 			 d->has_kbd_timeout ? "yes" : "no", d->has_usb_charging ? "yes" : "no",
 			 d->profiles_err, d->has_gaming ? ", asked again on each read" : "",
-			 d->has_lcd_overdrive ? "yes" : "no", d->has_battery ? "yes" : "no");
+			 d->has_lcd_overdrive ? "yes" : "no", d->has_boot_sound ? "yes" : "no",
+			 d->has_battery ? "yes" : "no");
 	else
 		dev_info(&pdev->dev,
-			 "kbd timeout: %s, usb charging: %s, profiles: mask 0x%02x, lcd overdrive: %s, battery: %s\n",
+			 "kbd timeout: %s, usb charging: %s, profiles: mask 0x%02x, lcd overdrive: %s, boot sound: %s, battery: %s\n",
 			 d->has_kbd_timeout ? "yes" : "no", d->has_usb_charging ? "yes" : "no",
 			 d->profiles_mask, d->has_lcd_overdrive ? "yes" : "no",
-			 d->has_battery ? "yes" : "no");
+			 d->has_boot_sound ? "yes" : "no", d->has_battery ? "yes" : "no");
 	return 0;
 }
 

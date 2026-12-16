@@ -41,8 +41,8 @@ Technical reference for what the BIOS of an Acer Nitro/Predator exposes to the o
 | Method | Input | Output / semantics |
 |---|---|---|
 | 5 GetGamingSysInfo | byte 0 = cmd (0/1/2), byte 1 = sensor index | cmd 0: mask in bytes 3-4; cmd 1: value in bytes 1-2 (temp °C; 16-bit RPM); cmd 2: AC in byte 5 |
-| 23 GetGamingMiscSetting | byte 0 = index | byte 1 = value. Indexes that respond on this model: 0x07 (0xFF), 0x08 (1), **0x0A profile mask**, **0x0B current profile**. 1-6, 9, 12, 13, 15, 16 → not supported; 0, 14, 17+ → invalid. (0x05/0x07 = OC in `acer-wmi`; 0x06 = boot sound/animation in Linuwu — not supported here.) |
-| 22 SetGamingMiscSetting | byte 0 = index, byte 1 = value | profile: 0 quiet, 1 balanced, 4 performance, 5 turbo, 6 eco |
+| 23 GetGamingMiscSetting | byte 0 = index | byte 1 = value. Indexes that respond on this model: 0x07 (0xFF), 0x08 (1), **0x0A profile mask**, **0x0B current profile**. 1-6, 9, 12, 13, 15, 16 → not supported; 0, 14, 17+ → invalid. (0x05/0x07 = OC in `acer-wmi`; 0x06 = boot animation and sound, §4.1 — not supported here.) |
+| 22 SetGamingMiscSetting | byte 0 = index, byte 1 = value | profile: 0 quiet, 1 balanced, 4 performance, 5 turbo, 6 eco; 0x06 boot animation and sound: 1 on, 0 off (§4.1) |
 | 15 GetGamingFanBehavior | u16 fan bitmap (**id 1 = bit 0, id 4 = bit 3**) | byte 1: 2-bit mode per fan index (bitmap 0x09 → `0x41` = both auto) |
 | 14 SetGamingFanBehavior | u16 bitmap + 2-bit mode at `16 + 2·i` (1 auto, 2 max, 3 manual) | e.g. `0x410009` both auto, `0x820009` both max, `0xC30009` both manual |
 | 17 GetGamingFanSpeed / 16 Set | byte 0 = fan id (1 CPU, 4 GPU), byte 1 = speed (`pct·256/100`) | only ids 1 and 4 respond |
@@ -51,6 +51,20 @@ Technical reference for what the BIOS of an Acer Nitro/Predator exposes to the o
 | 21 GetGamingKBBacklight, 7 GetGamingRgbKb | — | status 1 for any input: no RGB/zone keyboard API (single-color backlight) |
 | 4/11/13 LEDs | — | status 1/2: no Turbo key LED, light bar or logo |
 | 25 GetCPUOverclockingProfile | — | ReturnCode 1: no CPU OC |
+
+### 4.1 Boot animation and sound (misc setting 0x06)
+
+The animation and sound some models play at power-on are switched by misc setting 6. The format below is [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense)'s (`boot_animation_sound` in `src/linuwu_sense.c`); this project has not run it on hardware that has the feature.
+
+| Call | Input | Answer |
+|---|---|---|
+| 23 GetGamingMiscSetting | u32 `0x00000006` | byte 0 status, byte 1 value: `00 01` on (Linuwu reads the whole answer as `0x100`), `00 00` off |
+| 22 SetGamingMiscSetting | u64 `0x0106` on, `0x0006` off | byte 0 status |
+
+- **What the firmware answers.** Nitro ANV15-52: status 1 (not supported), measured with the Get probes of §4. Nitro AN515-58: the AML sends index 6 to SMM for both Get and Set (§12), so its answer is not known. Linuwu-Sense has no detection: it shows the attribute on every model of its `predator_v4`/`nitro_v4` quirk lists, the ANV15-52 included, where its reads would give -1.
+- **Detection in `acer-wmi-extras`.** The `boot_sound` attribute (0/1, read-write) exists only when the Get answers status 0 with value 0 or 1 twice in a row at load time (up to four tries, 100 ms apart). Unlike the overdrive's whole 8-byte answer (§13), a 0 or 1 in byte 1 is easy to get from a call racing another module (§9), and a stray status 0 must not show the switch; an answer of 1 (not supported) ends the probe at once.
+- **Write.** Linuwu's values, then a read. The write counts only when the value read back is the one written; otherwise the attribute returns an error and logs `boot sound N not taken: …`. Writing the previous value undoes a change. Like overdrive, `acerd` assumes the firmware keeps it and neither restores it at boot nor puts it in scenarios.
+- **Before the write is trusted**, an owner of a laptop whose probe line says `boot sound: yes` should: send `tools/survey.sh --probes` with `acerd` stopped (it records the Get of misc index 6); write `0` to `/sys/devices/platform/acer-wmi-extras/boot_sound` and reboot (no animation or sound); write `1` and reboot (both back). `drivers/acer-wmi-extras/test.sh` flips the value and puts it back.
 
 ## 5. APGeAction — decoding (validated with reversible writes)
 
@@ -80,7 +94,7 @@ Bit 0x08 of the keyboard response is the same one `WMID.GOTS(0x84)` returns when
 - Keyboard: single color; configurable 30 s timeout (APGe). Whether it has a numeric keypad (it does) is not reported anywhere: no WMI method answers it, no DMI type 170 code describes the layout (§5), and `atkbd` advertises every keypad key on any keyboard. `acerd` takes it from the screen size in the model name (`numpad`, api-dbus §3).
 - Off-state USB charging: 0/10/20/30 %.
 - Battery: 80 % limit, calibration, voltage/current/temperature; no adaptive charging.
-- None: RGB/zones, extra LEDs, CPU OC, fan table, LCD overdrive (method 3 answers 0xFF, §13); boot sound has no known path.
+- None: RGB/zones, extra LEDs, CPU OC, fan table, LCD overdrive (method 3 answers 0xFF, §13), boot animation and sound (misc setting 6 answers status 1, §4.1).
 
 ### Validation of the `acer-wmi-extras` module (ANV15-52, 2026-10-12)
 

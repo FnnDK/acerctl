@@ -42,7 +42,7 @@ Fans
   fan <cpu|gpu|all> auto|max      firmware curve / full speed
   fan <cpu|gpu|all> <percent>     manual speed
 
-Keyboard, lighting, battery, USB, display
+Keyboard, lighting, battery, USB, display, boot
   kbd timeout <seconds>           backlight timeout (values in caps)
   light                           effect of each RGB lighting device
   light <device> [effect] [--color C[,C...]] [--speed N] [--brightness PCT]
@@ -54,6 +54,7 @@ Keyboard, lighting, battery, USB, display
   battery calibrate start|stop    calibration (needs AC)
   usb-charging <percent>          charge USB devices while off (0 = off)
   lcd-overdrive [on|off]          faster panel response, where the firmware has it
+  boot-sound [on|off]             the animation and sound at power-on, where the firmware has it
 
 Scenarios
   scenario [list]                 saved scenarios; * marks the active one
@@ -120,7 +121,7 @@ func main() {
 	commands := map[string]func([]string) error{
 		"status": runStatusCommand, "caps": runCapabilitiesCommand, "monitor": runMonitorCommand,
 		"mode": runModeCommand, "fan": runFanCommand, "fans": runFanCommand, "kbd": runKeyboardCommand, "light": runLightCommand,
-		"battery": runBatteryCommand, "usb-charging": runUSBChargingCommand, "lcd-overdrive": runLCDOverdriveCommand,
+		"battery": runBatteryCommand, "usb-charging": runUSBChargingCommand, "lcd-overdrive": lcdOverdriveSwitch.run, "boot-sound": bootSoundSwitch.run,
 		"scenario": runScenarioCommand, "scenarios": runScenarioCommand, "appsync": runAppSyncCommand,
 		"setup": runSetupCommand, "reload": runReloadCommand, "version": runVersionCommand, "update": runUpdateCommand,
 		"turbo-key": runTurboKeyCommand, "simulate": runSimulateCommand,
@@ -207,8 +208,10 @@ func runStatusCommand(args []string) error {
 		}
 	}
 	printRow("Battery", batteryLine(capabilities, battery))
-	if _, ok := capabilities["lcd_overdrive"]; ok {
-		printRow("Display", "LCD overdrive "+onOff(system["LcdOverdrive"].Value()))
+	for _, setting := range firmwareSwitches {
+		if _, ok := capabilities[setting.capability]; ok {
+			printRow(setting.row, setting.label+" "+onOff(system[setting.property].Value()))
+		}
 	}
 	// a scenario combines mode, fans and keyboard: nothing to show without them
 	_, hasProfiles := capabilities["profiles"]
@@ -847,28 +850,47 @@ func runUSBChargingCommand(args []string) error {
 	return daemonClient.Call(client.IfBattery, "SetUsbCharging", nil, uint32(percent))
 }
 
-func runLCDOverdriveCommand(args []string) error {
+// firmwareSwitch is a setting the firmware only turns on or off: a System
+// property and its Set method (docs/api-dbus.md §2).
+type firmwareSwitch struct {
+	command    string // acerctl command
+	capability string // System.Capabilities key
+	property   string // System property; its setter is "Set" + property
+	label      string // what it is, in output
+	row        string // its row in status
+}
+
+var (
+	lcdOverdriveSwitch = firmwareSwitch{"lcd-overdrive", "lcd_overdrive", "LcdOverdrive", "LCD overdrive", "Display"}
+	bootSoundSwitch    = firmwareSwitch{"boot-sound", "boot_sound", "BootSound", "boot animation and sound", "Boot"}
+	firmwareSwitches   = []firmwareSwitch{lcdOverdriveSwitch, bootSoundSwitch}
+)
+
+// run shows the switch, or turns it on or off.
+func (setting firmwareSwitch) run(args []string) error {
 	if len(args) == 0 {
-		property, err := daemonClient.Property(client.IfSystem, "LcdOverdrive")
+		property, err := daemonClient.Property(client.IfSystem, setting.property)
 		if err != nil {
 			return err
 		}
 		if isJSONOutput {
 			return printJSON(plain(property))
 		}
-		if ok, err := hasCapability("lcd_overdrive"); err != nil {
+		hasSwitch, err := hasCapability(setting.capability)
+		if err != nil {
 			return err
-		} else if !ok {
-			fmt.Println("no LCD overdrive control: the firmware exposes none on this machine")
+		}
+		if !hasSwitch {
+			fmt.Printf("no %s control: the firmware exposes none on this machine\n", setting.label)
 			return nil
 		}
-		fmt.Println("LCD overdrive " + onOff(property.Value()))
+		fmt.Println(setting.label + " " + onOff(property.Value()))
 		return nil
 	}
 	if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
-		return newUsageError("lcd-overdrive [on|off]")
+		return newUsageError("%s [on|off]", setting.command)
 	}
-	return daemonClient.Call(client.IfSystem, "SetLcdOverdrive", nil, args[0] == "on")
+	return daemonClient.Call(client.IfSystem, "Set"+setting.property, nil, args[0] == "on")
 }
 
 // ---- scenarios -------------------------------------------------------------

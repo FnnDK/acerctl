@@ -205,7 +205,6 @@ func (d *Daemon) export() error {
 			"Model":        {Value: toVariants(d.hw.Model), Emit: prop.EmitTrue},
 			"SenseKey":     {Value: d.senseKey(), Emit: prop.EmitTrue},
 			"TurboKey":     {Value: d.turboKey(), Emit: prop.EmitTrue},
-			"LcdOverdrive": {Value: d.isLCDOverdriveOn(), Emit: prop.EmitTrue},
 			"Setup":        {Value: d.setupItems(), Emit: prop.EmitTrue},
 		},
 		ifMode: {
@@ -236,6 +235,9 @@ func (d *Daemon) export() error {
 			"AppSync":   {Value: false, Emit: prop.EmitTrue}, // set when the watcher starts
 		},
 		ifUpdate: buildUpdateSpec(d.updateValues()),
+	}
+	for _, setting := range firmwareSwitches {
+		spec[ifSystem][setting.property] = &prop.Prop{Value: d.isSwitchOn(setting), Emit: prop.EmitTrue}
 	}
 	var err error
 	d.properties, err = prop.Export(d.conn, objectPath, spec)
@@ -344,7 +346,7 @@ func (d *Daemon) refreshSlow() {
 	d.setProp(ifBattery, "ChargeLimit", d.isChargeLimitOn())
 	d.updateCalibrating()
 	d.setProp(ifBattery, "UsbCharging", d.usbCharging())
-	d.setProp(ifSystem, "LcdOverdrive", d.isLCDOverdriveOn())
+	d.refreshSwitches()
 	d.setProp(ifBattery, "Health", d.health())
 }
 
@@ -782,14 +784,6 @@ func (d *Daemon) usbCharging() uint32 {
 	}
 	percent, _ := d.hw.USB.Get()
 	return percent
-}
-
-func (d *Daemon) isLCDOverdriveOn() bool {
-	if d.hw.Overdrive == nil {
-		return false
-	}
-	isOn, _ := d.hw.Overdrive.IsOn()
-	return isOn
 }
 
 func (d *Daemon) health() map[string]dbus.Variant {

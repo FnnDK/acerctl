@@ -14,13 +14,20 @@ import type { Page } from './page'
 
 const appIcon = { nitro: iconNitro, predator: iconPredator, acer: iconAcer }[flavor]
 
+// Settings the firmware only turns on or off (System.LcdOverdrive, System.BootSound):
+// a switch row each, hidden where the firmware has none.
+const FIRMWARE_SWITCHES = [
+  { attr: 'data-overdrive', capability: 'lcd_overdrive', property: 'LcdOverdrive', text: 'set.overdrive', set: App.SetLcdOverdrive },
+  { attr: 'data-boot', capability: 'boot_sound', property: 'BootSound', text: 'set.boot', set: App.SetBootSound },
+]
+
 export function settings(): Page {
   const root = elementFrom(`<section>
     <div class="page-head"><div><h1>${t('set.title')}</h1><p>${t('set.sub')}</p></div></div>
     <div class="card" data-machine>
       <h2>${t('set.machine')}</h2>
       <div class="setting" data-usb-row><div class="label"><b>${t('set.usb')}</b><span>${t('set.usb_hint')}</span></div>${SegmentedControl('data-usb')}</div>
-      <div class="setting" data-overdrive-row><div class="label"><b>${t('set.overdrive')}</b><span>${t('set.overdrive_hint')}</span></div>${Switch('data-overdrive')}</div>
+      ${FIRMWARE_SWITCHES.map(setting => `<div class="setting" ${setting.attr}-row><div class="label"><b>${t(setting.text)}</b><span>${t(setting.text + '_hint')}</span></div>${Switch(setting.attr)}</div>`).join('')}
       <div class="setting" data-key-row><div class="label"><b>${t('set.key')}</b><span>${t('set.key_hint')}</span></div>
         ${SegmentedControl('data-key', [{ value: 'app', label: t('set.key_app') }, { value: 'cycle', label: t('set.key_cycle') }])}</div>
       <div class="setting" data-turbo-key-row><div class="label"><b>${t('set.turbo_key')}</b><span>${t('set.turbo_key_hint')}</span></div>
@@ -65,8 +72,11 @@ export function settings(): Page {
   // ---- this machine ----
   const usbCharging = bindSegmentedControl(find(root, '[data-usb]'), value => runAction(App.SetUsbCharging(Number(value))))
   let builtUsbLevels = ''
-  const overdriveCheckbox = find<HTMLInputElement>(root, '[data-overdrive]')
-  bindSwitch(overdriveCheckbox, isOn => runAction(App.SetLcdOverdrive(isOn)))
+  const firmwareSwitches = FIRMWARE_SWITCHES.map(setting => {
+    const checkbox = find<HTMLInputElement>(root, `[${setting.attr}]`)
+    bindSwitch(checkbox, isOn => runAction(setting.set(isOn)))
+    return { ...setting, checkbox }
+  })
   const senseKey = bindSegmentedControl(find(root, '[data-key]'), value => runAction(App.SetSenseKey(value)))
   const turboKey = bindSegmentedControl(find(root, '[data-turbo-key]'), value => runAction(App.SetTurboKey(value)))
   find(root, '[data-reload]').onclick = () => runAction(App.Reload(), t('done'))
@@ -197,8 +207,10 @@ export function settings(): Page {
       }
       usbCharging.select(current.battery?.UsbCharging)
 
-      setHidden(root, '[data-overdrive-row]', !capabilities().lcd_overdrive)
-      overdriveCheckbox.checked = !!current.system?.LcdOverdrive
+      for (const setting of firmwareSwitches) {
+        setHidden(root, `[${setting.attr}-row]`, !capabilities()[setting.capability])
+        setting.checkbox.checked = !!current.system?.[setting.property]
+      }
 
       setHidden(root, '[data-setup-row]', !setupItems().length)
       setText(root, '[data-setup-hint]', isSetupPending() ? t('set.setup_pending') : t('set.setup_reboot'))

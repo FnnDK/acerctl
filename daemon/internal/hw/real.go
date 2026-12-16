@@ -42,7 +42,10 @@ func Probe() *Hardware {
 		hardware.USB = &extrasUSB{}
 	}
 	if exists(filepath.Join(extrasDir, "lcd_overdrive")) {
-		hardware.Overdrive = extrasOverdrive{}
+		hardware.Overdrive = extrasSwitch("lcd_overdrive")
+	}
+	if exists(filepath.Join(extrasDir, "boot_sound")) {
+		hardware.BootSound = extrasSwitch("boot_sound")
 	}
 	if batteryControl := probeBatteryControl(); batteryControl != nil {
 		hardware.BatteryCtl = batteryControl
@@ -386,7 +389,7 @@ func (ct *cpuThermal) Temps() (map[string]float64, error) {
 	return map[string]float64{"cpu": float64(milliCelsius) / 1000}, nil
 }
 
-// ---- acer-wmi-extras: keyboard timeout, USB charging, LCD overdrive --------
+// ---- acer-wmi-extras: keyboard timeout, USB charging, on/off switches ------
 
 type extrasKeyboard struct{}
 
@@ -414,20 +417,22 @@ func (extrasUSB) Set(percent uint32) error {
 	return writeStr(filepath.Join(extrasDir, "usb_charging"), strconv.FormatUint(uint64(percent), 10))
 }
 
-// extrasOverdrive exists only where the firmware answered the module's
-// probe with a known state; the module checks each write by reading back.
-type extrasOverdrive struct{}
+// extrasSwitch is a 0/1 attribute of acer-wmi-extras, named by its value
+// (lcd_overdrive, boot_sound). The module creates each one only where the
+// firmware answered its probe with a known state, and checks each write by
+// reading it back.
+type extrasSwitch string
 
-func (extrasOverdrive) IsOn() (bool, error) {
-	state, err := readInt(filepath.Join(extrasDir, "lcd_overdrive"))
+func (attribute extrasSwitch) IsOn() (bool, error) {
+	state, err := readInt(filepath.Join(extrasDir, string(attribute)))
 	return state == 1, err
 }
-func (extrasOverdrive) SetOn(isOn bool) error {
+func (attribute extrasSwitch) SetOn(isOn bool) error {
 	value := "0"
 	if isOn {
 		value = "1"
 	}
-	return writeStr(filepath.Join(extrasDir, "lcd_overdrive"), value)
+	return writeStr(filepath.Join(extrasDir, string(attribute)), value)
 }
 
 // ---- acer-wmi-battery: charge limit, calibration ---------------------------

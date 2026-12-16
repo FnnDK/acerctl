@@ -54,6 +54,7 @@ run_acerctl fan all auto
 run_acerctl kbd timeout 0
 run_acerctl usb-charging 20
 run_acerctl lcd-overdrive on
+run_acerctl boot-sound off
 run_acerctl battery limit off
 run_acerctl battery limit on
 run_acerctl battery calibrate start

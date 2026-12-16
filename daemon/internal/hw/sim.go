@@ -17,6 +17,7 @@ type simModel struct {
 	hasUSBCharging     bool     // USB charging while off (acer-wmi-extras)
 	hasKeyboardTimeout bool     // single-colour backlight timeout (acer-wmi-extras)
 	hasLCDOverdrive    bool     // panel overdrive switch (acer-wmi-extras)
+	hasBootSound       bool     // boot animation and sound switch (acer-wmi-extras)
 	lights             []LightDevice
 	initial            map[string]LightState // what the readable devices report at start
 	health             Health                // battery readings
@@ -44,8 +45,9 @@ var (
 // Predators follow what public sources report (docs/firmware-wmi.md §11),
 // not a machine we could test, with the ANV15-52's battery:
 //   - PHN16-72: 4-zone keyboard (methods 6/20, target 1) and logo (method 20,
-//     target 2, the light bar channel of other models); LCD overdrive, which
-//     Linuwu-Sense offers on its Predator models (docs/firmware-wmi.md §13);
+//     target 2, the light bar channel of other models); LCD overdrive and
+//     the boot animation and sound, which Linuwu-Sense offers on its Predator
+//     models (docs/firmware-wmi.md §13, §4.1);
 //   - PH16-71: USB keyboard that cannot be read back, and a light bar
 //     (method 20, target 2); no single-colour backlight timeout;
 //   - PH16-72: product photos show a light bar behind the lid and a lit lid
@@ -65,7 +67,7 @@ var simModels = map[string]simModel{
 	"PHN16-72": {
 		product: "Predator PHN16-72", bios: "V1.31",
 		profiles: predatorProfiles,
-		hasFans:  true, hasGPU: true, hasUSBCharging: true, hasKeyboardTimeout: true, hasLCDOverdrive: true,
+		hasFans:  true, hasGPU: true, hasUSBCharging: true, hasKeyboardTimeout: true, hasLCDOverdrive: true, hasBootSound: true,
 		health: nitroHealth,
 		lights: []LightDevice{
 			{ID: "keyboard", Effects: ecEffects, Zones: 4, Speed: Range{1, 9}, Directions: leftRight, Readback: true},
@@ -152,7 +154,10 @@ func Simulate(model string) (*Hardware, error) {
 		hardware.Keyboard = simulated
 	}
 	if spec.hasLCDOverdrive {
-		hardware.Overdrive = simulated
+		hardware.Overdrive = &simSwitch{}
+	}
+	if spec.hasBootSound {
+		hardware.BootSound = &simSwitch{isOn: true} // on, as the firmware ships it
 	}
 	if len(spec.lights) > 0 {
 		hardware.Lights = simLights{simulated, spec.lights}
@@ -169,7 +174,6 @@ type sim struct {
 	timeout        uint32
 	isOn           bool
 	usb            uint32
-	isOverdriveOn  bool
 	hasChargeLimit bool
 	isCalibrating  bool
 	power          Power
@@ -307,8 +311,6 @@ func (s *sim) On() (bool, error)               { return s.isOn, nil }
 func (s *sim) Values() []uint32                { return []uint32{0, 10, 20, 30} }
 func (s *sim) Get() (uint32, error)            { return s.usb, nil }
 func (s *sim) SetUSB(percent uint32) error     { s.usb = percent; return nil }
-func (s *sim) IsOn() (bool, error)             { return s.isOverdriveOn, nil }
-func (s *sim) SetOn(isOn bool) error           { s.isOverdriveOn = isOn; return nil }
 func (s *sim) HasChargeLimit() bool            { return true }
 func (s *sim) HasCalibration() bool            { return true }
 func (s *sim) ChargeLimit() (bool, error)      { return s.hasChargeLimit, nil }
@@ -337,6 +339,24 @@ func (u simUSB) Set(percent uint32) error { return u.SetUSB(percent) }
 func (u simUSB) Values() []uint32         { return u.sim.Values() }
 func (u simUSB) Get() (uint32, error) {
 	return u.sim.Get()
+}
+
+// simSwitch is a firmware on/off setting of a simulated model.
+type simSwitch struct {
+	mu   sync.Mutex
+	isOn bool
+}
+
+func (s *simSwitch) IsOn() (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.isOn, nil
+}
+func (s *simSwitch) SetOn(isOn bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.isOn = isOn
+	return nil
 }
 
 // simLights is the Lighting of a simulated model: it keeps what was set and

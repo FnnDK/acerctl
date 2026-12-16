@@ -53,6 +53,7 @@
     "List": []
   },
   "System": {
+    "BootSound": false,
     "Capabilities": {
       "battery": {
         "calibration": true,
@@ -143,6 +144,9 @@ $ acerctl usb-charging 20
 $ acerctl lcd-overdrive on
 acerctl: not supported: LCD overdrive is not available on this hardware
 [exit 1]
+$ acerctl boot-sound off
+acerctl: not supported: boot animation and sound is not available on this hardware
+[exit 1]
 $ acerctl battery limit off
 [exit 0]
 $ acerctl battery limit on
@@ -204,6 +208,7 @@ $ acerctl battery calibrate start
     "List": []
   },
   "System": {
+    "BootSound": false,
     "Capabilities": {
       "battery": {
         "calibration": true,
