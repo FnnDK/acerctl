@@ -222,7 +222,7 @@ The app uses its own dark theme, with an integrated title bar that follows GNOME
 | ![Monitor](docs/screenshots/acer/monitor.png) | ![Battery](docs/screenshots/acer/battery.png) |
 | ![Settings](docs/screenshots/acer/settings.png) | |
 
-<sub>Aspire AG15-71P, real machine with the daemon in read-only mode (`acerd --dry-run`). Its firmware has no operating modes, fans or keyboard backlight, so those screens and cards do not show up.</sub>
+<sub>Daemon in simulated mode (`acerd --simulate AG15-71P`: the Aspire's capabilities and battery readings, taken from the real machine). Its firmware has no operating modes, fans or keyboard backlight, so those screens and cards do not show up.</sub>
 
 </details>
 
