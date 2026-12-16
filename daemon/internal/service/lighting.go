@@ -23,6 +23,9 @@ func (l *lightingIface) SetLight(sender dbus.Sender, id string, fields map[strin
 	if !ok {
 		return newInvalidError("unknown lighting device %q (%v)", id, daemon.lightIDs())
 	}
+	if daemon.hw.Lights.IsLocked() {
+		return newNotAllowedError("%v", hw.ErrLightingLocked)
+	}
 	if err := daemon.authorize(sender, actionControl); err != nil {
 		return err
 	}
@@ -133,9 +136,11 @@ func (d *Daemon) refreshLights() { d.setProp(ifLighting, "Devices", d.lightState
 
 // restoreLights reapplies the remembered effects: the PH16-71 firmware loses
 // its lighting at boot and on resume, and a USB keyboard cannot tell. A
-// readable device that already shows the remembered state is left alone.
+// readable device that already shows the remembered state is left alone,
+// unless its readback cannot tell it went dark (NeedsWake). Nothing is
+// written while the lighting is locked.
 func (d *Daemon) restoreLights() {
-	if d.hw.Lights == nil {
+	if d.hw.Lights == nil || d.hw.Lights.IsLocked() {
 		return
 	}
 	saved := d.stateStore.LightsSnapshot()
@@ -149,14 +154,14 @@ func (d *Daemon) restoreLights() {
 			slog.Warn("lighting: ignoring a remembered state the device does not take", "device", device.ID, "err", err)
 			continue
 		}
-		if device.Readback {
+		if device.Readback && !device.NeedsWake {
 			if have, err := d.hw.Lights.Get(device.ID); err == nil && reflect.DeepEqual(have, want) {
 				continue
 			} else if err != nil && !errors.Is(err, hw.ErrNoReadback) {
 				slog.Warn("lighting: read failed", "device", device.ID, "err", err)
 			}
 		}
-		if err := d.hw.Lights.Set(device.ID, want); err != nil {
+		if err := d.hw.Lights.Restore(device.ID, want); err != nil {
 			slog.Error("lighting: restore failed", "device", device.ID, "err", err)
 			continue
 		}

@@ -47,6 +47,9 @@ func Probe() *Hardware {
 	if exists(filepath.Join(extrasDir, "boot_sound")) {
 		hardware.BootSound = extrasSwitch("boot_sound")
 	}
+	if lights := probeLighting(); lights != nil {
+		hardware.Lights = lights
+	}
 	if batteryControl := probeBatteryControl(); batteryControl != nil {
 		hardware.BatteryCtl = batteryControl
 	}

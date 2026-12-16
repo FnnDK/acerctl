@@ -1,4 +1,5 @@
-import { App, capabilities, elementFrom, find, runAction, setHidden, type Dict } from '../core'
+import { BrowserOpenURL } from '../../wailsjs/runtime/runtime'
+import { App, capabilities, elementFrom, find, runAction, setHidden, showToast, type Dict, type State } from '../core'
 import { isColorPickerOpen, mountColorPickers } from '../components/ColorPicker'
 import { isDropdownFocused, mountDropdowns } from '../components/Dropdown'
 import { Keyboard, paintKeyboard, setKeyboardLit } from '../components/Keyboard'
@@ -7,7 +8,11 @@ import { bindSegmentedControl, SegmentedControl, type SegmentedControlHandle } f
 import { bindSlider, Slider, type SliderControl } from '../components/Slider'
 import { colorAt, colorCount, defaultLightState, setEffectPreview, type LightDevice } from '../lightDevice'
 import { t } from '../i18n'
+import { icon } from '../icons'
 import type { Page } from './page'
+
+// how to run the lighting test that turns lighting changes on (acerd's lighting_locked)
+const lightingTestURL = 'https://github.com/FnnDK/acerctl/blob/main/docs/hardware-reports.md#lighting-test'
 
 const deviceLabel = (id: string) => (t('light.dev.' + id) === 'light.dev.' + id ? id : t('light.dev.' + id))
 
@@ -31,7 +36,7 @@ function deviceSectionHtml(id: string, device: LightDevice): string {
     <div class="setting" data-row="direction"><div class="label"><b>${t('light.direction')}</b></div>
       ${SegmentedControl('data-dirs', device.directions.map(direction => ({ value: direction, label: t('light.dir.' + direction) })))}</div>
     <div class="setting"><div class="label"><b>${t('light.brightness')}</b></div>${Slider({ attr: 'data-bright', min: 0, max: 100, className: 'light-slider' })}</div>
-    ${device.readback ? '' : `<p class="muted small" data-noreadback>${t('light.noreadback')}</p>`}
+    ${device.readback ? '' : `<p class="muted small" data-noreadback></p>`}
   </div>`
 }
 
@@ -40,6 +45,8 @@ interface DeviceControls { directions: SegmentedControlHandle, speed: SliderCont
 export function lighting(): Page {
   const root = elementFrom(`<section>
     <div class="page-head"><div><h1>${t('light.title')}</h1><p data-sub></p></div></div>
+    <div class="note warn light-locked hidden" data-locked>${icon('info')}<span><b>${t('light.locked_title')}.</b> ${t('light.locked_note')}</span>
+      <button class="btn sm" type="button" data-locked-guide>${t('light.locked_guide')}</button></div>
     <div class="light-group" data-keyboard-group>
       <div class="light-art" data-art>${Keyboard(false)}</div>
       <div class="card light-card">
@@ -70,7 +77,20 @@ export function lighting(): Page {
   const deviceControls = new Map<string, DeviceControls>()
   const zoneColorMemory: Record<string, string[]> = {} // last per-zone colours, kept across effect changes
 
-  const sendLight = (id: string, fields: Dict) => runAction(App.SetLight(id, fields))
+  find(root, '[data-locked-guide]').addEventListener('click', () => BrowserOpenURL(lightingTestURL))
+  let isLocked = false, shownState: State | undefined
+  // While locked, acerd refuses changes (NotAllowed); the page says why in the
+  // user's language and puts the controls back on what the lighting shows.
+  const sendLight = (id: string, fields: Dict) => {
+    if (!isLocked) {
+      runAction(App.SetLight(id, fields))
+      return
+    }
+    showToast(t('light.locked_title'), t('light.locked_toast'), 'error')
+    const focused = document.activeElement as HTMLElement | null
+    focused?.blur() // a focused dropdown keeps its choice otherwise
+    if (shownState) page.update(shownState)
+  }
 
   function buildDeviceSections() {
     keyboardSections.innerHTML = devices.keyboard ? deviceSectionHtml('keyboard', devices.keyboard) : ''
@@ -127,12 +147,17 @@ export function lighting(): Page {
     controls.speed.showValue(shownState.speed ?? device.speed[0])
     controls.brightness.showValue(shownState.brightness ?? 0)
     paintSwatch(find(section, '[data-swatch]'), lightState, device)
+    const noReadbackNote = section.querySelector('[data-noreadback]')
+    if (noReadbackNote) noReadbackNote.textContent = lightState ? t('light.noreadback') : t('light.noreadback_unknown')
   }
 
-  return {
+  const page: Page = {
     element: root,
     isLive: true, // the daemon refreshes the on/off state while someone watches the Monitor
     update(current) {
+      shownState = current
+      isLocked = capabilities().lighting_locked === true
+      setHidden(root, '[data-locked]', !isLocked)
       const backlight = capabilities().kbd_backlight
       const lightingCapabilities: Record<string, LightDevice> = capabilities().lighting ?? {}
       find(root, '[data-sub]').textContent = Object.keys(lightingCapabilities).some(id => id !== 'keyboard') ? t('light.sub_rgb') : t('light.sub')
@@ -178,4 +203,5 @@ export function lighting(): Page {
       }
     },
   }
+  return page
 }

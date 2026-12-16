@@ -23,6 +23,8 @@ NoNewPrivileges=yes
 # the package manager itself runs in the transient acerctl-update.service.
 RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
 DeviceAllow=char-input r
+# Lighting of USB keyboards (feature reports on their hidraw node).
+DeviceAllow=char-hidraw rw
 # nvidia-smi / NVML need the NVIDIA character devices.
 DeviceAllow=char-nvidia rw
 DeviceAllow=char-nvidiactl rw

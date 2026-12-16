@@ -1,0 +1,4 @@
+DRIVER=hid-generic
+HID_ID=0003:000004F2:00000117
+HID_NAME=Chicony USB Keyboard
+HID_PHYS=usb-0000:00:14.0-7/input0
