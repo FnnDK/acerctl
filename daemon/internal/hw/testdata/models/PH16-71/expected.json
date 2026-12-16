@@ -40,6 +40,97 @@
       "nvml": false,
       "oc": false
     },
+    "lighting": {
+      "keyboard": {
+        "directions": [
+          "left",
+          "right"
+        ],
+        "effects": [
+          "static",
+          "breathing",
+          "wave",
+          "snake",
+          "ripple",
+          "rainbow",
+          "rain",
+          "lightning",
+          "spot",
+          "stars",
+          "fireball",
+          "snow",
+          "heartbeat"
+        ],
+        "readback": false,
+        "speed": {
+          "Min": 1,
+          "Max": 9
+        },
+        "with_color": [
+          "static",
+          "breathing",
+          "snake",
+          "ripple",
+          "rain",
+          "lightning",
+          "spot",
+          "stars",
+          "fireball",
+          "snow",
+          "heartbeat"
+        ],
+        "with_direction": [
+          "wave"
+        ],
+        "with_speed": [
+          "breathing",
+          "wave",
+          "snake",
+          "ripple",
+          "rainbow",
+          "rain",
+          "lightning",
+          "spot",
+          "stars",
+          "fireball",
+          "snow",
+          "heartbeat"
+        ],
+        "zones": 0
+      },
+      "lightbar": {
+        "directions": [],
+        "effects": [
+          "static",
+          "breathing",
+          "neon",
+          "rainbow",
+          "wave",
+          "ripple"
+        ],
+        "readback": true,
+        "speed": {
+          "Min": 1,
+          "Max": 5
+        },
+        "with_color": [
+          "static",
+          "breathing",
+          "wave",
+          "ripple"
+        ],
+        "with_direction": [],
+        "with_speed": [
+          "breathing",
+          "neon",
+          "rainbow",
+          "wave",
+          "ripple"
+        ],
+        "zones": 0
+      }
+    },
+    "lighting_locked": true,
     "numpad": true,
     "profiles": [
       "low-power",

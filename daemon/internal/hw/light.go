@@ -45,11 +45,26 @@ type LightDevice struct {
 	ID         string   // keyboard, lightbar, logo
 	Effects    []string // keys of Effects, in display order
 	Zones      uint32   // "static" takes one colour per zone; 0 = one colour for the device
-	Speed      Range    // effect speed in firmware steps (1-9 on the EC keyboard)
+	Speed      Range    // effect speed steps, higher is faster (1-9 on the keyboards)
 	Directions []string // "left", "right"; empty when no effect has a direction
+	// Params replaces the Effects entry of an effect that uses other fields
+	// on this device (the light bar's wave takes a colour).
+	Params map[string]EffectParams
 	// Readback is false when the device cannot be read (USB keyboards): the
 	// daemon then shows what it last applied.
 	Readback bool
+	// NeedsWake is a device that stays dark after boot, resume or brightness
+	// 0 until it gets a breathing frame, while its readback already shows the
+	// new state (the PH16-71's light bar): restores always rewrite it.
+	NeedsWake bool
+}
+
+// params is what an effect uses on this device.
+func (d LightDevice) params(effect string) EffectParams {
+	if params, ok := d.Params[effect]; ok {
+		return params
+	}
+	return Effects[effect]
 }
 
 // LightState is the effect of one device. Fields an effect does not use are
@@ -68,10 +83,23 @@ type Lighting interface {
 	// Get reads a device back; ErrNoReadback when Readback is false.
 	Get(id string) (LightState, error)
 	Set(id string, state LightState) error
+	// Restore is Set at boot and on resume: a NeedsWake device gets its
+	// breathing frame first.
+	Restore(id string, state LightState) error
+	// IsLocked says Set and Restore answer ErrLightingLocked: the devices
+	// can be read, but no Set format is validated on this machine yet.
+	IsLocked() bool
 }
 
 // ErrNoReadback is Lighting.Get on a device that cannot be read.
 var ErrNoReadback = errors.New("the device cannot be read back")
+
+// ErrLightingLocked is Set and Restore on a locked Lighting. Its text is
+// what the daemon answers clients, so it says why and what to do.
+var ErrLightingLocked = errors.New("lighting changes are off on this laptop until a lighting test confirms " +
+	"the formats, so that an untested command cannot hang the embedded controller or leave the lighting " +
+	"in an odd state; to turn them on, run tools/lighting-test.sh and send its report in a GitHub issue " +
+	"(docs/hardware-reports.md, \"Lighting test\")")
 
 var hexColor = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 
@@ -94,7 +122,7 @@ func (d LightDevice) Normalize(state LightState) (LightState, error) {
 	if !isKnown {
 		return state, fmt.Errorf("effect %q not in %v", state.Effect, d.Effects)
 	}
-	params := Effects[state.Effect]
+	params := d.params(state.Effect)
 	if state.Brightness > 100 {
 		return state, fmt.Errorf("brightness %d is not a percentage", state.Brightness)
 	}
@@ -163,7 +191,7 @@ func lightCaps(devices []LightDevice) map[string]interface{} {
 	for _, d := range devices {
 		var colorEffects, speedEffects, directionEffects []string
 		for _, effect := range d.Effects {
-			params := Effects[effect]
+			params := d.params(effect)
 			if params.Color {
 				colorEffects = append(colorEffects, effect)
 			}

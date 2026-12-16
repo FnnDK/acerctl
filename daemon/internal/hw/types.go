@@ -178,6 +178,9 @@ func (h *Hardware) Capabilities() map[string]interface{} {
 	}
 	if h.Lights != nil {
 		capabilities["lighting"] = lightCaps(h.Lights.Devices())
+		if h.Lights.IsLocked() {
+			capabilities["lighting_locked"] = true // read-only until a lighting test (ErrLightingLocked)
+		}
 	}
 	if h.USB != nil {
 		capabilities["usb_charging"] = h.USB.Values()

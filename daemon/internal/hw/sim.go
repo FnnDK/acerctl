@@ -28,22 +28,15 @@ var (
 	// registers, whatever the firmware offers (docs/firmware-wmi.md §8).
 	acerWMIChoices   = []string{"low-power", "quiet", "balanced", "balanced-performance", "performance"}
 	predatorProfiles = acerWMIChoices // the simulated Predators' firmware offers every mode
-	ecEffects        = []string{"static", "breathing", "neon", "wave", "shifting", "zoom", "meteor", "twinkling"}
-	lightbarEffects  = []string{"static", "breathing", "neon", "wave", "twinkling"}
-	leftRight        = []string{"left", "right"}
-	// lighting devices the simulated Predators share
-	usbKeyboard = LightDevice{ID: "keyboard", Effects: []string{"static", "breathing", "wave", "snake", "ripple", "rainbow", "rain",
-		"lightning", "spot", "stars", "fireball", "snow", "heartbeat"}, Speed: Range{1, 9}, Directions: leftRight}
-	lightBar    = LightDevice{ID: "lightbar", Effects: lightbarEffects, Speed: Range{1, 5}, Directions: leftRight, Readback: true}
-	lidLogo     = LightDevice{ID: "logo", Effects: lightbarEffects, Speed: Range{1, 5}, Directions: leftRight, Readback: true}
-	nitroHealth = Health{Cycles: 41, Full: 54_000_000, Design: 57_480_000, Status: "Not charging", Voltage: 16440, Temp: 25.6}
+	nitroHealth      = Health{Cycles: 41, Full: 54_000_000, Design: 57_480_000, Status: "Not charging", Voltage: 16440, Temp: 25.6}
 )
 
 // simModels are the models Simulate knows. The ANV15-52 and AG15-71P values
 // were read from the real machines (the AG15-71P has battery control only:
 // no operating modes, fans, dGPU, USB charging or keyboard backlight). The
 // Predators follow what public sources report (docs/firmware-wmi.md §11),
-// not a machine we could test, with the ANV15-52's battery:
+// not a machine we could test, with the ANV15-52's battery; their lighting
+// devices are the real backends' (light_ec.go, light_usb.go):
 //   - PHN16-72: 4-zone keyboard (methods 6/20, target 1) and logo (method 20,
 //     target 2, the light bar channel of other models); LCD overdrive and
 //     the boot animation and sound, which Linuwu-Sense offers on its Predator
@@ -70,8 +63,8 @@ var simModels = map[string]simModel{
 		hasFans:  true, hasGPU: true, hasUSBCharging: true, hasKeyboardTimeout: true, hasLCDOverdrive: true, hasBootSound: true,
 		health: nitroHealth,
 		lights: []LightDevice{
-			{ID: "keyboard", Effects: ecEffects, Zones: 4, Speed: Range{1, 9}, Directions: leftRight, Readback: true},
-			lidLogo,
+			ecKeyboardDevice(4),
+			logoDevice,
 		},
 		initial: map[string]LightState{
 			"keyboard": {Effect: "static", Brightness: 80, Colors: []string{"#00a2ff", "#3d7bff", "#7a54ff", "#b833ff"}},
@@ -83,7 +76,7 @@ var simModels = map[string]simModel{
 		profiles: predatorProfiles,
 		hasFans:  true, hasGPU: true, hasUSBCharging: true,
 		health: nitroHealth,
-		lights: []LightDevice{usbKeyboard, lightBar},
+		lights: []LightDevice{usbKeyboardDevice, lightBarDevice},
 		initial: map[string]LightState{
 			"lightbar": {Effect: "breathing", Speed: 3, Brightness: 100, Colors: []string{"#00a2ff"}},
 		},
@@ -93,7 +86,7 @@ var simModels = map[string]simModel{
 		profiles: predatorProfiles,
 		hasFans:  true, hasGPU: true, hasUSBCharging: true,
 		health: nitroHealth,
-		lights: []LightDevice{usbKeyboard, lightBar, lidLogo},
+		lights: []LightDevice{usbKeyboardDevice, lightBarDevice, logoDevice},
 		initial: map[string]LightState{
 			"lightbar": {Effect: "breathing", Speed: 3, Brightness: 100, Colors: []string{"#00a2ff"}},
 			"logo":     {Effect: "static", Brightness: 100, Colors: []string{"#00a2ff"}},
@@ -367,6 +360,7 @@ type simLights struct {
 }
 
 func (l simLights) Devices() []LightDevice { return l.devices }
+func (l simLights) IsLocked() bool         { return false }
 
 func (l simLights) device(id string) (LightDevice, error) {
 	for _, device := range l.devices {
@@ -393,6 +387,9 @@ func (l simLights) Get(id string) (LightState, error) {
 	}
 	return state, nil
 }
+
+// Restore is Set: a simulated device never goes dark.
+func (l simLights) Restore(id string, state LightState) error { return l.Set(id, state) }
 
 func (l simLights) Set(id string, state LightState) error {
 	device, err := l.device(id)
