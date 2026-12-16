@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           acerctl
-Version:        0.1.11
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Daemon and CLI for the firmware features of Acer laptops
 
@@ -188,6 +188,19 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop
 %config(noreplace) %{_sysconfdir}/xdg/autostart/io.github.fnndk.AcerControlCenter.Tray.desktop
 
 %changelog
+* Wed Dec 16 2026 FnnDK <fernando.resende.k@gmail.com> - 0.2.0-1
+- App: the Monitor shows each series' current, minimum, average and
+  maximum under its chart, and the values under the pointer
+- App: its own dropdowns and colour picker, the same on every desktop
+- App: scenarios pick their apps from the installed applications, can be
+  deactivated, and the active one shows on the Dashboard
+- App: the Lighting page draws the keyboard (with or without the numeric
+  keypad) and, on models with a light bar or a lid logo, the laptop seen
+  from behind; each part shows an animated preview of its effect
+- acerd --simulate gains the Aspire AG15-71P and the Predator PH16-72
+- Go, Python and shell code follow the project's naming conventions; no
+  change in behaviour
+
 * Tue Dec 08 2026 FnnDK <fernando.resende.k@gmail.com> - 0.1.11-1
 - Updates from the app: acerd finds a newer release on GitHub and installs
   it with the package manager after an administrator password (new polkit

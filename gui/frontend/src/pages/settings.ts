@@ -1,5 +1,7 @@
-import { App, act, caps, el, esc, setText, state, switchHtml, useF, type State } from '../core'
-import { openSetup, setupItems, setupPending } from '../setup'
+import { App, capabilities, elementFrom, escapeHtml, find, isFahrenheit, runAction, setHidden, setText, state, type State } from '../core'
+import { bindSegmentedControl, SegmentedControl } from '../components/SegmentedControl'
+import { bindSwitch, Switch } from '../components/Switch'
+import { openSetup, setupItems, isSetupPending } from '../setup'
 import { lang, savedLang, setLang, t, type Lang } from '../i18n'
 // App icon, same file the installer puts in the icon theme.
 import iconNitro from '../../../../assets/logo/n-icon-cut.svg'
@@ -7,27 +9,28 @@ import iconAcer from '../../../../assets/logo/a-icon-cut.svg'
 import iconPredator from '../../../../assets/logo/p-icon-cut.svg'
 import { appName, flavor } from '../flavor'
 import { BrowserOpenURL } from '../../wailsjs/runtime/runtime'
+import type { Page } from './page'
 
 const appIcon = { nitro: iconNitro, predator: iconPredator, acer: iconAcer }[flavor]
-import type { Page } from '../widgets'
 
 export function settings(): Page {
-  const root = el(`<section>
+  const root = elementFrom(`<section>
     <div class="page-head"><div><h1>${t('set.title')}</h1><p>${t('set.sub')}</p></div></div>
     <div class="card" data-machine>
       <h2>${t('set.machine')}</h2>
-      <div class="setting" data-usb-row><div class="label"><b>${t('set.usb')}</b><span>${t('set.usb_hint')}</span></div><div class="seg" data-usb></div></div>
+      <div class="setting" data-usb-row><div class="label"><b>${t('set.usb')}</b><span>${t('set.usb_hint')}</span></div>${SegmentedControl('data-usb')}</div>
       <div class="setting" data-key-row><div class="label"><b>${t('set.key')}</b><span>${t('set.key_hint')}</span></div>
-        <div class="seg" data-key><button data-k="app">${t('set.key_app')}</button><button data-k="cycle">${t('set.key_cycle')}</button></div></div>
+        ${SegmentedControl('data-key', [{ value: 'app', label: t('set.key_app') }, { value: 'cycle', label: t('set.key_cycle') }])}</div>
       <div class="setting"><div class="label"><b>${t('set.reload')}</b><span>${t('set.reload_hint')}</span></div><button class="btn" data-reload>${t('set.reload')}</button></div>
       <div class="setting hidden" data-setup-row><div class="label"><b>${t('set.setup')}</b><span data-setup-hint></span></div><button class="btn" data-setup>${t('set.setup_open')}</button></div>
     </div>
     <div class="card mt">
       <h2>${t('set.app')}</h2>
-      <div class="setting"><div class="label"><b>${t('set.units')}</b></div><div class="seg" data-units><button data-u="C">°C</button><button data-u="F">°F</button></div></div>
-      <div class="setting"><div class="label"><b>${t('set.lang')}</b></div><div class="seg" data-lang><button data-l="">${t('set.lang_auto')}</button><button data-l="pt">Português</button><button data-l="en">English</button></div></div>
-      <div class="setting"><div class="label"><b>${t('set.tray')}</b><span>${t('set.tray_hint')}</span></div>${switchHtml('data-tray', false)}</div>
-      <div class="setting"><div class="label"><b>${t('set.autostart')}</b><span>${t('set.autostart_hint')}</span></div>${switchHtml('data-autostart', false)}</div>
+      <div class="setting"><div class="label"><b>${t('set.units')}</b></div>${SegmentedControl('data-units', [{ value: 'C', label: '°C' }, { value: 'F', label: '°F' }])}</div>
+      <div class="setting"><div class="label"><b>${t('set.lang')}</b></div>
+        ${SegmentedControl('data-lang', [{ value: '', label: t('set.lang_auto') }, { value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }])}</div>
+      <div class="setting"><div class="label"><b>${t('set.tray')}</b><span>${t('set.tray_hint')}</span></div>${Switch('data-tray')}</div>
+      <div class="setting"><div class="label"><b>${t('set.autostart')}</b><span>${t('set.autostart_hint')}</span></div>${Switch('data-autostart')}</div>
     </div>
     <div class="card mt hidden" data-upd-card>
       <h2>${t('set.updates')}</h2>
@@ -39,7 +42,7 @@ export function settings(): Page {
           <button class="btn primary hidden" data-upd-relaunch>${t('upd.relaunch')}</button>
           <button class="btn primary hidden" data-upd-reboot>${t('upd.reboot_now')}</button>
         </div></div>
-      <div class="setting"><div class="label"><b>${t('upd.auto')}</b><span>${t('upd.auto_hint')}</span></div>${switchHtml('data-upd-auto', true)}</div>
+      <div class="setting"><div class="label"><b>${t('upd.auto')}</b><span>${t('upd.auto_hint')}</span></div>${Switch('data-upd-auto', true)}</div>
     </div>
     <div class="card mt">
       <h2>${t('set.about')}</h2>
@@ -54,138 +57,128 @@ export function settings(): Page {
     </div>
   </section>`)
 
-  const usb = root.querySelector('[data-usb]') as HTMLElement
-  let usbKey = ''
-  usb.onclick = e => {
-    const b = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null
-    if (b && !b.classList.contains('on')) act(App.SetUsbCharging(Number(b.dataset.p)))
-  }
-  ;(root.querySelector('[data-reload]') as HTMLElement).onclick = () => act(App.Reload(), t('done'))
-  ;(root.querySelector('[data-setup]') as HTMLElement).onclick = () => openSetup()
+  // ---- this machine ----
+  const usbCharging = bindSegmentedControl(find(root, '[data-usb]'), value => runAction(App.SetUsbCharging(Number(value))))
+  let builtUsbLevels = ''
+  const senseKey = bindSegmentedControl(find(root, '[data-key]'), value => runAction(App.SetSenseKey(value)))
+  find(root, '[data-reload]').onclick = () => runAction(App.Reload(), t('done'))
+  find(root, '[data-setup]').onclick = () => openSetup()
 
-  const units = root.querySelector('[data-units]') as HTMLElement
-  const markUnits = () => units.querySelectorAll<HTMLElement>('button').forEach(b => b.classList.toggle('on', (b.dataset.u === 'F') === useF()))
-  units.onclick = e => {
-    const b = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null
-    if (!b) return
-    try { localStorage.setItem('units', b.dataset.u!) } catch { /* no storage */ }
-    markUnits()
-  }
-  markUnits()
-
-  const langSeg = root.querySelector('[data-lang]') as HTMLElement
-  langSeg.querySelectorAll<HTMLElement>('button').forEach(b => b.classList.toggle('on', b.dataset.l === savedLang()))
-  langSeg.onclick = e => {
-    const b = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null
-    if (!b || b.dataset.l === savedLang()) return
-    const l = b.dataset.l as Lang | ''
+  // ---- this app ----
+  const units = bindSegmentedControl(find(root, '[data-units]'), value => {
+    try { localStorage.setItem('units', value) } catch { /* no storage */ }
+    units.select(value)
+  })
+  units.select(isFahrenheit() ? 'F' : 'C')
+  const language = bindSegmentedControl(find(root, '[data-lang]'), value => {
     // settings.json carries it to the tray; localStorage is the startup cache
-    App.SetLang(l).catch(() => {}).finally(() => { setLang(l); location.reload() })
-  }
+    App.SetLang(value).catch(() => {}).finally(() => { setLang(value as Lang | ''); location.reload() })
+  })
+  language.select(savedLang())
 
-  const key = root.querySelector('[data-key]') as HTMLElement
-  key.onclick = e => {
-    const b = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null
-    if (b && !b.classList.contains('on')) act(App.SetSenseKey(b.dataset.k!))
-  }
-  const tray = root.querySelector('[data-tray]') as HTMLInputElement
-  App.TrayShown().then(v => { tray.checked = v })
-  tray.onchange = async () => { const want = tray.checked; if (!(await act(App.SetTrayShown(want)))) tray.checked = !want }
+  const trayCheckbox = find<HTMLInputElement>(root, '[data-tray]')
+  App.TrayShown().then(isShown => { trayCheckbox.checked = isShown })
+  bindSwitch(trayCheckbox, isOn => runAction(App.SetTrayShown(isOn)))
+  const autostartCheckbox = find<HTMLInputElement>(root, '[data-autostart]')
+  App.Autostart().then(isEnabled => { autostartCheckbox.checked = isEnabled })
+  bindSwitch(autostartCheckbox, isOn => runAction(App.SetAutostart(isOn)))
 
-  const auto = root.querySelector('[data-autostart]') as HTMLInputElement
-  App.Autostart().then(v => { auto.checked = v })
-  auto.onchange = async () => { const want = auto.checked; if (!(await act(App.SetAutostart(want)))) auto.checked = !want }
+  // ---- updates ----
+  const updateButton = (name: string) => find(root, `[data-upd-${name}]`)
+  updateButton('check').onclick = () => runAction(App.CheckUpdate())
+  updateButton('apply').onclick = () => runAction(App.ApplyUpdate())
+  updateButton('relaunch').onclick = () => runAction(App.Relaunch())
+  updateButton('reboot').onclick = () => runAction(App.Reboot())
+  updateButton('notes').onclick = () => { const url = state.update?.URL; if (url) BrowserOpenURL(url) }
+  const autoCheckCheckbox = find<HTMLInputElement>(root, '[data-upd-auto]')
+  bindSwitch(autoCheckCheckbox, isOn => runAction(App.SetUpdateAutoCheck(isOn)))
 
-  const upd = (sel: string) => root.querySelector(sel) as HTMLElement
-  upd('[data-upd-check]').onclick = () => act(App.CheckUpdate())
-  upd('[data-upd-apply]').onclick = () => act(App.ApplyUpdate())
-  upd('[data-upd-relaunch]').onclick = () => act(App.Relaunch())
-  upd('[data-upd-reboot]').onclick = () => act(App.Reboot())
-  upd('[data-upd-notes]').onclick = () => { const u = state.update?.URL; if (u) BrowserOpenURL(u) }
-  const updAuto = upd('[data-upd-auto]') as HTMLInputElement
-  updAuto.onchange = async () => { const want = updAuto.checked; if (!(await act(App.SetUpdateAutoCheck(want)))) updAuto.checked = !want }
-
-  // the Updates card from Update (docs/api-dbus.md); hidden with an older daemon
-  function updateCard(s: State) {
-    const u = s.update
-    upd('[data-upd-card]').classList.toggle('hidden', !u)
-    if (!u) return
-    const installed = s.system?.Version ?? ''
-    const checked = u.LastCheck ? new Date(u.LastCheck * 1000).toLocaleString(lang() === 'pt' ? 'pt-BR' : 'en', { dateStyle: 'short', timeStyle: 'short' }) : ''
+  // The Updates card from Update (docs/api-dbus.md); hidden with an older daemon.
+  function renderUpdateCard(current: State) {
+    const update = current.update
+    setHidden(root, '[data-upd-card]', !update)
+    if (!update) return
+    const installed = current.system?.Version ?? ''
+    const checkedAt = update.LastCheck ? new Date(update.LastCheck * 1000).toLocaleString(lang() === 'pt' ? 'pt-BR' : 'en', { dateStyle: 'short', timeStyle: 'short' }) : ''
     let title: string, hint = ''
-    const show = { notes: false, check: false, apply: false, relaunch: false, reboot: false }
-    switch (u.State) {
+    const shownButtons = { notes: false, check: false, apply: false, relaunch: false, reboot: false }
+    switch (update.State) {
       case 'checking': title = t('upd.checking'); break
-      case 'downloading': title = t('upd.downloading', u.Latest, u.Detail); break
-      case 'installing': title = t('upd.installing', u.Detail); hint = t('upd.installing_hint'); break
-      case 'done': title = t('upd.done', u.Detail); hint = t('upd.done_hint'); show.relaunch = true; break
-      case 'reboot': title = t('upd.reboot', u.Detail); hint = t('upd.reboot_hint'); show.reboot = true; break
+      case 'downloading': title = t('upd.downloading', update.Latest, update.Detail); break
+      case 'installing': title = t('upd.installing', update.Detail); hint = t('upd.installing_hint'); break
+      case 'done': title = t('upd.done', update.Detail); hint = t('upd.done_hint'); shownButtons.relaunch = true; break
+      case 'reboot': title = t('upd.reboot', update.Detail); hint = t('upd.reboot_hint'); shownButtons.reboot = true; break
       case 'failed':
-        title = t('upd.failed'); hint = u.Detail
-        show.apply = u.Available && !!u.Manager; show.check = !show.apply; break
+        title = t('upd.failed'); hint = update.Detail
+        shownButtons.apply = update.Available && !!update.Manager; shownButtons.check = !shownButtons.apply; break
       default:
-        if (u.Available) {
-          title = t('upd.available', u.Latest)
-          hint = u.Manager ? t('upd.available_hint', installed, u.Manager) : t('upd.script_hint', installed)
-          show.apply = !!u.Manager; show.notes = !!u.URL
+        if (update.Available) {
+          title = t('upd.available', update.Latest)
+          hint = update.Manager ? t('upd.available_hint', installed, update.Manager) : t('upd.script_hint', installed)
+          shownButtons.apply = !!update.Manager; shownButtons.notes = !!update.URL
         } else {
           title = t('upd.uptodate')
-          hint = checked ? t('upd.uptodate_hint', installed, checked) : t('upd.never', installed)
+          hint = checkedAt ? t('upd.uptodate_hint', installed, checkedAt) : t('upd.never', installed)
         }
-        show.check = !show.apply
+        shownButtons.check = !shownButtons.apply
     }
     setText(root, '[data-upd-title]', title)
     setText(root, '[data-upd-hint]', hint)
-    for (const [k, on] of Object.entries(show)) upd(`[data-upd-${k}]`).classList.toggle('hidden', !on)
-    updAuto.checked = !!u.AutoCheck
+    for (const [name, isShown] of Object.entries(shownButtons)) updateButton(name).classList.toggle('hidden', !isShown)
+    autoCheckCheckbox.checked = !!update.AutoCheck
+  }
+
+  // The About card: model, firmware, kernel, modules and the power-profiles daemon.
+  function renderAbout(current: State) {
+    const system = current.system ?? {}, model = system.Model ?? {}
+    setText(root, '[data-version]', system.Version ? `acerd ${system.Version}` : '')
+    // acerd reports "absent", "loaded" or the module's version (loaded too)
+    const moduleState = (version: string) => version === 'absent'
+      ? `<span class="badge">${t('set.absent')}</span>`
+      : `<span class="badge ok">${t('set.loaded')}</span>${version === 'loaded' ? '' : `<span class="faint num">${escapeHtml(version)}</span>`}`
+    const modules = `<div class="mods">${Object.entries<string>(model.modules ?? {}).map(([name, version]) => `<span>${escapeHtml(name)} ${moduleState(version)}</span>`).join('')}</div>`
+    const rows: [string, string][] = [
+      [t('set.model'), escapeHtml([model.vendor, model.product].filter(Boolean).join(' '))],
+      [t('set.bios'), escapeHtml(model.bios ?? '')],
+      [t('set.kernel'), escapeHtml(model.kernel ?? '')],
+      [t('set.modules'), modules],
+    ]
+    // the PPD only matters with firmware modes; older daemons lack Mode.PPD
+    const mode = current.mode ?? {}
+    if (capabilities().profiles?.length && 'PPD' in mode) {
+      const ppd = mode.PPD
+        ? `<span class="badge ok">${t('set.ppd_on')}</span><span class="faint">${escapeHtml(mode.PPD)}</span>`
+        : `<span class="badge warn">${t('set.ppd_off')}</span><span class="faint">${t('set.ppd_none')}</span>`
+      rows.push([t('set.ppd'), `<div class="mods"><span>${ppd}</span></div>`])
+    }
+    const html = rows.map(([label, value]) => `<tr><td class="muted">${label}</td><td>${value || '–'}</td></tr>`).join('')
+    const table = find(root, '[data-about]')
+    if (table.innerHTML !== html) table.innerHTML = html
   }
 
   return {
-    el: root,
-    live: false,
-    update(s) {
-      updateCard(s)
-      const vals: number[] = caps().usb_charging ?? []
-      root.querySelector('[data-usb-row]')!.classList.toggle('hidden', !vals.length)
-      const k = JSON.stringify(vals)
-      if (k !== usbKey) {
-        usbKey = k
-        usb.innerHTML = vals.map(v => `<button data-p="${v}">${v === 0 ? t('set.usb_off') : t('set.usb_until', v)}</button>`).join('')
+    element: root,
+    isLive: false,
+    update(current) {
+      renderUpdateCard(current)
+      const usbLevels: number[] = capabilities().usb_charging ?? []
+      setHidden(root, '[data-usb-row]', !usbLevels.length)
+      const usbKey = JSON.stringify(usbLevels)
+      if (usbKey !== builtUsbLevels) {
+        builtUsbLevels = usbKey
+        usbCharging.setOptions(usbLevels.map(level => ({ value: level, label: level === 0 ? t('set.usb_off') : t('set.usb_until', level) })))
       }
-      usb.querySelectorAll<HTMLElement>('button').forEach(b => b.classList.toggle('on', Number(b.dataset.p) === s.battery?.UsbCharging))
+      usbCharging.select(current.battery?.UsbCharging)
 
-      root.querySelector('[data-setup-row]')!.classList.toggle('hidden', !setupItems().length)
-      setText(root, '[data-setup-hint]', setupPending() ? t('set.setup_pending') : t('set.setup_reboot'))
+      setHidden(root, '[data-setup-row]', !setupItems().length)
+      setText(root, '[data-setup-hint]', isSetupPending() ? t('set.setup_pending') : t('set.setup_reboot'))
 
-      root.querySelector('[data-key-row]')!.classList.toggle('hidden', !caps().sense_key)
+      setHidden(root, '[data-key-row]', !capabilities().sense_key)
       // without thermal profiles the key can only open the app
-      key.querySelector('[data-k="cycle"]')!.classList.toggle('hidden', !caps().profiles?.length)
-      key.querySelectorAll<HTMLElement>('button').forEach(b => b.classList.toggle('on', b.dataset.k === s.system?.SenseKey))
+      senseKey.setOptionHidden('cycle', !capabilities().profiles?.length)
+      senseKey.select(current.system?.SenseKey)
 
-      const sys = s.system ?? {}, md = sys.Model ?? {}
-      setText(root, '[data-version]', sys.Version ? `acerd ${sys.Version}` : '')
-      // acerd reports "absent", "loaded" or the module's version (loaded too)
-      const modState = (v: string) => v === 'absent'
-        ? `<span class="badge">${t('set.absent')}</span>`
-        : `<span class="badge ok">${t('set.loaded')}</span>${v === 'loaded' ? '' : `<span class="faint num">${esc(v)}</span>`}`
-      const mods = `<div class="mods">${Object.entries<string>(md.modules ?? {}).map(([n, v]) => `<span>${esc(n)} ${modState(v)}</span>`).join('')}</div>`
-      const rows: [string, string][] = [
-        [t('set.model'), esc([md.vendor, md.product].filter(Boolean).join(' '))],
-        [t('set.bios'), esc(md.bios ?? '')],
-        [t('set.kernel'), esc(md.kernel ?? '')],
-        [t('set.modules'), mods],
-      ]
-      // the PPD only matters with firmware modes; older daemons lack Mode.PPD
-      const mode = s.mode ?? {}
-      if (caps().profiles?.length && 'PPD' in mode) {
-        const ppd = mode.PPD
-          ? `<span class="badge ok">${t('set.ppd_on')}</span><span class="faint">${esc(mode.PPD)}</span>`
-          : `<span class="badge warn">${t('set.ppd_off')}</span><span class="faint">${t('set.ppd_none')}</span>`
-        rows.push([t('set.ppd'), `<div class="mods"><span>${ppd}</span></div>`])
-      }
-      const html = rows.map(([k, v]) => `<tr><td class="muted">${k}</td><td>${v || '–'}</td></tr>`).join('')
-      const tb = root.querySelector('[data-about]')!
-      if (tb.innerHTML !== html) tb.innerHTML = html
+      renderAbout(current)
     },
   }
 }

@@ -8,7 +8,7 @@ One daemon, app and CLI for operating modes, fans, battery, keyboard and sensors
 
 <p align="center">
 <a href="https://github.com/FnnDK/acerctl/actions/workflows/ci.yml"><img src="https://github.com/FnnDK/acerctl/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-<a href="https://github.com/FnnDK/acerctl/releases/tag/v0.1.11"><img src="https://img.shields.io/badge/release-0.1.11-0969da" alt="Release 0.1.11"></a>
+<a href="https://github.com/FnnDK/acerctl/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/release-0.2.0-0969da" alt="Release 0.2.0"></a>
 <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0-0969da" alt="GPL-3.0"></a>
 <img src="https://img.shields.io/badge/Fedora-44%2B-51A2DA?logo=fedora&logoColor=white" alt="Fedora 44 or newer">
 <img src="https://img.shields.io/badge/Debian-13%2B-A81D33?logo=debian&logoColor=white" alt="Debian 13 or newer">
@@ -74,7 +74,7 @@ Acer ships a different Windows-only app per product line. The laptops themselves
 
 ## Download
 
-Latest: **[0.1.11](https://github.com/FnnDK/acerctl/releases/tag/v0.1.11)**, ready-built packages for **Fedora 44 or newer** (Workstation and the Atomic desktops: Silverblue, Kinoite, Bluefin) and **Debian 13 or newer, Ubuntu 24.04 or newer**. Pick your laptop's product line below: each one gets the app with its own name and colors, on top of the same daemon and kernel modules. The kernel modules are rebuilt for every new kernel (akmod on Fedora, DKMS on Debian/Ubuntu) and signed with the local key when Secure Boot needs it; the daemon starts by itself when the app or the tray first needs it.
+Latest: **[0.2.0](https://github.com/FnnDK/acerctl/releases/tag/v0.2.0)** (pre-release), ready-built packages for **Fedora 44 or newer** (Workstation and the Atomic desktops: Silverblue, Kinoite, Bluefin) and **Debian 13 or newer, Ubuntu 24.04 or newer**. Pick your laptop's product line below: each one gets the app with its own name and colors, on top of the same daemon and kernel modules. The kernel modules are rebuilt for every new kernel (akmod on Fedora, DKMS on Debian/Ubuntu) and signed with the local key when Secure Boot needs it; the daemon starts by itself when the app or the tray first needs it.
 
 > [!IMPORTANT]
 > Run the commands on the host, not inside a toolbox or distrobox: there `sudo` only reaches the container.
@@ -222,7 +222,7 @@ The app uses its own dark theme, with an integrated title bar that follows GNOME
 | ![Monitor](docs/screenshots/acer/monitor.png) | ![Battery](docs/screenshots/acer/battery.png) |
 | ![Settings](docs/screenshots/acer/settings.png) | |
 
-<sub>Aspire AG15-71P, real machine with the daemon in read-only mode (`acerd --dry-run`). Its firmware has no operating modes, fans or keyboard backlight, so those screens and cards do not show up.</sub>
+<sub>Daemon in simulated mode (`acerd --simulate AG15-71P`: the Aspire's capabilities and battery readings, taken from the real machine). Its firmware has no operating modes, fans or keyboard backlight, so those screens and cards do not show up.</sub>
 
 </details>
 
@@ -235,9 +235,10 @@ The app uses its own dark theme, with an integrated title bar that follows GNOME
 |---|---|
 | ![Monitor](docs/screenshots/predator/monitor.png) | ![Fans](docs/screenshots/predator/fans.png) |
 | ![Battery](docs/screenshots/predator/battery.png) | ![Scenarios](docs/screenshots/predator/scenarios.png) |
-| ![Lighting](docs/screenshots/predator/lighting.png) | ![Settings](docs/screenshots/predator/settings.png) |
+| ![Settings](docs/screenshots/predator/settings.png) | ![Lighting, colour picker open](docs/screenshots/predator/lighting-color.png) |
+| ![Lighting: the keyboard](docs/screenshots/predator/lighting.png) | ![Lighting: the logo and the light bar](docs/screenshots/predator/lighting-2.png) |
 
-<sub>Daemon in simulated mode (`acerd --simulate PHN16-72`: a Predator with 5 modes, a 4-zone RGB keyboard and an RGB logo, modelled on public reports; no Predator has been tested yet).</sub>
+<sub>Daemon in simulated mode (`acerd --simulate PH16-72`: a Predator with 5 modes, an RGB keyboard, an RGB logo and a light bar, a mock built from public reports and product photos; no Predator has been tested yet).</sub>
 
 </details>
 
@@ -355,7 +356,7 @@ Mainline layer used: `acer_wmi` with `predator_v4=1` (profiles in `platform-prof
 
 For other distributions, or to build from the repository. The scripts install to `/usr/local`, `/etc` and `/var/lib` (writable on Silverblue too); the reference machine is an Acer Nitro ANV15-52 with Fedora Silverblue 44.
 
-**Prebuilt binaries for other distributions** (glibc ≥ 2.34, x86_64): [`acerctl-0.1.11-linux-x86_64.tar.gz`](https://github.com/FnnDK/acerctl/releases/download/v0.1.11/acerctl-0.1.11-linux-x86_64.tar.gz) holds the daemon, CLI, tray and app already built, these scripts and the kernel modules as source; its `INSTALL.md` has the steps (no Go, Node or Wails needed). The app is picked from the laptop's product name.
+**Prebuilt binaries for other distributions** (glibc ≥ 2.34, x86_64): [`acerctl-0.2.0-linux-x86_64.tar.gz`](https://github.com/FnnDK/acerctl/releases/download/v0.2.0/acerctl-0.2.0-linux-x86_64.tar.gz) holds the daemon, CLI, tray and app already built, these scripts and the kernel modules as source; its `INSTALL.md` has the steps (no Go, Node or Wails needed). The app is picked from the laptop's product name.
 
 **From the repository:**
 

@@ -34,118 +34,118 @@ var wineSystem = map[string]bool{
 func Processes(procRoot string, uid int, entries []Entry) []Process {
 	byName := map[string]*Entry{}
 	for i := range entries {
-		e := &entries[i]
-		for _, m := range e.Match {
-			if _, dup := byName[m]; !dup {
-				byName[m] = e
+		entry := &entries[i]
+		for _, matchName := range entry.Match {
+			if _, dup := byName[matchName]; !dup {
+				byName[matchName] = entry
 			}
 		}
 	}
 	for i := range entries { // window classes only help naming, never matching
-		if c := strings.ToLower(entries[i].WMClass); c != "" && byName[c] == nil {
-			byName[c] = &entries[i]
+		if windowClass := strings.ToLower(entries[i].WMClass); windowClass != "" && byName[windowClass] == nil {
+			byName[windowClass] = &entries[i]
 		}
 	}
-	self := os.Getpid()
-	found := map[string]*Process{}
-	dirs, _ := os.ReadDir(procRoot)
-	for _, d := range dirs {
-		pid, err := strconv.Atoi(d.Name())
-		if err != nil || pid == self {
+	ownPID := os.Getpid()
+	processesByKey := map[string]*Process{}
+	procDirs, _ := os.ReadDir(procRoot)
+	for _, procDir := range procDirs {
+		pid, err := strconv.Atoi(procDir.Name())
+		if err != nil || pid == ownPID {
 			continue
 		}
-		dir := filepath.Join(procRoot, d.Name())
+		dir := filepath.Join(procRoot, procDir.Name())
 		if procUID(dir) != uid {
 			continue
 		}
-		name, wine := procName(dir)
+		name, isWineProcess := procName(dir)
 		key := strings.ToLower(name)
 		if key == "" || key[0] == '(' || isWineLoader(key) || wineSystem[key] { // (sd-pam) and the like
 			continue
 		}
-		if p := found[key]; p != nil {
-			p.Count++
+		if process := processesByKey[key]; process != nil {
+			process.Count++
 			continue
 		}
-		p := &Process{Match: key, Name: name, Kind: "other", Count: 1}
-		if e := byName[key]; e != nil {
-			p.Kind, p.Name, p.Icon, p.IconPath = "app", e.Name, e.Icon, e.IconPath
-		} else if e := byName[strings.TrimSuffix(key, ".exe")]; e != nil && wine {
-			p.Kind, p.Name, p.Icon, p.IconPath = "app", e.Name, e.Icon, e.IconPath
-		} else if wine || strings.HasSuffix(key, ".exe") {
-			p.Kind = "windows"
+		process := &Process{Match: key, Name: name, Kind: "other", Count: 1}
+		if entry := byName[key]; entry != nil {
+			process.Kind, process.Name, process.Icon, process.IconPath = "app", entry.Name, entry.Icon, entry.IconPath
+		} else if entry := byName[strings.TrimSuffix(key, ".exe")]; entry != nil && isWineProcess {
+			process.Kind, process.Name, process.Icon, process.IconPath = "app", entry.Name, entry.Icon, entry.IconPath
+		} else if isWineProcess || strings.HasSuffix(key, ".exe") {
+			process.Kind = "windows"
 		}
-		found[key] = p
+		processesByKey[key] = process
 	}
-	out := make([]Process, 0, len(found))
-	for _, p := range found {
-		out = append(out, *p)
+	processes := make([]Process, 0, len(processesByKey))
+	for _, process := range processesByKey {
+		processes = append(processes, *process)
 	}
 	rank := map[string]int{"app": 0, "windows": 1, "other": 2}
-	sort.Slice(out, func(i, j int) bool {
-		if a, b := rank[out[i].Kind], rank[out[j].Kind]; a != b {
-			return a < b
+	sort.Slice(processes, func(i, j int) bool {
+		if leftRank, rightRank := rank[processes[i].Kind], rank[processes[j].Kind]; leftRank != rightRank {
+			return leftRank < rightRank
 		}
-		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+		return strings.ToLower(processes[i].Name) < strings.ToLower(processes[j].Name)
 	})
-	return out
+	return processes
 }
 
 // procName returns the name App Sync would match for the process (the
 // longest of comm and the argv[0] basename that it reads, or the exe after a
 // Wine loader) and whether it looks like Wine/Proton. Kernel threads (no
 // cmdline) give "".
-func procName(dir string) (name string, wine bool) {
-	c, err := os.ReadFile(filepath.Join(dir, "comm"))
+func procName(dir string) (name string, isWineProcess bool) {
+	commData, err := os.ReadFile(filepath.Join(dir, "comm"))
 	if err != nil {
 		return "", false
 	}
-	comm := strings.TrimSpace(string(c))
-	cmd, _ := os.ReadFile(filepath.Join(dir, "cmdline"))
-	argv := strings.Split(strings.TrimRight(string(cmd), "\x00"), "\x00")
+	comm := strings.TrimSpace(string(commData))
+	cmdlineData, _ := os.ReadFile(filepath.Join(dir, "cmdline"))
+	argv := strings.Split(strings.TrimRight(string(cmdlineData), "\x00"), "\x00")
 	if len(argv) == 0 || argv[0] == "" {
 		return "", false
 	}
 	name = comm
-	wine = isWine(comm) || strings.Contains(argv[0], `\`)
+	isWineProcess = isWine(comm) || strings.Contains(argv[0], `\`)
 	if len(comm) >= 15 || isWine(comm) { // App Sync reads argv only then
-		a0 := base(argv[0])
+		programName := base(argv[0])
 		switch {
-		case isWine(a0) && len(argv) > 1:
-			name, wine = base(argv[1]), true
-		case strings.HasPrefix(strings.ToLower(a0), strings.ToLower(comm)):
-			name = a0
+		case isWine(programName) && len(argv) > 1:
+			name, isWineProcess = base(argv[1]), true
+		case strings.HasPrefix(strings.ToLower(programName), strings.ToLower(comm)):
+			name = programName
 		}
 	}
-	return name, wine || strings.HasSuffix(strings.ToLower(name), ".exe")
+	return name, isWineProcess || strings.HasSuffix(strings.ToLower(name), ".exe")
 }
 
-func isWine(n string) bool {
-	n = strings.ToLower(n)
-	return strings.Contains(n, "wine") || strings.Contains(n, "preloader") || strings.Contains(n, "proton")
+func isWine(name string) bool {
+	name = strings.ToLower(name)
+	return strings.Contains(name, "wine") || strings.Contains(name, "preloader") || strings.Contains(name, "proton")
 }
 
 // isWineLoader tells Wine's own programs (wine64-preloader, wineserver…).
-func isWineLoader(n string) bool {
-	switch n {
+func isWineLoader(name string) bool {
+	switch name {
 	case "wine", "wine64", "wineserver", "proton", "pressure-vessel-wrap", "reaper", "steam-runtime-launcher-service":
 		return true
 	}
-	return strings.HasSuffix(n, "-preloader")
+	return strings.HasSuffix(name, "-preloader")
 }
 
 func procUID(dir string) int {
-	f, err := os.Open(filepath.Join(dir, "status"))
+	statusFile, err := os.Open(filepath.Join(dir, "status"))
 	if err != nil {
 		return -1
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if rest, ok := strings.CutPrefix(sc.Text(), "Uid:"); ok {
-			if fs := strings.Fields(rest); len(fs) > 0 {
-				if n, err := strconv.Atoi(fs[0]); err == nil {
-					return n
+	defer statusFile.Close()
+	scanner := bufio.NewScanner(statusFile)
+	for scanner.Scan() {
+		if rest, ok := strings.CutPrefix(scanner.Text(), "Uid:"); ok {
+			if fields := strings.Fields(rest); len(fields) > 0 {
+				if uid, err := strconv.Atoi(fields[0]); err == nil {
+					return uid
 				}
 			}
 		}

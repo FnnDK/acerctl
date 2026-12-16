@@ -1,156 +1,159 @@
 import { main } from '../../wailsjs/go/models'
-import { activeSourceHtml, appsField, loadInstalled } from '../apppicker'
-import { App, act, caps, confirmDialog, el, esc, fanIds, profileName, profiles, state, switchHtml, toast, type Dict, type State } from '../core'
+import { App, capabilities, elementFrom, escapeHtml, fanIds, find, profileLabel, profiles, runAction, showToast, state, type Dict, type State } from '../core'
+import { appSourceHtml, createAppsField, loadInstalledApps } from '../components/AppPicker'
+import { askConfirmation, openDialog } from '../components/Dialog'
+import { mountDropdowns } from '../components/Dropdown'
+import { bindSwitch, Switch } from '../components/Switch'
 import { t } from '../i18n'
 import { icon } from '../icons'
-import { dropdowns, type Page } from '../widgets'
+import type { Page } from './page'
 
 // Profiles that can ever apply on each source (the daemon has the full rules).
-const acProfiles = () => profiles().filter(p => p !== 'low-power')
-const batProfiles = () => profiles().filter(p => p !== 'quiet' && p !== 'performance')
+const acProfiles = () => profiles().filter(profile => profile !== 'low-power')
+const batteryProfiles = () => profiles().filter(profile => profile !== 'quiet' && profile !== 'performance')
 
-function fanText(f: Dict): string {
-  return f.mode === 'manual' ? `${f.speed ?? 0} %` : t('fan.' + f.mode)
+function fanSettingText(fan: Dict): string {
+  return fan.mode === 'manual' ? `${fan.speed ?? 0} %` : t('fan.' + fan.mode)
 }
-function timeoutText(s: number): string { return s === 0 ? t('light.always') : t('light.after', s) }
+function timeoutText(seconds: number): string { return seconds === 0 ? t('light.always') : t('light.after', seconds) }
+const smallIcon = (name: string, size: number) => icon(name).replace('<svg', `<svg style="width:${size}px;height:${size}px;vertical-align:-2px"`)
 
-function card(sc: Dict, active: boolean, app: string): string {
+function scenarioCardHtml(scenario: Dict, isActive: boolean, activeApp: string): string {
   const chips: string[] = []
-  if (sc.mode_ac) chips.push(`<span class="chip">${icon('plug').replace('<svg', '<svg style="width:12px;height:12px;vertical-align:-2px"')} ${t('scn.ac')}: <b>${profileName(sc.mode_ac)}</b></span>`)
-  if (sc.mode_battery) chips.push(`<span class="chip">${t('scn.battery')}: <b>${profileName(sc.mode_battery)}</b></span>`)
-  for (const [id, f] of Object.entries<Dict>(sc.fans ?? {})) chips.push(`<span class="chip">${id.toUpperCase()}: <b>${fanText(f)}</b></span>`)
-  if (sc.kbd_timeout_s != null) chips.push(`<span class="chip">${t('scn.kbd')}: <b>${timeoutText(sc.kbd_timeout_s)}</b></span>`)
-  const apps: string[] = sc.apps ?? []
-  return `<div class="card scn ${active ? 'on' : ''}" data-name="${esc(sc.name)}">
-    <div class="row between"><h3>${esc(sc.name)}</h3>${active ? `<span class="badge active">${t('scn.active')}</span>` : ''}</div>
+  if (scenario.mode_ac) chips.push(`<span class="chip">${smallIcon('plug', 12)} ${t('scn.ac')}: <b>${profileLabel(scenario.mode_ac)}</b></span>`)
+  if (scenario.mode_battery) chips.push(`<span class="chip">${t('scn.battery')}: <b>${profileLabel(scenario.mode_battery)}</b></span>`)
+  for (const [id, fan] of Object.entries<Dict>(scenario.fans ?? {})) chips.push(`<span class="chip">${id.toUpperCase()}: <b>${fanSettingText(fan)}</b></span>`)
+  if (scenario.kbd_timeout_s != null) chips.push(`<span class="chip">${t('scn.kbd')}: <b>${timeoutText(scenario.kbd_timeout_s)}</b></span>`)
+  const apps: string[] = scenario.apps ?? []
+  return `<div class="card scn ${isActive ? 'on' : ''}" data-name="${escapeHtml(scenario.name)}">
+    <div class="row between"><h3>${escapeHtml(scenario.name)}</h3>${isActive ? `<span class="badge active">${t('scn.active')}</span>` : ''}</div>
     <div class="chips">${chips.join('')}</div>
-    ${active ? `<div class="src">${activeSourceHtml(app)}</div>` : ''}
-    ${apps.length ? `<div class="small muted">${icon('apps').replace('<svg', '<svg style="width:13px;height:13px;vertical-align:-2px"')} ${apps.map(esc).join(', ')}</div>` : ''}
+    ${isActive ? `<div class="src">${appSourceHtml(activeApp)}</div>` : ''}
+    ${apps.length ? `<div class="small muted">${smallIcon('apps', 13)} ${apps.map(escapeHtml).join(', ')}</div>` : ''}
     <div class="actions">
-      ${active
-        ? `<button class="btn sm" data-act="deactivate" title="${t('scn.deactivate_hint')}">${icon('undo')}${t('scn.deactivate')}</button>`
-        : `<button class="btn sm primary" data-act="apply">${icon('check')}${t('scn.apply')}</button>`}
-      <button class="btn sm" data-act="edit">${icon('edit')}${t('scn.edit')}</button>
-      <button class="btn sm ghost danger" data-act="delete" style="margin-left:auto">${icon('trash')}</button>
+      ${isActive
+        ? `<button class="btn sm" data-action="deactivate" title="${t('scn.deactivate_hint')}">${icon('undo')}${t('scn.deactivate')}</button>`
+        : `<button class="btn sm primary" data-action="apply">${icon('check')}${t('scn.apply')}</button>`}
+      <button class="btn sm" data-action="edit">${icon('edit')}${t('scn.edit')}</button>
+      <button class="btn sm ghost danger" data-action="delete" style="margin-left:auto">${icon('trash')}</button>
     </div>
   </div>`
 }
 
-function opts(list: string[], cur: string | undefined, label: (v: string) => string): string {
-  return `<option value="">${t('scn.keep')}</option>` + list.map(v => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label(v)}</option>`).join('')
+// A select's options: "keep as is" first, then values, the current one selected.
+function optionsHtml(values: string[], current: string | undefined, label: (value: string) => string): string {
+  return `<option value="">${t('scn.keep')}</option>` + values.map(value => `<option value="${value}" ${value === current ? 'selected' : ''}>${label(value)}</option>`).join('')
 }
 
-function editor(sc: Dict | null, title: string) {
-  const fans: Dict = sc?.fans ?? {}
-  const tos: number[] = caps().kbd_backlight?.timeouts ?? []
-  const fanModes: string[] = caps().fans?.modes ?? []
-  const b = el(`<div class="backdrop"><div class="dialog">
-    <h2>${esc(title)}</h2>
-    <label class="field"><span>${t('scn.name')}</span><input type="text" data-f="name" value="${esc(sc?.name ?? '')}" maxlength="60"></label>
+function openEditor(scenario: Dict | null, title: string) {
+  const fans: Dict = scenario?.fans ?? {}
+  const timeouts: number[] = capabilities().kbd_backlight?.timeouts ?? []
+  const fanModes: string[] = capabilities().fans?.modes ?? []
+  const dialog = openDialog({
+    html: `<h2>${escapeHtml(title)}</h2>
+    <label class="field"><span>${t('scn.name')}</span><input type="text" data-field="name" value="${escapeHtml(scenario?.name ?? '')}" maxlength="60"></label>
     <div class="grid g2">
-      <label class="field"><span>${t('scn.mode_ac')}</span><select data-f="mode_ac">${opts(acProfiles(), sc?.mode_ac, profileName)}</select></label>
-      <label class="field"><span>${t('scn.mode_battery')}</span><select data-f="mode_battery">${opts(batProfiles(), sc?.mode_battery, profileName)}</select></label>
+      <label class="field"><span>${t('scn.mode_ac')}</span><select data-field="mode_ac">${optionsHtml(acProfiles(), scenario?.mode_ac, profileLabel)}</select></label>
+      <label class="field"><span>${t('scn.mode_battery')}</span><select data-field="mode_battery">${optionsHtml(batteryProfiles(), scenario?.mode_battery, profileLabel)}</select></label>
     </div>
     ${fanIds().length ? `<div class="field"><span>${t('scn.fans')}</span>${fanIds().map(id => `
       <div class="fan-edit" data-fan="${id}"><span>${t('fan.' + id)}</span>
-        <select>${opts(fanModes, fans[id]?.mode, m => t('fan.' + m))}</select>
+        <select>${optionsHtml(fanModes, fans[id]?.mode, mode => t('fan.' + mode))}</select>
         <input type="number" min="0" max="100" value="${fans[id]?.speed ?? 50}" title="%">
       </div>`).join('')}</div>` : ''}
-    ${tos.length ? `<label class="field"><span>${t('scn.kbd_timeout')}</span><select data-f="kbd">${opts(tos.map(String), sc?.kbd_timeout_s != null ? String(sc.kbd_timeout_s) : undefined, v => timeoutText(Number(v)))}</select></label>` : ''}
+    ${timeouts.length ? `<label class="field"><span>${t('scn.kbd_timeout')}</span><select data-field="kbd">${optionsHtml(timeouts.map(String), scenario?.kbd_timeout_s != null ? String(scenario.kbd_timeout_s) : undefined, seconds => timeoutText(Number(seconds)))}</select></label>` : ''}
     <div data-apps></div>
-    <div class="foot"><button class="btn" data-x>${t('scn.cancel')}</button><button class="btn primary" data-ok>${icon('save')}${t('scn.save')}</button></div>
-  </div></div>`)
-  dropdowns(b)
-  const q = <T extends HTMLElement>(s: string) => b.querySelector(s) as T
-  const appList = appsField(sc?.apps ?? [])
-  q('[data-apps]').replaceWith(appList.el)
-  const syncSpeed = () => b.querySelectorAll<HTMLElement>('[data-fan]').forEach(r => {
-    (r.querySelector('input') as HTMLInputElement).style.visibility = (r.querySelector('select') as HTMLSelectElement).value === 'manual' ? 'visible' : 'hidden'
+    <div class="foot"><button class="btn" data-cancel>${t('scn.cancel')}</button><button class="btn primary" data-save>${icon('save')}${t('scn.save')}</button></div>`,
   })
-  b.addEventListener('change', syncSpeed)
-  syncSpeed()
-  const close = () => b.remove()
-  q('[data-x]').onclick = close
-  b.onclick = e => { if (e.target === b) close() }
-  q('[data-ok]').onclick = async () => {
-    const name = q<HTMLInputElement>('[data-f=name]').value.trim()
-    if (!name) { toast(t('scn.name_needed'), '', 'error'); return }
-    const out = new main.Scenario({ name })
-    out.mode_ac = q<HTMLSelectElement>('[data-f=mode_ac]').value || undefined
-    out.mode_battery = q<HTMLSelectElement>('[data-f=mode_battery]').value || undefined
-    const f: Record<string, main.FanSetting> = {}
-    b.querySelectorAll<HTMLElement>('[data-fan]').forEach(r => {
-      const mode = (r.querySelector('select') as HTMLSelectElement).value
-      if (mode) f[r.dataset.fan!] = new main.FanSetting({ mode, speed: Number((r.querySelector('input') as HTMLInputElement).value) })
+  mountDropdowns(dialog.panel)
+  const appsField = createAppsField(scenario?.apps ?? [])
+  dialog.find('[data-apps]').replaceWith(appsField.element)
+  const fanRows = () => dialog.panel.querySelectorAll<HTMLElement>('[data-fan]')
+  // the speed field only for a fan set to manual
+  const showSpeedFields = () => fanRows().forEach(row => {
+    find(row, 'input').style.visibility = find<HTMLSelectElement>(row, 'select').value === 'manual' ? 'visible' : 'hidden'
+  })
+  dialog.panel.addEventListener('change', showSpeedFields)
+  showSpeedFields()
+  dialog.find('[data-cancel]').onclick = () => dialog.close()
+  dialog.find('[data-save]').onclick = async () => {
+    const name = dialog.find<HTMLInputElement>('[data-field=name]').value.trim()
+    if (!name) { showToast(t('scn.name_needed'), '', 'error'); return }
+    const saved = new main.Scenario({ name })
+    saved.mode_ac = dialog.find<HTMLSelectElement>('[data-field=mode_ac]').value || undefined
+    saved.mode_battery = dialog.find<HTMLSelectElement>('[data-field=mode_battery]').value || undefined
+    const fanSettings: Record<string, main.FanSetting> = {}
+    fanRows().forEach(row => {
+      const mode = find<HTMLSelectElement>(row, 'select').value
+      if (mode) fanSettings[row.dataset.fan!] = new main.FanSetting({ mode, speed: Number(find<HTMLInputElement>(row, 'input').value) })
     })
-    if (Object.keys(f).length) out.fans = f
-    const kbd = b.querySelector('[data-f=kbd]') as HTMLSelectElement | null
-    if (kbd?.value) out.kbd_timeout_s = Number(kbd.value)
-    const apps = appList.values()
-    if (apps.length) out.apps = apps
-    if (!(await act(App.SaveScenario(out), t('scn.saved')))) return
-    if (sc?.name && sc.name !== name) await act(App.DeleteScenario(sc.name))
-    close()
+    if (Object.keys(fanSettings).length) saved.fans = fanSettings
+    const timeoutSelect = dialog.panel.querySelector<HTMLSelectElement>('[data-field=kbd]')
+    if (timeoutSelect?.value) saved.kbd_timeout_s = Number(timeoutSelect.value)
+    const apps = appsField.readNames()
+    if (apps.length) saved.apps = apps
+    if (!(await runAction(App.SaveScenario(saved), t('scn.saved')))) return
+    if (scenario?.name && scenario.name !== name) await runAction(App.DeleteScenario(scenario.name))
+    dialog.close()
   }
-  document.body.append(b)
-  q<HTMLInputElement>('[data-f=name]').focus()
+  dialog.find<HTMLInputElement>('[data-field=name]').focus()
 }
 
 // The current state as a scenario draft (mode for the current source).
-function fromCurrent(): Dict {
-  const m = state.mode ?? {}
-  const sc: Dict = { name: '' }
-  sc[m.PowerSource === 'battery' ? 'mode_battery' : 'mode_ac'] = m.Current
+function scenarioFromCurrentState(): Dict {
+  const mode = state.mode ?? {}
+  const draft: Dict = { name: '' }
+  draft[mode.PowerSource === 'battery' ? 'mode_battery' : 'mode_ac'] = mode.Current
   const fans: Dict = {}
-  for (const [id, f] of Object.entries<Dict>(state.fans?.State ?? {})) fans[id] = { mode: f.mode, speed: f.speed }
-  sc.fans = fans
-  const k = state.lighting?.Keyboard
-  if (k?.timeout_s != null) sc.kbd_timeout_s = k.timeout_s
-  return sc
+  for (const [id, fan] of Object.entries<Dict>(state.fans?.State ?? {})) fans[id] = { mode: fan.mode, speed: fan.speed }
+  draft.fans = fans
+  const keyboard = state.lighting?.Keyboard
+  if (keyboard?.timeout_s != null) draft.kbd_timeout_s = keyboard.timeout_s
+  return draft
 }
 
 export function scenarios(): Page {
-  const root = el(`<section>
+  const root = elementFrom(`<section>
     <div class="page-head"><div><h1>${t('scn.title')}</h1><p>${t('scn.sub')}</p></div>
       <div class="row"><button class="btn" data-current>${icon('save')}${t('scn.from_current')}</button><button class="btn primary" data-new>${icon('plus')}${t('scn.new')}</button></div>
     </div>
-    <div class="card"><div class="setting"><div class="label"><b>${t('scn.appsync')}</b><span>${t('scn.appsync_hint')}</span></div>${switchHtml('data-appsync', false)}</div></div>
+    <div class="card"><div class="setting"><div class="label"><b>${t('scn.appsync')}</b><span>${t('scn.appsync_hint')}</span></div>${Switch('data-appsync')}</div></div>
     <div class="scn-grid mt" data-list></div>
   </section>`)
-  const list = root.querySelector('[data-list]') as HTMLElement
-  const sync = root.querySelector('[data-appsync]') as HTMLInputElement
-  let key = ''
-  let appsKnown = false // the app names and icons arrive after the first draw
-  let last: State | null = null
-  loadInstalled().then(() => { appsKnown = true; if (last) page.update(last) })
+  const list = find(root, '[data-list]')
+  const appSyncCheckbox = find<HTMLInputElement>(root, '[data-appsync]')
+  let renderedKey = ''
+  let isAppListLoaded = false // the app names and icons arrive after the first render
+  let lastState: State | null = null
+  loadInstalledApps().then(() => { isAppListLoaded = true; if (lastState) page.update(lastState) })
 
-  sync.onchange = async () => { const want = sync.checked; if (!(await act(App.SetAppSync(want)))) sync.checked = !want }
-  ;(root.querySelector('[data-new]') as HTMLElement).onclick = () => editor(null, t('scn.new'))
-  ;(root.querySelector('[data-current]') as HTMLElement).onclick = () => editor(fromCurrent(), t('scn.from_current'))
+  bindSwitch(appSyncCheckbox, isOn => runAction(App.SetAppSync(isOn)))
+  find(root, '[data-new]').onclick = () => openEditor(null, t('scn.new'))
+  find(root, '[data-current]').onclick = () => openEditor(scenarioFromCurrentState(), t('scn.from_current'))
   list.onclick = async e => {
-    const b = (e.target as HTMLElement).closest('[data-act]') as HTMLButtonElement | null
-    if (!b) return
-    const name = (b.closest('[data-name]') as HTMLElement).dataset.name!
-    const sc = (state.scenarios?.List ?? []).find((x: Dict) => x.name === name)
-    if (b.dataset.act === 'apply') act(App.ApplyScenario(name), t('scn.applied'))
-    if (b.dataset.act === 'deactivate') act(App.DeactivateScenario(), t('scn.deactivated'))
-    if (b.dataset.act === 'edit') editor(sc, t('scn.edit'))
-    if (b.dataset.act === 'delete' && (await confirmDialog(t('scn.delete_confirm', name), t('scn.delete'), true))) act(App.DeleteScenario(name))
+    const button = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-action]')
+    if (!button) return
+    const name = button.closest<HTMLElement>('[data-name]')!.dataset.name!
+    const scenario = (state.scenarios?.List ?? []).find((candidate: Dict) => candidate.name === name)
+    if (button.dataset.action === 'apply') runAction(App.ApplyScenario(name), t('scn.applied'))
+    if (button.dataset.action === 'deactivate') runAction(App.DeactivateScenario(), t('scn.deactivated'))
+    if (button.dataset.action === 'edit') openEditor(scenario, t('scn.edit'))
+    if (button.dataset.action === 'delete' && (await askConfirmation(t('scn.delete_confirm', name), t('scn.delete'), true))) runAction(App.DeleteScenario(name))
   }
 
   const page: Page = {
-    el: root,
-    live: false,
-    update(s) {
-      last = s
-      const sc = s.scenarios ?? {}
-      sync.checked = !!sc.AppSync
-      const k = JSON.stringify([sc.List, sc.Active, sc.ActiveApp, document.documentElement.lang, appsKnown])
-      if (k === key) return
-      key = k
-      const items: Dict[] = sc.List ?? []
+    element: root,
+    isLive: false,
+    update(current) {
+      lastState = current
+      const scenarioState = current.scenarios ?? {}
+      appSyncCheckbox.checked = !!scenarioState.AppSync
+      const key = JSON.stringify([scenarioState.List, scenarioState.Active, scenarioState.ActiveApp, document.documentElement.lang, isAppListLoaded])
+      if (key === renderedKey) return
+      renderedKey = key
+      const items: Dict[] = scenarioState.List ?? []
       list.innerHTML = items.length
-        ? items.map(x => card(x, x.name === sc.Active, sc.ActiveApp ?? '')).join('')
+        ? items.map(scenario => scenarioCardHtml(scenario, scenario.name === scenarioState.Active, scenarioState.ActiveApp ?? '')).join('')
         : `<div class="card empty" style="grid-column:1/-1">${icon('scenarios')}<p>${t('scn.empty')}</p></div>`
     },
   }

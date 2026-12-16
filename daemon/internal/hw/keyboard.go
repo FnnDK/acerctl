@@ -25,16 +25,16 @@ var noNumpad = map[string]bool{
 	"PTN16": true, // Predator Triton Neo 16
 }
 
-// Numpad says whether the laptop named product has a numeric keypad. known
+// Numpad says whether the laptop named product has a numeric keypad. isKnown
 // is false when the name carries no screen size of a laptop (10" to 18").
-func Numpad(product string) (has, known bool) {
-	m := modelCode.FindStringSubmatch(product)
-	if m == nil {
+func Numpad(product string) (hasNumpad, isKnown bool) {
+	match := modelCode.FindStringSubmatch(product)
+	if match == nil {
 		return false, false
 	}
-	size, _ := strconv.Atoi(m[2][len(m[2])-2:])
+	size, _ := strconv.Atoi(match[2][len(match[2])-2:])
 	if size < 10 || size > 18 {
 		return false, false
 	}
-	return size >= 15 && !noNumpad[m[1]+m[2]], true
+	return size >= 15 && !noNumpad[match[1]+match[2]], true
 }

@@ -17,14 +17,14 @@ import (
 const BusName = "net.hadess.PowerProfiles"
 
 const (
-	objPath = "/net/hadess/PowerProfiles"
-	iface   = "net.hadess.PowerProfiles"
+	objectPath    = "/net/hadess/PowerProfiles"
+	interfaceName = "net.hadess.PowerProfiles"
 )
 
 // Client talks to the PPD on the same bus as the daemon.
 type Client struct {
-	conn *dbus.Conn
-	obj  dbus.BusObject
+	conn   *dbus.Conn
+	object dbus.BusObject
 	// Provider names the program that owned the name at Connect, e.g. tuned-ppd.
 	Provider string
 }
@@ -36,9 +36,9 @@ func Connect(conn *dbus.Conn) *Client {
 		slog.Info("no power-profiles-daemon on the bus; PPD sync starts when one appears")
 		return nil
 	}
-	p := provider(conn, owner)
-	slog.Info("power-profiles-daemon found", "owner", owner, "provider", p)
-	return &Client{conn: conn, obj: conn.Object(BusName, objPath), Provider: p}
+	providerName := provider(conn, owner)
+	slog.Info("power-profiles-daemon found", "owner", owner, "provider", providerName)
+	return &Client{conn: conn, object: conn.Object(BusName, objectPath), Provider: providerName}
 }
 
 // ProviderName names the program that owns the name now, "" when none does.
@@ -56,15 +56,15 @@ func provider(conn *dbus.Conn, owner string) string {
 	if conn.BusObject().Call("org.freedesktop.DBus.GetConnectionUnixProcessID", 0, owner).Store(&pid) != nil {
 		return BusName
 	}
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
-	name := strings.TrimSpace(string(b))
+	commBytes, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+	name := strings.TrimSpace(string(commBytes))
 	if err != nil || name == "" {
 		return BusName
 	}
 	// comm keeps 15 characters (power-profiles-daemon -> power-profiles-)
 	if len(name) == 15 {
-		if cmd, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil {
-			if argv0 := filepath.Base(strings.SplitN(string(cmd), "\x00", 2)[0]); strings.HasPrefix(argv0, name) {
+		if cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil {
+			if argv0 := filepath.Base(strings.SplitN(string(cmdline), "\x00", 2)[0]); strings.HasPrefix(argv0, name) {
 				name = argv0
 			}
 		}
@@ -74,27 +74,27 @@ func provider(conn *dbus.Conn, owner string) string {
 
 // Present reports whether a PPD owns the name, without logging.
 func Present(conn *dbus.Conn) bool {
-	var has bool
-	err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, BusName).Store(&has)
-	return err == nil && has
+	var hasOwner bool
+	err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, BusName).Store(&hasOwner)
+	return err == nil && hasOwner
 }
 
 // Active returns the current PPD profile.
 func (c *Client) Active() (string, error) {
-	v, err := c.obj.GetProperty(iface + ".ActiveProfile")
+	variant, err := c.object.GetProperty(interfaceName + ".ActiveProfile")
 	if err != nil {
 		return "", err
 	}
-	s, _ := v.Value().(string)
-	return s, nil
+	profile, _ := variant.Value().(string)
+	return profile, nil
 }
 
 // Set changes the PPD profile; it is a no-op when already equal.
 func (c *Client) Set(profile string) error {
-	if cur, err := c.Active(); err == nil && cur == profile {
+	if current, err := c.Active(); err == nil && current == profile {
 		return nil
 	}
-	return c.obj.Call("org.freedesktop.DBus.Properties.Set", 0, iface, "ActiveProfile", dbus.MakeVariant(profile)).Err
+	return c.object.Call("org.freedesktop.DBus.Properties.Set", 0, interfaceName, "ActiveProfile", dbus.MakeVariant(profile)).Err
 }
 
 // Watch reports ActiveProfile changes on the returned channel, which holds
@@ -103,27 +103,27 @@ func (c *Client) Set(profile string) error {
 // profiles when it comes back, only that the profile changed and to what.
 func (c *Client) Watch() (<-chan string, error) {
 	if err := c.conn.AddMatchSignal(
-		dbus.WithMatchObjectPath(objPath),
+		dbus.WithMatchObjectPath(objectPath),
 		dbus.WithMatchInterface("org.freedesktop.DBus.Properties"),
 		dbus.WithMatchMember("PropertiesChanged"),
 	); err != nil {
 		return nil, err
 	}
-	sigs := make(chan *dbus.Signal, 16)
-	c.conn.Signal(sigs)
+	signals := make(chan *dbus.Signal, 16)
+	c.conn.Signal(signals)
 	out := make(chan string, 1)
 	go func() {
-		for s := range sigs {
-			if s.Path != objPath || len(s.Body) < 2 {
+		for signal := range signals {
+			if signal.Path != objectPath || len(signal.Body) < 2 {
 				continue
 			}
-			if name, _ := s.Body[0].(string); name != iface {
+			if name, _ := signal.Body[0].(string); name != interfaceName {
 				continue
 			}
-			changed, _ := s.Body[1].(map[string]dbus.Variant)
-			if v, ok := changed["ActiveProfile"]; ok {
-				if p, ok := v.Value().(string); ok {
-					latest(out, p)
+			changed, _ := signal.Body[1].(map[string]dbus.Variant)
+			if variant, ok := changed["ActiveProfile"]; ok {
+				if profile, ok := variant.Value().(string); ok {
+					latest(out, profile)
 				}
 			}
 		}
@@ -131,17 +131,17 @@ func (c *Client) Watch() (<-chan string, error) {
 	return out, nil
 }
 
-// latest puts v in the one-slot channel ch, dropping a value not read yet.
-// Only one goroutine may send on ch.
-func latest(ch chan string, v string) {
+// latest puts profile in the one-slot channel channel, dropping a value not read yet.
+// Only one goroutine may send on channel.
+func latest(channel chan string, profile string) {
 	for {
 		select {
-		case ch <- v:
+		case channel <- profile:
 			return
 		default:
 		}
 		select {
-		case <-ch:
+		case <-channel:
 		default:
 		}
 	}

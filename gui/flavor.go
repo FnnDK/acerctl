@@ -38,21 +38,21 @@ func appIcon() []byte {
 // <html data-flavor="…" data-app-name="…">, so the first paint already has
 // the flavor's name, mark and colours (frontend/src/flavor.ts).
 func flavorMiddleware(next http.Handler) http.Handler {
-	attrs := fmt.Sprintf(`<html data-flavor="%s" data-app-name="%s"`, brand.ID, html.EscapeString(brand.Name))
+	htmlAttributes := fmt.Sprintf(`<html data-flavor="%s" data-app-name="%s"`, brand.ID, html.EscapeString(brand.Name))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" && r.URL.Path != "/index.html" {
 			next.ServeHTTP(w, r)
 			return
 		}
 		r.Header.Del("Accept-Encoding") // keep the page uncompressed to edit it
-		rec := httptest.NewRecorder()
-		next.ServeHTTP(rec, r)
-		body := strings.Replace(rec.Body.String(), "<html", attrs, 1)
-		for k, v := range rec.Header() {
-			w.Header()[k] = v
+		recorder := httptest.NewRecorder()
+		next.ServeHTTP(recorder, r)
+		body := strings.Replace(recorder.Body.String(), "<html", htmlAttributes, 1)
+		for headerName, headerValues := range recorder.Header() {
+			w.Header()[headerName] = headerValues
 		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-		w.WriteHeader(rec.Code)
+		w.WriteHeader(recorder.Code)
 		_, _ = io.WriteString(w, body)
 	})
 }

@@ -15,62 +15,62 @@ import (
 // change (effect, speed, brightness, direction, colors); the rest is kept
 // from the current state and fitted to the effect (hw.LightDevice.Normalize).
 func (l *lightingIface) SetLight(sender dbus.Sender, id string, fields map[string]dbus.Variant) *dbus.Error {
-	d := l.d
-	if d.hw.Lights == nil {
-		return errNotSupported("RGB lighting")
+	daemon := l.daemon
+	if daemon.hw.Lights == nil {
+		return newNotSupportedError("RGB lighting")
 	}
-	dev, ok := d.lightDevice(id)
+	device, ok := daemon.lightDevice(id)
 	if !ok {
-		return errInvalid("unknown lighting device %q (%v)", id, d.lightIDs())
+		return newInvalidError("unknown lighting device %q (%v)", id, daemon.lightIDs())
 	}
-	if err := d.authorize(sender, actionControl); err != nil {
+	if err := daemon.authorize(sender, actionControl); err != nil {
 		return err
 	}
-	st, known := d.lightState(dev)
-	if !known {
-		st = dev.Default()
+	light, isKnown := daemon.lightState(device)
+	if !isKnown {
+		light = device.Default()
 	}
-	for k, v := range fields {
-		var good bool
-		switch k {
+	for fieldName, field := range fields {
+		var isTypeCorrect bool
+		switch fieldName {
 		case "effect":
-			st.Effect, good = v.Value().(string)
+			light.Effect, isTypeCorrect = field.Value().(string)
 		case "direction":
-			st.Direction, good = v.Value().(string)
+			light.Direction, isTypeCorrect = field.Value().(string)
 		case "speed":
-			st.Speed, good = toUint32(v.Value())
+			light.Speed, isTypeCorrect = toUint32(field.Value())
 		case "brightness":
-			st.Brightness, good = toUint32(v.Value())
+			light.Brightness, isTypeCorrect = toUint32(field.Value())
 		case "colors":
-			st.Colors, good = v.Value().([]string)
+			light.Colors, isTypeCorrect = field.Value().([]string)
 		default:
-			return errInvalid("unknown lighting field %q", k)
+			return newInvalidError("unknown lighting field %q", fieldName)
 		}
-		if !good {
-			return errInvalid("wrong type for %s: %s", k, v.Signature())
+		if !isTypeCorrect {
+			return newInvalidError("wrong type for %s: %s", fieldName, field.Signature())
 		}
 	}
-	st, err := dev.Normalize(st)
+	light, err := device.Normalize(light)
 	if err != nil {
-		return errInvalid("%s: %v", id, err)
+		return newInvalidError("%s: %v", id, err)
 	}
-	if err := d.hw.Lights.Set(id, st); err != nil {
-		return errHardware(err)
+	if err := daemon.hw.Lights.Set(id, light); err != nil {
+		return newHardwareError(err)
 	}
-	d.st.Update(func(s *state.Data) {
-		if s.Lights == nil {
-			s.Lights = map[string]hw.LightState{}
+	daemon.stateStore.Update(func(data *state.Data) {
+		if data.Lights == nil {
+			data.Lights = map[string]hw.LightState{}
 		}
-		s.Lights[id] = st
+		data.Lights[id] = light
 	})
-	d.refreshLights()
+	daemon.refreshLights()
 	return nil
 }
 
 func (d *Daemon) lightDevice(id string) (hw.LightDevice, bool) {
-	for _, dev := range d.hw.Lights.Devices() {
-		if dev.ID == id {
-			return dev, true
+	for _, device := range d.hw.Lights.Devices() {
+		if device.ID == id {
+			return device, true
 		}
 	}
 	return hw.LightDevice{}, false
@@ -78,24 +78,24 @@ func (d *Daemon) lightDevice(id string) (hw.LightDevice, bool) {
 
 func (d *Daemon) lightIDs() []string {
 	var ids []string
-	for _, dev := range d.hw.Lights.Devices() {
-		ids = append(ids, dev.ID)
+	for _, device := range d.hw.Lights.Devices() {
+		ids = append(ids, device.ID)
 	}
 	return ids
 }
 
 // lightState is what a device shows: its readback, or what the daemon last
 // applied when it cannot be read. known is false when there is neither.
-func (d *Daemon) lightState(dev hw.LightDevice) (hw.LightState, bool) {
-	if dev.Readback {
-		st, err := d.hw.Lights.Get(dev.ID)
+func (d *Daemon) lightState(device hw.LightDevice) (hw.LightState, bool) {
+	if device.Readback {
+		light, err := d.hw.Lights.Get(device.ID)
 		if err == nil {
-			return st, true
+			return light, true
 		}
-		slog.Warn("lighting: read failed", "device", dev.ID, "err", err)
+		slog.Warn("lighting: read failed", "device", device.ID, "err", err)
 	}
-	st, ok := d.st.LightsSnapshot()[dev.ID]
-	return st, ok
+	light, ok := d.stateStore.LightsSnapshot()[device.ID]
+	return light, ok
 }
 
 // lightStates is the Lighting.Devices property: id -> state, for the
@@ -105,26 +105,26 @@ func (d *Daemon) lightStates() map[string]map[string]dbus.Variant {
 	if d.hw.Lights == nil {
 		return out
 	}
-	for _, dev := range d.hw.Lights.Devices() {
-		st, ok := d.lightState(dev)
+	for _, device := range d.hw.Lights.Devices() {
+		light, ok := d.lightState(device)
 		if !ok {
 			continue
 		}
-		m := map[string]dbus.Variant{
-			"effect":     dbus.MakeVariant(st.Effect),
-			"brightness": dbus.MakeVariant(st.Brightness),
-			"readback":   dbus.MakeVariant(dev.Readback),
+		lightVariants := map[string]dbus.Variant{
+			"effect":     dbus.MakeVariant(light.Effect),
+			"brightness": dbus.MakeVariant(light.Brightness),
+			"readback":   dbus.MakeVariant(device.Readback),
 		}
-		if st.Speed > 0 {
-			m["speed"] = dbus.MakeVariant(st.Speed)
+		if light.Speed > 0 {
+			lightVariants["speed"] = dbus.MakeVariant(light.Speed)
 		}
-		if st.Direction != "" {
-			m["direction"] = dbus.MakeVariant(st.Direction)
+		if light.Direction != "" {
+			lightVariants["direction"] = dbus.MakeVariant(light.Direction)
 		}
-		if len(st.Colors) > 0 {
-			m["colors"] = dbus.MakeVariant(st.Colors)
+		if len(light.Colors) > 0 {
+			lightVariants["colors"] = dbus.MakeVariant(light.Colors)
 		}
-		out[dev.ID] = m
+		out[device.ID] = lightVariants
 	}
 	return out
 }
@@ -138,29 +138,29 @@ func (d *Daemon) restoreLights() {
 	if d.hw.Lights == nil {
 		return
 	}
-	saved := d.st.LightsSnapshot()
-	for _, dev := range d.hw.Lights.Devices() {
-		want, ok := saved[dev.ID]
+	saved := d.stateStore.LightsSnapshot()
+	for _, device := range d.hw.Lights.Devices() {
+		want, ok := saved[device.ID]
 		if !ok {
 			continue
 		}
-		want, err := dev.Normalize(want)
+		want, err := device.Normalize(want)
 		if err != nil {
-			slog.Warn("lighting: ignoring a remembered state the device does not take", "device", dev.ID, "err", err)
+			slog.Warn("lighting: ignoring a remembered state the device does not take", "device", device.ID, "err", err)
 			continue
 		}
-		if dev.Readback {
-			if have, err := d.hw.Lights.Get(dev.ID); err == nil && reflect.DeepEqual(have, want) {
+		if device.Readback {
+			if have, err := d.hw.Lights.Get(device.ID); err == nil && reflect.DeepEqual(have, want) {
 				continue
 			} else if err != nil && !errors.Is(err, hw.ErrNoReadback) {
-				slog.Warn("lighting: read failed", "device", dev.ID, "err", err)
+				slog.Warn("lighting: read failed", "device", device.ID, "err", err)
 			}
 		}
-		if err := d.hw.Lights.Set(dev.ID, want); err != nil {
-			slog.Error("lighting: restore failed", "device", dev.ID, "err", err)
+		if err := d.hw.Lights.Set(device.ID, want); err != nil {
+			slog.Error("lighting: restore failed", "device", device.ID, "err", err)
 			continue
 		}
-		slog.Info("lighting restored", "device", dev.ID, "effect", want.Effect)
+		slog.Info("lighting restored", "device", device.ID, "effect", want.Effect)
 	}
 	d.refreshLights()
 }

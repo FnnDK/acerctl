@@ -1,0 +1,64 @@
+/* Effect previews, shared by every drawing of a lighting device (the
+   Keyboard, the LaptopBack's logo and light bar) and the Lighting page's
+   swatches. setEffectPreview (lightDevice.ts) marks the element that shows a
+   device with data-fx (the effect, empty while off), data-fx-dir (left or
+   right, for effects with a direction) and --fx-dur (one cycle at the
+   device's speed); its lit parts carry the variables of litPartAttributes. */
+
+/* The hue the colourless effects turn by: colorAt adds it to their colours.
+   An animated registered property, not filter: hue-rotate(), which WebKitGTK
+   does not apply to SVG elements. Registrations are not style rules, so it
+   sits outside the layers. */
+@property --fx-hue { syntax: '<angle>'; inherits: true; initial-value: 0deg; }
+
+@layer base {
+/* effects of the whole device animate the marked element itself */
+[data-fx=breathing] { animation: fx-breathe var(--fx-dur, 3s) ease-in-out infinite; }
+[data-fx=heartbeat] { animation: fx-heartbeat calc(var(--fx-dur, 3s) * 1.5) linear infinite; }
+/* colourless effects turn the hue of everything (--fx-hue): neon is one
+   colour, the others a rainbow across the parts, so turning it sweeps it */
+[data-fx=neon], [data-fx=wave], [data-fx=rainbow] { animation: fx-hue var(--fx-dur, 3s) linear infinite; }
+[data-fx=wave][data-fx-dir=right] { animation-direction: reverse; }
+
+/* The others travel over the parts: every part plays the effect's keyframes,
+   a cycle that starts as the light reaches it, shifted by --fx-phase cycles
+   (0-2, so the delay stays negative and every part is mid-cycle at once). */
+[data-fx-dir=left] { --fx-way: -1; }
+[data-fx] [data-x] {
+  --fx-cycle: var(--fx-dur, 3s);
+  animation: var(--fx-keyframes, none) var(--fx-cycle) linear calc(var(--fx-phase, 0) * var(--fx-cycle) * -1) infinite;
+}
+/* across the device, in its direction (right unless it has one set to left) */
+[data-fx=shifting] [data-x] { --fx-keyframes: fx-band; --fx-phase: calc(1 - var(--x) * var(--fx-way, 1)); --fx-cycle: calc(var(--fx-dur, 3s) * 1.5); }
+[data-fx=meteor] [data-x] { --fx-keyframes: fx-trail; --fx-phase: calc(1 - var(--x)); }
+/* along the route through the parts: the keyboard's rows, in turn */
+[data-fx=snake] [data-x] { --fx-keyframes: fx-segment; --fx-phase: calc(1 - var(--path)); --fx-cycle: calc(var(--fx-dur, 3s) * 3); }
+[data-fx=spot] [data-x] { --fx-keyframes: fx-glow; --fx-phase: calc(1 - var(--path)); --fx-cycle: calc(var(--fx-dur, 3s) * 4); }
+/* outwards from the middle */
+[data-fx=zoom] [data-x] { --fx-keyframes: fx-band; --fx-phase: calc(1 - var(--d)); }
+[data-fx=ripple] [data-x] { --fx-keyframes: fx-rings; --fx-phase: calc(1 - var(--d)); --fx-cycle: calc(var(--fx-dur, 3s) * 1.5); }
+[data-fx=fireball] [data-x] { --fx-keyframes: fx-trail; --fx-phase: calc(1 - var(--d)); }
+/* at random-looking moments, part by part or column by column (falling down it) */
+[data-fx=twinkling] [data-x] { --fx-keyframes: fx-twinkle; --fx-phase: var(--r); --fx-cycle: calc(var(--fx-dur, 3s) * 1.5); }
+[data-fx=stars] [data-x] { --fx-keyframes: fx-sparkle; --fx-phase: var(--r); --fx-cycle: calc(var(--fx-dur, 3s) * 2); }
+[data-fx=rain] [data-x] { --fx-keyframes: fx-drop; --fx-phase: calc(var(--c) + 1 - var(--y) * .4); }
+[data-fx=snow] [data-x] { --fx-keyframes: fx-flake; --fx-phase: calc(var(--c) + 1 - var(--y) * .5); --fx-cycle: calc(var(--fx-dur, 3s) * 2.5); }
+[data-fx=lightning] [data-x] { --fx-keyframes: fx-flash; --fx-phase: var(--c); --fx-cycle: calc(var(--fx-dur, 3s) * 2); }
+
+@keyframes fx-breathe { 50% { opacity: .3; } }
+@keyframes fx-heartbeat { 0%, 36%, 100% { opacity: .3; } 8%, 24% { opacity: 1; } 16% { opacity: .55; } }
+@keyframes fx-hue { to { --fx-hue: 360deg; } }
+/* a part's light over one cycle: lit as the light reaches it, dim (.2) when away */
+@keyframes fx-band { 0%, 25% { opacity: 1; } 40%, 85% { opacity: .2; } }
+@keyframes fx-trail { 0% { opacity: 1; animation-timing-function: ease-out; } 50%, 100% { opacity: .2; } }
+@keyframes fx-segment { 0%, 4% { opacity: 1; } 12%, 100% { opacity: .2; } }
+@keyframes fx-glow { 0% { opacity: 1; } 5%, 95% { opacity: .2; } }
+@keyframes fx-rings { 0%, 50% { opacity: 1; } 8%, 42%, 58%, 92% { opacity: .2; } }
+@keyframes fx-twinkle { 0%, 40%, 100% { opacity: .2; animation-timing-function: ease-in-out; } 20% { opacity: 1; animation-timing-function: ease-in-out; } }
+@keyframes fx-sparkle { 0%, 25%, 100% { opacity: .2; } 3% { opacity: 1; animation-timing-function: ease-out; } }
+@keyframes fx-drop { 0% { opacity: 1; } 10%, 100% { opacity: .2; } }
+@keyframes fx-flake { 0%, 30%, 100% { opacity: .2; animation-timing-function: ease-in-out; } 15% { opacity: 1; animation-timing-function: ease-in-out; } }
+@keyframes fx-flash { 0%, 7% { opacity: 1; } 3.5%, 14%, 100% { opacity: .2; } }
+
+@media (prefers-reduced-motion: reduce) { [data-fx], [data-fx] * { animation: none !important; } }
+}

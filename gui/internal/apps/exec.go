@@ -25,42 +25,42 @@ const (
 // splitExec splits an Exec value (already unescaped as a string value) into
 // arguments, following the quoting rules of the Desktop Entry spec, and
 // drops the field codes (%f, %U, …) and Flatpak's @@ markers.
-func splitExec(s string) []string {
-	var out []string
-	var cur strings.Builder
-	quoted, any := false, false
+func splitExec(value string) []string {
+	var tokens []string
+	var current strings.Builder
+	isQuoted, hasToken := false, false
 	flush := func() {
-		if any || cur.Len() > 0 {
-			out = append(out, cur.String())
+		if hasToken || current.Len() > 0 {
+			tokens = append(tokens, current.String())
 		}
-		cur.Reset()
-		any = false
+		current.Reset()
+		hasToken = false
 	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
+	for i := 0; i < len(value); i++ {
+		char := value[i]
 		switch {
-		case quoted && c == '\\' && i+1 < len(s):
+		case isQuoted && char == '\\' && i+1 < len(value):
 			i++
-			cur.WriteByte(s[i])
-		case c == '"':
-			quoted = !quoted
-			any = true
-		case !quoted && (c == ' ' || c == '\t' || c == '\n'):
+			current.WriteByte(value[i])
+		case char == '"':
+			isQuoted = !isQuoted
+			hasToken = true
+		case !isQuoted && (char == ' ' || char == '\t' || char == '\n'):
 			flush()
 		default:
-			cur.WriteByte(c)
+			current.WriteByte(char)
 		}
 	}
 	flush()
-	args := out[:0]
-	for _, a := range out {
-		if len(a) == 2 && a[0] == '%' && a[1] != '%' { // a field code alone
+	args := tokens[:0]
+	for _, arg := range tokens {
+		if len(arg) == 2 && arg[0] == '%' && arg[1] != '%' { // a field code alone
 			continue
 		}
-		if a == "@@" || a == "@@u" {
+		if arg == "@@" || arg == "@@u" {
 			continue
 		}
-		args = append(args, strings.ReplaceAll(a, "%%", "%"))
+		args = append(args, strings.ReplaceAll(arg, "%%", "%"))
 	}
 	return args
 }
@@ -92,111 +92,111 @@ var interpreters = map[string]bool{
 	"steam.exe": true, "start.exe": true, "cmd.exe": true,
 }
 
-func isInterpreter(n string) bool {
-	n = strings.ToLower(n)
-	return interpreters[n] || interpreters[strings.TrimRight(n, "0123456789.-")]
+func isInterpreter(name string) bool {
+	name = strings.ToLower(name)
+	return interpreters[name] || interpreters[strings.TrimRight(name, "0123456789.-")]
 }
 
-func isShell(n string) bool {
-	switch n {
+func isShell(name string) bool {
+	switch name {
 	case "sh", "bash", "dash", "zsh", "ksh":
 		return true
 	}
 	return false
 }
 
-func isAssignment(a string) bool {
-	i := strings.IndexByte(a, '=')
-	return i > 0 && !strings.ContainsAny(a[:i], `/\-$"'`)
+func isAssignment(arg string) bool {
+	i := strings.IndexByte(arg, '=')
+	return i > 0 && !strings.ContainsAny(arg[:i], `/\-$"'`)
 }
 
-func base(p string) string {
-	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
-		return p[i+1:]
+func base(path string) string {
+	if i := strings.LastIndexAny(path, `/\`); i >= 0 {
+		return path[i+1:]
 	}
-	return p
+	return path
 }
 
 // resolver finds what an Exec line runs; tests replace its lookups.
 type resolver struct {
-	lookPath    func(string) (string, error)
-	readFile    func(string) ([]byte, error)
-	flatpakRoot []string // installations: <root>/app/<id>/current/active
+	lookPath     func(string) (string, error)
+	readFile     func(string) ([]byte, error)
+	flatpakRoots []string // installations: <root>/app/<id>/current/active
 }
 
 func newResolver() *resolver {
-	r := &resolver{lookPath: exec.LookPath, readFile: readHead}
-	if h, err := os.UserHomeDir(); err == nil {
-		r.flatpakRoot = append(r.flatpakRoot, filepath.Join(h, ".local/share/flatpak"))
+	fileResolver := &resolver{lookPath: exec.LookPath, readFile: readHead}
+	if home, err := os.UserHomeDir(); err == nil {
+		fileResolver.flatpakRoots = append(fileResolver.flatpakRoots, filepath.Join(home, ".local/share/flatpak"))
 	}
-	r.flatpakRoot = append(r.flatpakRoot, "/var/lib/flatpak")
-	return r
+	fileResolver.flatpakRoots = append(fileResolver.flatpakRoots, "/var/lib/flatpak")
+	return fileResolver
 }
 
 // readHead reads up to 64 KiB: launcher scripts are small, binaries are
 // rejected by their first bytes anyway.
 func readHead(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	buf := make([]byte, 64<<10)
-	n, _ := f.Read(buf)
-	return buf[:n], nil
+	defer file.Close()
+	buffer := make([]byte, 64<<10)
+	bytesRead, _ := file.Read(buffer)
+	return buffer[:bytesRead], nil
 }
 
-// names returns the lower-case process names App Sync can match for an Exec
+// resolveNames returns the lower-case process names App Sync can match for an Exec
 // line, or why there are none (ViaLauncher/ViaInterpreter plus the program).
-func (r *resolver) names(args []string, flatpakRoot string) (names []string, via, viaKind string) {
+func (r *resolver) resolveNames(args []string, flatpakRoot string) (names []string, via, viaKind string) {
 	for len(args) > 0 {
-		p := base(args[0])
+		program := base(args[0])
 		switch {
-		case p == "":
+		case program == "":
 			return nil, "", ""
 		case isAssignment(args[0]):
 			args = args[1:]
-		case p == "env":
+		case program == "env":
 			args = skipEnv(args[1:])
-		case wrappers[p]:
+		case wrappers[program]:
 			args = skipOpts(args[1:])
-		case isShell(p) && len(args) > 2 && args[1] == "-c":
+		case isShell(program) && len(args) > 2 && args[1] == "-c":
 			args = firstCommand(args[2])
-		case p == "distrobox-enter" || p == "distrobox":
+		case program == "distrobox-enter" || program == "distrobox":
 			i := indexOf(args, "--")
 			if i < 0 {
-				return nil, p, ViaLauncher
+				return nil, program, ViaLauncher
 			}
 			args = args[i+1:]
-		case p == "flatpak" && len(args) > 1 && args[1] == "run":
-			return r.flatpak(args[2:], flatpakRoot)
-		case p == "snap" && len(args) > 2 && args[1] == "run":
+		case program == "flatpak" && len(args) > 1 && args[1] == "run":
+			return r.resolveFlatpak(args[2:], flatpakRoot)
+		case program == "snap" && len(args) > 2 && args[1] == "run":
 			return []string{strings.ToLower(base(args[2]))}, "", ""
-		case p == "wine" || p == "wine64":
-			return wine(args[1:])
-		case launchers[p] || p == "gapplication":
-			return nil, p, ViaLauncher
+		case program == "wine" || program == "wine64":
+			return mapWineCommand(args[1:])
+		case launchers[program] || program == "gapplication":
+			return nil, program, ViaLauncher
 		default:
-			for _, a := range args[1:] {
-				if strings.Contains(a, "://") || strings.HasPrefix(a, "lutris:") ||
-					strings.HasPrefix(a, "--app-id=") || strings.HasPrefix(a, "--app=") {
-					return nil, p, ViaLauncher
+			for _, arg := range args[1:] {
+				if strings.Contains(arg, "://") || strings.HasPrefix(arg, "lutris:") ||
+					strings.HasPrefix(arg, "--app-id=") || strings.HasPrefix(arg, "--app=") {
+					return nil, program, ViaLauncher
 				}
 			}
-			if isInterpreter(p) {
-				return nil, p, ViaInterpreter
+			if isInterpreter(program) {
+				return nil, program, ViaInterpreter
 			}
 			path := args[0]
 			if !strings.Contains(path, "/") {
-				if lp, err := r.lookPath(path); err == nil {
-					path = lp
+				if resolvedPath, err := r.lookPath(path); err == nil {
+					path = resolvedPath
 				} else {
 					path = ""
 				}
 			}
-			names = []string{strings.ToLower(p)}
+			names = []string{strings.ToLower(program)}
 			if path != "" {
-				names = appendNew(names, r.scriptTargets(path)...)
+				names = appendNew(names, r.readScriptTargets(path)...)
 			}
 			return names, "", ""
 		}
@@ -206,18 +206,18 @@ func (r *resolver) names(args []string, flatpakRoot string) (names []string, via
 
 func skipEnv(args []string) []string {
 	for len(args) > 0 {
-		a := args[0]
+		arg := args[0]
 		switch {
-		case a == "-u" || a == "--unset" || a == "-C" || a == "--chdir":
+		case arg == "-u" || arg == "--unset" || arg == "-C" || arg == "--chdir":
 			args = args[min(2, len(args)):]
-		case a == "-S" || a == "--split-string":
+		case arg == "-S" || arg == "--split-string":
 			if len(args) < 2 {
 				return nil
 			}
 			return append(splitExec(args[1]), args[2:]...)
-		case strings.HasPrefix(a, "-S"):
-			return append(splitExec(a[2:]), args[1:]...)
-		case strings.HasPrefix(a, "-") || isAssignment(a):
+		case strings.HasPrefix(arg, "-S"):
+			return append(splitExec(arg[2:]), args[1:]...)
+		case strings.HasPrefix(arg, "-") || isAssignment(arg):
 			args = args[1:]
 		default:
 			return args
@@ -238,8 +238,8 @@ func skipOpts(args []string) []string {
 
 // firstCommand takes the first simple command of a shell line that runs a
 // program, past cd, export and the like ("cd /opt/x && exec ./run").
-func firstCommand(s string) []string {
-	for _, part := range strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(";&|\n", r) }) {
+func firstCommand(commandLine string) []string {
+	for _, part := range strings.FieldsFunc(commandLine, func(char rune) bool { return strings.ContainsRune(";&|\n", char) }) {
 		args := splitExec(strings.ReplaceAll(part, "'", `"`))
 		if len(args) == 0 {
 			continue
@@ -255,37 +255,37 @@ func firstCommand(s string) []string {
 	return nil
 }
 
-// wine maps "wine C:\\Games\\Foo.exe" to foo.exe; Wine's own .lnk shortcuts
+// mapWineCommand maps "wine C:\\Games\\Foo.exe" to foo.exe; Wine's own .lnk shortcuts
 // do not say which exe they start.
-func wine(args []string) ([]string, string, string) {
-	for _, a := range args {
-		l := strings.ToLower(a)
-		if l == "start" || strings.HasPrefix(l, "/") && !strings.Contains(l[1:], "/") || strings.HasPrefix(l, "-") {
+func mapWineCommand(args []string) ([]string, string, string) {
+	for _, arg := range args {
+		lowered := strings.ToLower(arg)
+		if lowered == "start" || strings.HasPrefix(lowered, "/") && !strings.Contains(lowered[1:], "/") || strings.HasPrefix(lowered, "-") {
 			continue // start /unix, /exec, options
 		}
-		if strings.HasSuffix(l, ".exe") {
-			return []string{base(l)}, "", ""
+		if strings.HasSuffix(lowered, ".exe") {
+			return []string{base(lowered)}, "", ""
 		}
 		break
 	}
 	return nil, "wine", ViaLauncher
 }
 
-// flatpak maps "flatpak run [opts] app.id" to the command it runs inside the
+// resolveFlatpak maps "flatpak run [opts] app.id" to the command it runs inside the
 // sandbox, read from the app's metadata when --command is not given.
-func (r *resolver) flatpak(args []string, root string) ([]string, string, string) {
-	cmd, id := "", ""
+func (r *resolver) resolveFlatpak(args []string, root string) ([]string, string, string) {
+	command, id := "", ""
 	for i := 0; i < len(args); i++ {
-		a := args[i]
+		arg := args[i]
 		switch {
-		case strings.HasPrefix(a, "--command="):
-			cmd = strings.TrimPrefix(a, "--command=")
-		case a == "--command" && i+1 < len(args):
+		case strings.HasPrefix(arg, "--command="):
+			command = strings.TrimPrefix(arg, "--command=")
+		case arg == "--command" && i+1 < len(args):
 			i++
-			cmd = args[i]
-		case strings.HasPrefix(a, "-"):
+			command = args[i]
+		case strings.HasPrefix(arg, "-"):
 		default:
-			id = a
+			id = arg
 		}
 		if id != "" {
 			break
@@ -294,75 +294,75 @@ func (r *resolver) flatpak(args []string, root string) ([]string, string, string
 	if id == "" {
 		return nil, "flatpak", ViaLauncher
 	}
-	roots := r.flatpakRoot
+	roots := r.flatpakRoots
 	if root != "" {
 		roots = append([]string{root}, roots...)
 	}
-	var app string // the deployed files of the app, if found
-	for _, rt := range roots {
-		d := filepath.Join(rt, "app", id, "current", "active")
-		md, err := r.readFile(filepath.Join(d, "metadata"))
+	var appFilesDir string // the deployed files of the app, if found
+	for _, installRoot := range roots {
+		deployDir := filepath.Join(installRoot, "app", id, "current", "active")
+		metadata, err := r.readFile(filepath.Join(deployDir, "metadata"))
 		if err != nil {
 			continue
 		}
-		app = filepath.Join(d, "files")
-		if cmd == "" {
-			cmd = iniValue(md, "Application", "command")
+		appFilesDir = filepath.Join(deployDir, "files")
+		if command == "" {
+			command = iniValue(metadata, "Application", "command")
 		}
 		break
 	}
-	if cmd == "" {
+	if command == "" {
 		return nil, "flatpak", ViaLauncher
 	}
-	b := base(cmd)
-	if b == "gapplication" { // D-Bus activation: see dbusNames
-		return nil, b, ViaLauncher
+	commandName := base(command)
+	if commandName == "gapplication" { // D-Bus activation: see findDBusNames
+		return nil, commandName, ViaLauncher
 	}
-	if isInterpreter(b) {
-		return nil, b, ViaInterpreter
+	if isInterpreter(commandName) {
+		return nil, commandName, ViaInterpreter
 	}
-	names := []string{strings.ToLower(b)}
-	if app != "" {
-		p := cmd
-		if !strings.HasPrefix(p, "/") {
-			p = "/app/bin/" + p
+	names := []string{strings.ToLower(commandName)}
+	if appFilesDir != "" {
+		commandPath := command
+		if !strings.HasPrefix(commandPath, "/") {
+			commandPath = "/app/bin/" + commandPath
 		}
-		if rest, ok := strings.CutPrefix(p, "/app/"); ok {
-			names = appendNew(names, r.scriptTargets(filepath.Join(app, rest))...)
+		if rest, ok := strings.CutPrefix(commandPath, "/app/"); ok {
+			names = appendNew(names, r.readScriptTargets(filepath.Join(appFilesDir, rest))...)
 		}
 	}
 	return names, "", ""
 }
 
-// scriptTargets reads a shell launcher script and returns the names of the
+// readScriptTargets reads a shell launcher script and returns the names of the
 // programs it execs into (exec [-a name] [VAR=x] [wrapper] /path/prog …),
 // leaving out interpreters and anything built from variables alone.
-func (r *resolver) scriptTargets(path string) []string {
-	b, err := r.readFile(path)
-	if err != nil || len(b) < 3 || string(b[:2]) != "#!" {
+func (r *resolver) readScriptTargets(path string) []string {
+	script, err := r.readFile(path)
+	if err != nil || len(script) < 3 || string(script[:2]) != "#!" {
 		return nil
 	}
-	sc := bufio.NewScanner(strings.NewReader(string(b)))
-	sc.Buffer(make([]byte, 0, 4096), 64<<10)
-	if !sc.Scan() {
+	scanner := bufio.NewScanner(strings.NewReader(string(script)))
+	scanner.Buffer(make([]byte, 0, 4096), 64<<10)
+	if !scanner.Scan() {
 		return nil
 	}
-	shebang := strings.Fields(strings.TrimPrefix(sc.Text(), "#!"))
+	shebang := strings.Fields(strings.TrimPrefix(scanner.Text(), "#!"))
 	if len(shebang) == 0 {
 		return nil
 	}
-	interp := base(shebang[0])
-	if interp == "env" && len(shebang) > 1 {
-		interp = shebang[1]
+	interpreter := base(shebang[0])
+	if interpreter == "env" && len(shebang) > 1 {
+		interpreter = shebang[1]
 	}
-	if !isShell(interp) {
+	if !isShell(interpreter) {
 		return nil
 	}
-	var out []string
-	for sc.Scan() && len(out) < 3 {
-		line := strings.TrimSpace(sc.Text())
-		for _, pre := range []string{"then ", "else ", "do "} {
-			line = strings.TrimPrefix(line, pre)
+	var targets []string
+	for scanner.Scan() && len(targets) < 3 {
+		line := strings.TrimSpace(scanner.Text())
+		for _, prefix := range []string{"then ", "else ", "do "} {
+			line = strings.TrimPrefix(line, prefix)
 		}
 		if !strings.HasPrefix(line, "exec ") {
 			continue
@@ -375,15 +375,15 @@ func (r *resolver) scriptTargets(path string) []string {
 			args = args[1:]
 		}
 		for len(args) > 0 {
-			p := base(args[0])
+			program := base(args[0])
 			switch {
 			case isAssignment(args[0]):
 				args = args[1:]
 				continue
-			case p == "env":
+			case program == "env":
 				args = skipEnv(args[1:])
 				continue
-			case wrappers[p]:
+			case wrappers[program]:
 				args = skipOpts(args[1:])
 				continue
 			}
@@ -392,64 +392,64 @@ func (r *resolver) scriptTargets(path string) []string {
 		if len(args) == 0 {
 			continue
 		}
-		a := args[0]
-		if a == "" || strings.ContainsAny(a[:1], "<>0123456789") { // a redirection: exec >log 2>&1
+		target := args[0]
+		if target == "" || strings.ContainsAny(target[:1], "<>0123456789") { // a redirection: exec >log 2>&1
 			continue
 		}
-		n := base(a)
-		if n == "" || strings.ContainsAny(n, "$`{}()*?<>") || isInterpreter(n) {
+		targetName := base(target)
+		if targetName == "" || strings.ContainsAny(targetName, "$`{}()*?<>") || isInterpreter(targetName) {
 			continue
 		}
-		out = appendNew(out, strings.ToLower(n))
+		targets = appendNew(targets, strings.ToLower(targetName))
 	}
-	return out
+	return targets
 }
 
-// dbusNames resolves the D-Bus service of a DBusActivatable entry, which is
+// findDBusNames resolves the D-Bus service of a DBusActivatable entry, which is
 // what desktops start instead of Exec.
-func (r *resolver) dbusNames(id string, dataDirs []string) []string {
-	for _, d := range dataDirs {
-		b, err := r.readFile(filepath.Join(d, "dbus-1", "services", id+".service"))
+func (r *resolver) findDBusNames(id string, dataDirs []string) []string {
+	for _, dir := range dataDirs {
+		service, err := r.readFile(filepath.Join(dir, "dbus-1", "services", id+".service"))
 		if err != nil {
 			continue
 		}
-		if ex := iniValue(b, "D-BUS Service", "Exec"); ex != "" {
-			names, _, _ := r.names(splitExec(ex), flatpakRootOf(d))
+		if execLine := iniValue(service, "D-BUS Service", "Exec"); execLine != "" {
+			names, _, _ := r.resolveNames(splitExec(execLine), flatpakRootOf(dir))
 			return names
 		}
 	}
 	return nil
 }
 
-func indexOf(list []string, s string) int {
-	for i, x := range list {
-		if x == s {
+func indexOf(items []string, target string) int {
+	for i, item := range items {
+		if item == target {
 			return i
 		}
 	}
 	return -1
 }
 
-func appendNew(list []string, more ...string) []string {
-	for _, m := range more {
-		if m != "" && indexOf(list, m) < 0 {
-			list = append(list, m)
+func appendNew(items []string, extras ...string) []string {
+	for _, item := range extras {
+		if item != "" && indexOf(items, item) < 0 {
+			items = append(items, item)
 		}
 	}
-	return list
+	return items
 }
 
 // iniValue reads key in [group] of a small ini file (Flatpak metadata).
-func iniValue(b []byte, group, key string) string {
-	in := false
-	for _, line := range strings.Split(string(b), "\n") {
+func iniValue(content []byte, group, key string) string {
+	isInGroup := false
+	for _, line := range strings.Split(string(content), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
-			in = line == "["+group+"]"
+			isInGroup = line == "["+group+"]"
 			continue
 		}
-		if k, v, ok := strings.Cut(line, "="); in && ok && strings.TrimSpace(k) == key {
-			return strings.TrimSpace(v)
+		if name, value, ok := strings.Cut(line, "="); isInGroup && ok && strings.TrimSpace(name) == key {
+			return strings.TrimSpace(value)
 		}
 	}
 	return ""

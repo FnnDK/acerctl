@@ -7,7 +7,7 @@
 import { EventsOn, WindowSetTitle } from '../wailsjs/runtime/runtime'
 import { appName } from './flavor'
 import * as App from '../wailsjs/go/main/App'
-import { el, esc } from './core'
+import { elementFrom, escapeHtml } from './core'
 import { t } from './i18n'
 
 type Bar = { client: boolean, left: string[], right: string[], icons: Record<string, string> }
@@ -20,64 +20,67 @@ const fallback: Record<string, string> = {
 }
 
 let bar: Bar = { client: true, left: [], right: ['minimize', 'maximize', 'close'], icons: {} }
-let maximized = false
+let isMaximized = false
 const WIN_MARGIN = 18 // --win-margin in style.css, winMargin in main.go
 
 // The icon is used as a mask so it takes the button's text color, whatever
 // fills the theme's SVG uses.
-function mask(name: string): string {
+function iconMask(name: string): string {
   const svg = bar.icons[name] ?? fallback[name]
   return `url("data:image/svg+xml;utf8,${encodeURIComponent(svg)}")`
 }
 
-function buttons(list: string[] | null): string {
-  return (list ?? []).map(b => {
-    const icon = b === 'maximize' && maximized ? 'window-restore' : 'window-' + b
-    return `<button class="tb-btn" data-win="${b}" title="${esc(t('win.' + b))}"><i style='-webkit-mask-image:${mask(icon)};mask-image:${mask(icon)}'></i></button>`
+function buttonsHtml(names: string[] | null): string {
+  return (names ?? []).map(name => {
+    const icon = name === 'maximize' && isMaximized ? 'window-restore' : 'window-' + name
+    return `<button class="tb-btn" data-win="${name}" title="${escapeHtml(t('win.' + name))}"><i style='-webkit-mask-image:${iconMask(icon)};mask-image:${iconMask(icon)}'></i></button>`
   }).join('')
 }
 
 export function titlebar(app: HTMLElement, brand: string) {
-  const side = el(`<div class="tb tb-side"><div class="tb-btns" data-left></div>${brand}</div>`)
-  const main = el(`<div class="tb tb-main"><div class="tb-btns" data-right></div></div>`)
-  app.prepend(side, main)
+  const sideBar = elementFrom(`<div class="tb tb-side"><div class="tb-btns" data-left></div>${brand}</div>`)
+  const mainBar = elementFrom(`<div class="tb tb-main"><div class="tb-btns" data-right></div></div>`)
+  app.prepend(sideBar, mainBar)
 
-  const render = () => {
-    side.querySelector('[data-left]')!.innerHTML = buttons(bar.left)
-    main.querySelector('[data-right]')!.innerHTML = buttons(bar.right)
+  const renderButtons = () => {
+    sideBar.querySelector('[data-left]')!.innerHTML = buttonsHtml(bar.left)
+    mainBar.querySelector('[data-right]')!.innerHTML = buttonsHtml(bar.right)
   }
-  const onClick = (e: MouseEvent) => {
-    const b = (e.target as HTMLElement).closest('[data-win]') as HTMLElement | null
-    if (!b) return
-    if (b.dataset.win === 'minimize') App.Minimise()
-    if (b.dataset.win === 'maximize') App.ToggleMaximise()
-    if (b.dataset.win === 'close') App.Close()
+  const pressWindowButton = (e: MouseEvent) => {
+    const button = (e.target as HTMLElement).closest<HTMLElement>('[data-win]')
+    if (!button) return
+    if (button.dataset.win === 'minimize') App.Minimise()
+    if (button.dataset.win === 'maximize') App.ToggleMaximise()
+    if (button.dataset.win === 'close') App.Close()
   }
-  const onDouble = (e: MouseEvent) => { if (bar.client && !(e.target as HTMLElement).closest('button')) App.ToggleMaximise() }
-  for (const n of [side, main]) { n.addEventListener('click', onClick); n.addEventListener('dblclick', onDouble) }
+  const toggleMaximizeOnDoubleClick = (e: MouseEvent) => { if (bar.client && !(e.target as HTMLElement).closest('button')) App.ToggleMaximise() }
+  for (const titleBar of [sideBar, mainBar]) {
+    titleBar.addEventListener('click', pressWindowButton)
+    titleBar.addEventListener('dblclick', toggleMaximizeOnDoubleClick)
+  }
 
-  const sync = async () => {
-    try { maximized = await App.IsMaximised() } catch { maximized = false }
-    document.documentElement.classList.toggle('maximized', maximized)
+  const syncMaximized = async () => {
+    try { isMaximized = await App.IsMaximised() } catch { isMaximized = false }
+    document.documentElement.classList.toggle('maximized', isMaximized)
     // Resize handles over the whole shadow plus a few pixels of the window.
-    const w = (window as any).wails
-    if (w?.flags) w.flags.borderThickness = maximized ? 0 : WIN_MARGIN + 4
-    render()
+    const wails = (window as any).wails
+    if (wails?.flags) wails.flags.borderThickness = isMaximized ? 0 : WIN_MARGIN + 4
+    renderButtons()
   }
-  const client = () => {
+  const drawOwnDecorations = () => {
     window.addEventListener('blur', () => document.documentElement.classList.add('unfocused'))
     window.addEventListener('focus', () => document.documentElement.classList.remove('unfocused'))
-    let pending = 0
-    window.addEventListener('resize', () => { clearTimeout(pending); pending = window.setTimeout(sync, 120) })
-    EventsOn('titlebar', (b: Bar) => { bar = b; render() })
-    sync()
+    let pendingSync = 0
+    window.addEventListener('resize', () => { clearTimeout(pendingSync); pendingSync = window.setTimeout(syncMaximized, 120) })
+    EventsOn('titlebar', (next: Bar) => { bar = next; renderButtons() })
+    syncMaximized()
   }
-  const server = () => {
+  const useSystemDecorations = () => {
     document.documentElement.classList.add('ssd')
-    const w = (window as any).wails
-    if (w?.flags) w.flags.borderThickness = 0
+    const wails = (window as any).wails
+    if (wails?.flags) wails.flags.borderThickness = 0
   }
 
-  App.Titlebar().then(b => { bar = b as Bar; bar.client ? client() : server() }).catch(client)
+  App.Titlebar().then(next => { bar = next as Bar; bar.client ? drawOwnDecorations() : useSystemDecorations() }).catch(drawOwnDecorations)
   WindowSetTitle(appName)
 }

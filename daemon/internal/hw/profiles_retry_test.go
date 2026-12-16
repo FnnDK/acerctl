@@ -15,16 +15,16 @@ import (
 // The supported-profiles read after boot: a transient firmware error is
 // retried, while "not supported" and a missing file are final at once.
 func TestReadSupportedRetries(t *testing.T) {
-	old, oldRead := profilesRetry, profilesRead
+	savedRetry, oldRead := profilesRetry, profilesRead
 	profilesRetry.delay = 0
-	t.Cleanup(func() { profilesRetry, profilesRead = old, oldRead })
+	t.Cleanup(func() { profilesRetry, profilesRead = savedRetry, oldRead })
 
 	const list = "low-power quiet balanced balanced-performance"
 	for _, tc := range []struct {
-		name  string
-		errs  []error // one per call; nil means the list is read
-		calls int
-		ok    bool
+		name      string
+		errs      []error // one per call; nil means the list is read
+		calls     int
+		isSuccess bool
 	}{
 		{"transient then ok", []error{syscall.EIO, syscall.EIO, nil}, 3, true},
 		{"always failing", []error{syscall.EIO, syscall.EIO, syscall.EIO, syscall.EIO, syscall.EIO}, 5, false},
@@ -40,11 +40,11 @@ func TestReadSupportedRetries(t *testing.T) {
 			}
 			return list, nil
 		}
-		s, err := readSupported("supported_profiles")
-		if calls != tc.calls || (err == nil) != tc.ok || (tc.ok && s != list) {
-			t.Errorf("%s: %d calls, %q, %v", tc.name, calls, s, err)
+		supported, err := readSupported("supported_profiles")
+		if calls != tc.calls || (err == nil) != tc.isSuccess || (tc.isSuccess && supported != list) {
+			t.Errorf("%s: %d calls, %q, %v", tc.name, calls, supported, err)
 		}
-		if !tc.ok && err != nil && !errors.Is(err, tc.errs[len(tc.errs)-1]) {
+		if !tc.isSuccess && err != nil && !errors.Is(err, tc.errs[len(tc.errs)-1]) {
 			t.Errorf("%s: err %v is not the last one", tc.name, err)
 		}
 	}
@@ -57,9 +57,9 @@ func TestReadSupportedRetries(t *testing.T) {
 // with the firmware's list; failing for good, it must say the list is not the
 // firmware's.
 func TestProbeNoTurboAfterBootFailure(t *testing.T) {
-	old, oldRead := profilesRetry, profilesRead
+	savedRetry, oldRead := profilesRetry, profilesRead
 	profilesRetry.delay = 0
-	t.Cleanup(func() { profilesRetry, profilesRead = old, oldRead })
+	t.Cleanup(func() { profilesRetry, profilesRead = savedRetry, oldRead })
 
 	dir := t.TempDir()
 	copyTree(t, "testdata/models/ANV15-52/root", dir)
@@ -67,30 +67,30 @@ func TestProbeNoTurboAfterBootFailure(t *testing.T) {
 	t.Cleanup(func() { Root = "" })
 
 	for _, tc := range []struct {
-		name         string
-		failures     int
-		fromFirmware bool
+		name           string
+		failures       int
+		isFromFirmware bool
 	}{
 		{"fails twice, then answers", 2, true},
 		{"never answers", 99, false},
 	} {
 		left := tc.failures
-		profilesRead = func(p string) (string, error) {
-			if filepath.Base(p) == "supported_profiles" && left > 0 {
+		profilesRead = func(path string) (string, error) {
+			if filepath.Base(path) == "supported_profiles" && left > 0 {
 				left--
 				return "", syscall.EIO
 			}
-			return readStr(p)
+			return readStr(path)
 		}
-		h := Probe()
-		if h.Profiles == nil {
+		hardware := Probe()
+		if hardware.Profiles == nil {
 			t.Fatalf("%s: no profiles", tc.name)
 		}
-		got := h.Profiles.Supported()
-		if h.Profiles.FromFirmware() != tc.fromFirmware {
-			t.Errorf("%s: FromFirmware = %v, profiles %v", tc.name, h.Profiles.FromFirmware(), got)
+		got := hardware.Profiles.Supported()
+		if hardware.Profiles.FromFirmware() != tc.isFromFirmware {
+			t.Errorf("%s: FromFirmware = %v, profiles %v", tc.name, hardware.Profiles.FromFirmware(), got)
 		}
-		if tc.fromFirmware && slices.Contains(got, "performance") {
+		if tc.isFromFirmware && slices.Contains(got, "performance") {
 			t.Errorf("%s: Turbo (performance) offered: %v", tc.name, got)
 		}
 	}
@@ -100,9 +100,9 @@ func TestProbeNoTurboAfterBootFailure(t *testing.T) {
 // the module being absent and the firmware failing the read need different
 // fixes.
 func TestProbeProfilesWarning(t *testing.T) {
-	old, oldRead, oldLog := profilesRetry, profilesRead, slog.Default()
+	savedRetry, oldRead, oldLog := profilesRetry, profilesRead, slog.Default()
 	profilesRetry.delay = 0
-	t.Cleanup(func() { profilesRetry, profilesRead = old, oldRead; slog.SetDefault(oldLog) })
+	t.Cleanup(func() { profilesRetry, profilesRead = savedRetry, oldRead; slog.SetDefault(oldLog) })
 
 	dir := t.TempDir()
 	copyTree(t, "testdata/models/ANV15-52/root", dir)
@@ -119,8 +119,8 @@ func TestProbeProfilesWarning(t *testing.T) {
 		profilesRead = func(string) (string, error) { return "", tc.err }
 		var log bytes.Buffer
 		slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
-		if p := probeProfiles(); p == nil || p.fromFirmware {
-			t.Fatalf("%s: got %+v", tc.name, p)
+		if profiles := probeProfiles(); profiles == nil || profiles.isFromFirmware {
+			t.Fatalf("%s: got %+v", tc.name, profiles)
 		}
 		if !strings.Contains(log.String(), tc.want) {
 			t.Errorf("%s: log lacks %q:\n%s", tc.name, tc.want, log.String())

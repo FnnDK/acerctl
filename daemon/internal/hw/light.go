@@ -67,7 +67,7 @@ type Lighting interface {
 	Devices() []LightDevice
 	// Get reads a device back; ErrNoReadback when Readback is false.
 	Get(id string) (LightState, error)
-	Set(id string, st LightState) error
+	Set(id string, state LightState) error
 }
 
 // ErrNoReadback is Lighting.Get on a device that cannot be read.
@@ -78,107 +78,107 @@ var hexColor = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 // Default is the state shown for a device before anything is known: its first
 // effect, white, half brightness, middle speed.
 func (d LightDevice) Default() LightState {
-	st, _ := d.Normalize(LightState{Effect: d.Effects[0], Brightness: 50, Colors: []string{"#ffffff"}})
-	return st
+	state, _ := d.Normalize(LightState{Effect: d.Effects[0], Brightness: 50, Colors: []string{"#ffffff"}})
+	return state
 }
 
 // Normalize fits a state to the device: it fills a missing speed, direction
 // or colour from the defaults, spreads one colour over the zones of a zoned
 // "static" and keeps only the first colour elsewhere, clears what the effect
 // does not use, and rejects values the firmware would not take.
-func (d LightDevice) Normalize(st LightState) (LightState, error) {
-	known := false
-	for _, e := range d.Effects {
-		known = known || e == st.Effect
+func (d LightDevice) Normalize(state LightState) (LightState, error) {
+	isKnown := false
+	for _, effect := range d.Effects {
+		isKnown = isKnown || effect == state.Effect
 	}
-	if !known {
-		return st, fmt.Errorf("effect %q not in %v", st.Effect, d.Effects)
+	if !isKnown {
+		return state, fmt.Errorf("effect %q not in %v", state.Effect, d.Effects)
 	}
-	p := Effects[st.Effect]
-	if st.Brightness > 100 {
-		return st, fmt.Errorf("brightness %d is not a percentage", st.Brightness)
+	params := Effects[state.Effect]
+	if state.Brightness > 100 {
+		return state, fmt.Errorf("brightness %d is not a percentage", state.Brightness)
 	}
 
-	if !p.Speed {
-		st.Speed = 0
-	} else if st.Speed == 0 {
-		st.Speed = (d.Speed.Min + d.Speed.Max + 1) / 2
-	} else if st.Speed < d.Speed.Min || st.Speed > d.Speed.Max {
-		return st, fmt.Errorf("speed %d outside %d-%d", st.Speed, d.Speed.Min, d.Speed.Max)
+	if !params.Speed {
+		state.Speed = 0
+	} else if state.Speed == 0 {
+		state.Speed = (d.Speed.Min + d.Speed.Max + 1) / 2
+	} else if state.Speed < d.Speed.Min || state.Speed > d.Speed.Max {
+		return state, fmt.Errorf("speed %d outside %d-%d", state.Speed, d.Speed.Min, d.Speed.Max)
 	}
 
 	switch {
-	case !p.Direction || len(d.Directions) == 0:
-		st.Direction = ""
-	case st.Direction == "":
-		st.Direction = d.Directions[0]
+	case !params.Direction || len(d.Directions) == 0:
+		state.Direction = ""
+	case state.Direction == "":
+		state.Direction = d.Directions[0]
 	default:
-		ok := false
-		for _, v := range d.Directions {
-			ok = ok || v == st.Direction
+		isDirectionKnown := false
+		for _, direction := range d.Directions {
+			isDirectionKnown = isDirectionKnown || direction == state.Direction
 		}
-		if !ok {
-			return st, fmt.Errorf("direction %q not in %v", st.Direction, d.Directions)
+		if !isDirectionKnown {
+			return state, fmt.Errorf("direction %q not in %v", state.Direction, d.Directions)
 		}
 	}
 
-	if !p.Color {
-		st.Colors = nil
-		return st, nil
+	if !params.Color {
+		state.Colors = nil
+		return state, nil
 	}
-	colors := make([]string, 0, len(st.Colors))
-	for _, c := range st.Colors {
-		c = strings.ToLower(c)
-		if !strings.HasPrefix(c, "#") {
-			c = "#" + c
+	colors := make([]string, 0, len(state.Colors))
+	for _, color := range state.Colors {
+		color = strings.ToLower(color)
+		if !strings.HasPrefix(color, "#") {
+			color = "#" + color
 		}
-		if !hexColor.MatchString(c) {
-			return st, fmt.Errorf("colour %q is not #rrggbb", c)
+		if !hexColor.MatchString(color) {
+			return state, fmt.Errorf("colour %q is not #rrggbb", color)
 		}
-		colors = append(colors, c)
+		colors = append(colors, color)
 	}
 	if len(colors) == 0 {
 		colors = []string{"#ffffff"}
 	}
-	n := 1
-	if st.Effect == "static" && d.Zones > 0 {
-		n = int(d.Zones)
+	wantedColors := 1
+	if state.Effect == "static" && d.Zones > 0 {
+		wantedColors = int(d.Zones)
 	}
-	if len(colors) > n {
-		if n > 1 {
-			return st, fmt.Errorf("%d colours for %d zones", len(colors), n)
+	if len(colors) > wantedColors {
+		if wantedColors > 1 {
+			return state, fmt.Errorf("%d colours for %d zones", len(colors), wantedColors)
 		}
 		colors = colors[:1]
 	}
-	for len(colors) < n {
+	for len(colors) < wantedColors {
 		colors = append(colors, colors[len(colors)-1])
 	}
-	st.Colors = colors
-	return st, nil
+	state.Colors = colors
+	return state, nil
 }
 
 // lightCaps is the System.Capabilities entry of the lighting devices.
-func lightCaps(devs []LightDevice) map[string]interface{} {
+func lightCaps(devices []LightDevice) map[string]interface{} {
 	out := map[string]interface{}{}
-	for _, d := range devs {
-		var color, speed, dir []string
-		for _, e := range d.Effects {
-			p := Effects[e]
-			if p.Color {
-				color = append(color, e)
+	for _, d := range devices {
+		var colorEffects, speedEffects, directionEffects []string
+		for _, effect := range d.Effects {
+			params := Effects[effect]
+			if params.Color {
+				colorEffects = append(colorEffects, effect)
 			}
-			if p.Speed {
-				speed = append(speed, e)
+			if params.Speed {
+				speedEffects = append(speedEffects, effect)
 			}
-			if p.Direction && len(d.Directions) > 0 {
-				dir = append(dir, e)
+			if params.Direction && len(d.Directions) > 0 {
+				directionEffects = append(directionEffects, effect)
 			}
 		}
 		out[d.ID] = map[string]interface{}{
 			"effects":        d.Effects,
-			"with_color":     nonNilStrings(color),
-			"with_speed":     nonNilStrings(speed),
-			"with_direction": nonNilStrings(dir),
+			"with_color":     nonNilStrings(colorEffects),
+			"with_speed":     nonNilStrings(speedEffects),
+			"with_direction": nonNilStrings(directionEffects),
 			"zones":          d.Zones,
 			"speed":          d.Speed,
 			"directions":     nonNilStrings(d.Directions),
@@ -188,9 +188,9 @@ func lightCaps(devs []LightDevice) map[string]interface{} {
 	return out
 }
 
-func nonNilStrings(s []string) []string {
-	if s == nil {
+func nonNilStrings(values []string) []string {
+	if values == nil {
 		return []string{}
 	}
-	return s
+	return values
 }

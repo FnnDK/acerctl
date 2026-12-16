@@ -23,36 +23,36 @@ import (
 
 // Events sent to the frontend.
 const (
-	evState  = "state"  // full State(), after every PropertiesChanged or (dis)connection
-	evSample = "sample" // one Monitor sample
+	eventState  = "state"  // full State(), after every PropertiesChanged or (dis)connection
+	eventSample = "sample" // one Monitor sample
 )
 
 // App is the bridge between the frontend and acerd. Every method bound to
 // the frontend maps to one daemon call; the daemon decides and explains.
 type App struct {
-	ctx     context.Context
-	session bool
-	csd     bool // client-side decorations: frameless window, own title bar
+	ctx                  context.Context
+	isSession            bool
+	hasClientDecorations bool // client-side decorations: frameless window, own title bar
 
-	mu      sync.Mutex
-	cl      *client.Client
-	lastErr string
-	monWant uint32 // requested Monitor interval in ms, 0 = off
-	monStop func()
-	quit    chan struct{}
+	mu                sync.Mutex
+	daemonClient      *client.Client
+	lastError         string
+	monitorIntervalMs uint32 // requested Monitor interval in ms, 0 = off
+	monitorStop       func()
+	quit              chan struct{}
 
-	setupRead bool // System.Setup re-read once per start (refreshSetup); run's goroutine only
+	hasReadSetup bool // System.Setup re-read once per start (refreshSetup); run's goroutine only
 
 	sessionBus *dbus.Conn // settings portal (title bar)
 }
 
-func NewApp(session, csd bool) *App {
-	return &App{session: session, csd: csd, quit: make(chan struct{})}
+func NewApp(isSession, hasClientDecorations bool) *App {
+	return &App{isSession: isSession, hasClientDecorations: hasClientDecorations, quit: make(chan struct{})}
 }
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
-	if a.csd {
+	if a.hasClientDecorations {
 		a.watchTitlebar()
 	}
 	go a.run()
@@ -66,9 +66,9 @@ func (a *App) shutdown(ctx context.Context) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.stopMonitorLocked()
-	if a.cl != nil {
-		a.cl.Close()
-		a.cl = nil
+	if a.daemonClient != nil {
+		a.daemonClient.Close()
+		a.daemonClient = nil
 	}
 }
 
@@ -82,7 +82,7 @@ func (a *App) secondInstance(options.SecondInstanceData) {
 // run keeps a connection to the daemon, reconnecting when it restarts.
 func (a *App) run() {
 	for {
-		cl, err := client.Connect(a.session)
+		daemonClient, err := client.Connect(a.isSession)
 		if err != nil {
 			a.setDisconnected(err.Error())
 			select {
@@ -92,7 +92,7 @@ func (a *App) run() {
 				continue
 			}
 		}
-		a.serve(cl)
+		a.serve(daemonClient)
 		select {
 		case <-a.quit:
 			return
@@ -107,30 +107,30 @@ func (a *App) run() {
 // It runs before the first state reaches the frontend, so the setup dialog
 // opens on fresh items; what changes while the app stays open shows at its
 // next start. System.Reload would also do it, but re-probes everything.
-func (a *App) refreshSetup(cl *client.Client) {
-	if a.setupRead {
+func (a *App) refreshSetup(daemonClient *client.Client) {
+	if a.hasReadSetup {
 		return
 	}
-	a.setupRead = true
-	v, err := cl.Property(client.IfSystem, "Setup")
+	a.hasReadSetup = true
+	setup, err := daemonClient.Property(client.IfSystem, "Setup")
 	if err != nil {
 		return
 	}
-	list, _ := client.Plain(v).([]interface{})
-	for _, x := range list {
-		if st := client.PlainMap(x)["state"]; st == "needed" || st == "manual" {
-			_ = cl.Call(client.IfSystem, "RefreshSetup", nil) // an older acerd lacks it: its Setup stays
+	items, _ := client.Plain(setup).([]interface{})
+	for _, item := range items {
+		if state := client.PlainMap(item)["state"]; state == "needed" || state == "manual" {
+			_ = daemonClient.Call(client.IfSystem, "RefreshSetup", nil) // an older acerd lacks it: its Setup stays
 			return
 		}
 	}
 }
 
 // serve forwards daemon signals until the daemon leaves the bus.
-func (a *App) serve(cl *client.Client) {
-	conn := cl.Conn()
-	sigs := make(chan *dbus.Signal, 64)
-	conn.Signal(sigs)
-	defer conn.RemoveSignal(sigs)
+func (a *App) serve(daemonClient *client.Client) {
+	conn := daemonClient.Conn()
+	signals := make(chan *dbus.Signal, 64)
+	conn.Signal(signals)
+	defer conn.RemoveSignal(signals)
 	_ = conn.AddMatchSignal(
 		dbus.WithMatchObjectPath(client.ObjPath),
 		dbus.WithMatchInterface("org.freedesktop.DBus.Properties"),
@@ -143,12 +143,12 @@ func (a *App) serve(cl *client.Client) {
 	)
 
 	a.mu.Lock()
-	a.cl, a.lastErr = cl, ""
-	if a.monWant > 0 {
+	a.daemonClient, a.lastError = daemonClient, ""
+	if a.monitorIntervalMs > 0 {
 		a.startMonitorLocked()
 	}
 	a.mu.Unlock()
-	a.refreshSetup(cl)
+	a.refreshSetup(daemonClient)
 	a.emitState()
 	a.ensureAgent() // first run after install: no login yet to autostart it
 
@@ -161,19 +161,19 @@ func (a *App) serve(cl *client.Client) {
 		case <-pending:
 			pending = nil
 			a.emitState()
-		case s, ok := <-sigs:
+		case signal, ok := <-signals:
 			if !ok {
-				a.drop(cl, "connection to D-Bus lost")
+				a.drop(daemonClient, "connection to D-Bus lost")
 				return
 			}
-			switch s.Name {
+			switch signal.Name {
 			case "org.freedesktop.DBus.Properties.PropertiesChanged":
 				if pending == nil {
 					pending = time.After(80 * time.Millisecond)
 				}
 			case "org.freedesktop.DBus.NameOwnerChanged":
-				if len(s.Body) == 3 && s.Body[2] == "" {
-					a.drop(cl, "acerd stopped")
+				if len(signal.Body) == 3 && signal.Body[2] == "" {
+					a.drop(daemonClient, "acerd stopped")
 					return
 				}
 			}
@@ -181,67 +181,67 @@ func (a *App) serve(cl *client.Client) {
 	}
 }
 
-func (a *App) drop(cl *client.Client, why string) {
+func (a *App) drop(daemonClient *client.Client, reason string) {
 	a.mu.Lock()
 	a.stopMonitorLocked()
-	if a.cl == cl {
-		a.cl = nil
+	if a.daemonClient == daemonClient {
+		a.daemonClient = nil
 	}
 	a.mu.Unlock()
-	cl.Close()
-	a.setDisconnected(why)
+	daemonClient.Close()
+	a.setDisconnected(reason)
 }
 
-func (a *App) setDisconnected(why string) {
+func (a *App) setDisconnected(reason string) {
 	a.mu.Lock()
-	changed := a.lastErr != why
-	a.lastErr = why
+	hasChanged := a.lastError != reason
+	a.lastError = reason
 	a.mu.Unlock()
-	if changed {
+	if hasChanged {
 		a.emitState()
 	}
 }
 
-func (a *App) emitState() { runtime.EventsEmit(a.ctx, evState, a.State()) }
+func (a *App) emitState() { runtime.EventsEmit(a.ctx, eventState, a.State()) }
 
 func (a *App) client() (*client.Client, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.cl == nil {
-		return nil, uiError(&client.Error{Kind: "Disconnected", Msg: a.lastErr})
+	if a.daemonClient == nil {
+		return nil, toUIError(&client.Error{Kind: "Disconnected", Msg: a.lastError})
 	}
-	return a.cl, nil
+	return a.daemonClient, nil
 }
 
 // State is everything the daemon publishes, one dictionary per interface
 // (property names as in docs/api-dbus.md), plus the connection status.
 func (a *App) State() map[string]interface{} {
-	out := map[string]interface{}{"connected": false}
+	state := map[string]interface{}{"connected": false}
 	a.mu.Lock()
-	cl, why := a.cl, a.lastErr
+	daemonClient, lastError := a.daemonClient, a.lastError
 	a.mu.Unlock()
-	if cl == nil {
-		out["error"] = why
-		return out
+	if daemonClient == nil {
+		state["error"] = lastError
+		return state
 	}
-	ifaces := map[string]string{
+	interfacesByKey := map[string]string{
 		"system": client.IfSystem, "mode": client.IfMode, "fans": client.IfFans,
 		"lighting": client.IfLighting, "battery": client.IfBattery, "scenarios": client.IfScenarios,
 	}
-	for key, iface := range ifaces {
-		props, err := cl.Properties(iface)
+	for key, interfaceName := range interfacesByKey {
+		properties, err := daemonClient.Properties(interfaceName)
 		if err != nil {
-			out["error"] = err.Error()
-			return out
+			state["error"] = err.Error()
+			return state
 		}
-		out[key] = client.PlainMap(props)
+		state[key] = client.PlainMap(properties)
 	}
 	// Update is newer than the other interfaces: optional
-	if props, err := cl.Properties(client.IfUpdate); err == nil {
-		out["update"] = client.PlainMap(props)
+	if properties, err := daemonClient.Properties(client.IfUpdate); err == nil {
+		state["update"] = client.PlainMap(properties)
 	}
-	out["connected"] = true
-	return out
+	state["connected"] = true
+	return state
 }
 
 // Monitor starts (interval > 0) or stops the sample stream. The frontend
@@ -250,56 +250,56 @@ func (a *App) State() map[string]interface{} {
 func (a *App) Monitor(intervalMs uint32) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if intervalMs == a.monWant {
+	if intervalMs == a.monitorIntervalMs {
 		return
 	}
 	a.stopMonitorLocked()
-	a.monWant = intervalMs
-	if intervalMs > 0 && a.cl != nil {
+	a.monitorIntervalMs = intervalMs
+	if intervalMs > 0 && a.daemonClient != nil {
 		a.startMonitorLocked()
 	}
 }
 
 func (a *App) startMonitorLocked() {
-	samples, stop, err := a.cl.Subscribe(a.monWant)
+	samples, stop, err := a.daemonClient.Subscribe(a.monitorIntervalMs)
 	if err != nil {
 		runtime.LogWarningf(a.ctx, "monitor: %v", err)
 		return
 	}
-	a.monStop = stop
+	a.monitorStop = stop
 	go func() {
-		for s := range samples {
-			runtime.EventsEmit(a.ctx, evSample, client.PlainMap(s))
+		for sample := range samples {
+			runtime.EventsEmit(a.ctx, eventSample, client.PlainMap(sample))
 		}
 	}()
 }
 
 func (a *App) stopMonitorLocked() {
-	if a.monStop != nil {
-		a.monStop()
-		a.monStop = nil
+	if a.monitorStop != nil {
+		a.monitorStop()
+		a.monitorStop = nil
 	}
 }
 
 // call runs one daemon method and turns its refusal into a frontend error.
-func (a *App) call(iface, method string, args ...interface{}) error {
-	cl, err := a.client()
+func (a *App) call(interfaceName, method string, args ...interface{}) error {
+	daemonClient, err := a.client()
 	if err != nil {
 		return err
 	}
-	return uiError(cl.Call(iface, method, nil, args...))
+	return toUIError(daemonClient.Call(interfaceName, method, nil, args...))
 }
 
-// uiError encodes daemon errors as JSON {kind, msg} so the frontend can
+// toUIError encodes daemon errors as JSON {kind, msg} so the frontend can
 // translate the kind and show the daemon's reason as is.
-func uiError(err error) error {
+func toUIError(err error) error {
 	if err == nil {
 		return nil
 	}
-	e := &client.Error{Kind: "Other", Msg: err.Error()}
-	errors.As(err, &e)
-	b, _ := json.Marshal(map[string]string{"kind": e.Kind, "msg": e.Msg})
-	return errors.New(string(b))
+	clientError := &client.Error{Kind: "Other", Msg: err.Error()}
+	errors.As(err, &clientError)
+	encoded, _ := json.Marshal(map[string]string{"kind": clientError.Kind, "msg": clientError.Msg})
+	return errors.New(string(encoded))
 }
 
 func (a *App) SetMode(profile string) error { return a.call(client.IfMode, "Set", profile) }
@@ -317,23 +317,23 @@ func (a *App) SetKeyboardTimeout(seconds uint32) error {
 // SetLight changes the given fields of one lighting device (effect,
 // speed, brightness, direction, colors), as Lighting.SetLight does.
 func (a *App) SetLight(id string, fields map[string]interface{}) error {
-	m := map[string]dbus.Variant{}
-	for k, v := range fields {
-		switch x := v.(type) {
+	variantsByField := map[string]dbus.Variant{}
+	for fieldName, fieldValue := range fields {
+		switch typedValue := fieldValue.(type) {
 		case float64: // JSON numbers: speed, brightness
-			m[k] = dbus.MakeVariant(uint32(x))
+			variantsByField[fieldName] = dbus.MakeVariant(uint32(typedValue))
 		case []interface{}: // colors
-			colors := make([]string, 0, len(x))
-			for _, c := range x {
-				s, _ := c.(string)
-				colors = append(colors, s)
+			colors := make([]string, 0, len(typedValue))
+			for _, color := range typedValue {
+				colorValue, _ := color.(string)
+				colors = append(colors, colorValue)
 			}
-			m[k] = dbus.MakeVariant(colors)
+			variantsByField[fieldName] = dbus.MakeVariant(colors)
 		default:
-			m[k] = dbus.MakeVariant(v)
+			variantsByField[fieldName] = dbus.MakeVariant(fieldValue)
 		}
 	}
-	return a.call(client.IfLighting, "SetLight", id, m)
+	return a.call(client.IfLighting, "SetLight", id, variantsByField)
 }
 
 func (a *App) SetChargeLimit(on bool) error { return a.call(client.IfBattery, "SetChargeLimit", on) }
@@ -360,13 +360,13 @@ func (a *App) Reload() error { return a.call(client.IfSystem, "Reload") }
 // for the password) and returns the one-time code of the firmware's key
 // enrollment screen, or "" when no key was enrolled.
 func (a *App) ApplySetup(ids []string) (string, error) {
-	cl, err := a.client()
+	daemonClient, err := a.client()
 	if err != nil {
 		return "", err
 	}
 	var code string
-	if err := cl.Call(client.IfSystem, "ApplySetup", []interface{}{&code}, ids); err != nil {
-		return "", uiError(err)
+	if err := daemonClient.Call(client.IfSystem, "ApplySetup", []interface{}{&code}, ids); err != nil {
+		return "", toUIError(err)
 	}
 	return code, nil
 }
@@ -374,18 +374,18 @@ func (a *App) ApplySetup(ids []string) (string, error) {
 // Reboot asks logind to restart the machine, for the setup to take effect.
 // Against a development daemon (session bus) it only logs.
 func (a *App) Reboot() error {
-	if a.session {
+	if a.isSession {
 		runtime.LogInfo(a.ctx, "session bus: not rebooting")
 		return nil
 	}
 	conn, err := dbus.ConnectSystemBus()
 	if err != nil {
-		return uiError(err)
+		return toUIError(err)
 	}
 	defer conn.Close()
 	call := conn.Object("org.freedesktop.login1", "/org/freedesktop/login1").
 		Call("org.freedesktop.login1.Manager.Reboot", dbus.FlagAllowInteractiveAuthorization, true)
-	return uiError(call.Err)
+	return toUIError(call.Err)
 }
 
 // CheckUpdate asks acerd to look for a new release now.
@@ -402,15 +402,15 @@ func (a *App) SetUpdateAutoCheck(on bool) error { return a.call(client.IfUpdate,
 func (a *App) Relaunch() error {
 	exe, err := os.Executable()
 	if err != nil {
-		return uiError(err)
+		return toUIError(err)
 	}
-	cmd := exec.Command("/bin/sh", "-c", `while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$0"`,
+	command := exec.Command("/bin/sh", "-c", `while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$0"`,
 		exe, strconv.Itoa(os.Getpid()))
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return uiError(err)
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := command.Start(); err != nil {
+		return toUIError(err)
 	}
-	go func() { _ = cmd.Wait() }()
+	go func() { _ = command.Wait() }()
 	runtime.Quit(a.ctx)
 	return nil
 }
@@ -433,31 +433,31 @@ type Scenario struct {
 }
 
 func (a *App) SaveScenario(sc Scenario) error {
-	m := map[string]dbus.Variant{"name": dbus.MakeVariant(strings.TrimSpace(sc.Name))}
+	variantsByField := map[string]dbus.Variant{"name": dbus.MakeVariant(strings.TrimSpace(sc.Name))}
 	if sc.ModeAC != "" {
-		m["mode_ac"] = dbus.MakeVariant(sc.ModeAC)
+		variantsByField["mode_ac"] = dbus.MakeVariant(sc.ModeAC)
 	}
 	if sc.ModeBattery != "" {
-		m["mode_battery"] = dbus.MakeVariant(sc.ModeBattery)
+		variantsByField["mode_battery"] = dbus.MakeVariant(sc.ModeBattery)
 	}
 	if len(sc.Fans) > 0 {
 		fans := map[string]map[string]dbus.Variant{}
-		for id, f := range sc.Fans {
-			fm := map[string]dbus.Variant{"mode": dbus.MakeVariant(f.Mode)}
-			if f.Mode == "manual" {
-				fm["speed"] = dbus.MakeVariant(f.Speed)
+		for fanID, fan := range sc.Fans {
+			fanVariants := map[string]dbus.Variant{"mode": dbus.MakeVariant(fan.Mode)}
+			if fan.Mode == "manual" {
+				fanVariants["speed"] = dbus.MakeVariant(fan.Speed)
 			}
-			fans[id] = fm
+			fans[fanID] = fanVariants
 		}
-		m["fans"] = dbus.MakeVariant(fans)
+		variantsByField["fans"] = dbus.MakeVariant(fans)
 	}
 	if sc.KbdTimeout != nil {
-		m["kbd_timeout_s"] = dbus.MakeVariant(*sc.KbdTimeout)
+		variantsByField["kbd_timeout_s"] = dbus.MakeVariant(*sc.KbdTimeout)
 	}
 	if len(sc.Apps) > 0 {
-		m["apps"] = dbus.MakeVariant(sc.Apps)
+		variantsByField["apps"] = dbus.MakeVariant(sc.Apps)
 	}
-	return a.call(client.IfScenarios, "Save", m)
+	return a.call(client.IfScenarios, "Save", variantsByField)
 }
 
 // Autostart reports whether the app starts with the desktop session.
@@ -468,16 +468,16 @@ func (a *App) Autostart() bool {
 
 // SetAutostart writes or removes the XDG autostart entry (minimized start).
 func (a *App) SetAutostart(on bool) error {
-	p := autostartPath()
+	path := autostartPath()
 	if !on {
-		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-			return uiError(err)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return toUIError(err)
 		}
 		return nil
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return uiError(err)
+		return toUIError(err)
 	}
 	entry := fmt.Sprintf(`[Desktop Entry]
 Type=Application
@@ -486,10 +486,10 @@ Exec=%s --minimized
 Icon=%s
 X-GNOME-Autostart-enabled=true
 `, brand.Name, exe, brand.AppID)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return uiError(err)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return toUIError(err)
 	}
-	return uiError(os.WriteFile(p, []byte(entry), 0o644))
+	return toUIError(os.WriteFile(path, []byte(entry), 0o644))
 }
 
 func autostartPath() string {

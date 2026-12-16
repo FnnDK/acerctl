@@ -9,39 +9,61 @@ import (
 
 // simModel is what Simulate gives one model.
 type simModel struct {
-	product, bios string
-	profiles      []string
-	kbdTimeout    bool // single-colour backlight timeout (acer-wmi-extras)
-	lights        []LightDevice
-	initial       map[string]LightState // what the readable devices report at start
+	product, bios      string
+	profiles           []string // firmware profiles; none: no operating modes
+	hasFans            bool     // acer_wmi's hwmon: fan control and the GPU and system temperatures
+	hasGPU             bool     // NVIDIA dGPU read through NVML
+	hasUSBCharging     bool     // USB charging while off (acer-wmi-extras)
+	hasKeyboardTimeout bool     // single-colour backlight timeout (acer-wmi-extras)
+	lights             []LightDevice
+	initial            map[string]LightState // what the readable devices report at start
+	health             Health                // battery readings
 }
 
 var (
 	predatorProfiles = []string{"low-power", "quiet", "balanced", "balanced-performance", "performance"}
 	ecEffects        = []string{"static", "breathing", "neon", "wave", "shifting", "zoom", "meteor", "twinkling"}
 	lightbarEffects  = []string{"static", "breathing", "neon", "wave", "twinkling"}
-	lr               = []string{"left", "right"}
+	leftRight        = []string{"left", "right"}
+	// lighting devices the simulated Predators share
+	usbKeyboard = LightDevice{ID: "keyboard", Effects: []string{"static", "breathing", "wave", "snake", "ripple", "rainbow", "rain",
+		"lightning", "spot", "stars", "fireball", "snow", "heartbeat"}, Speed: Range{1, 9}, Directions: leftRight}
+	lightBar    = LightDevice{ID: "lightbar", Effects: lightbarEffects, Speed: Range{1, 5}, Directions: leftRight, Readback: true}
+	lidLogo     = LightDevice{ID: "logo", Effects: lightbarEffects, Speed: Range{1, 5}, Directions: leftRight, Readback: true}
+	nitroHealth = Health{Cycles: 41, Full: 54_000_000, Design: 57_480_000, Status: "Not charging", Voltage: 16440, Temp: 25.6}
 )
 
-// simModels are the models Simulate knows. The ANV15-52 values were read
-// from the real machine. The two Predators follow what public sources report
-// (docs/firmware-wmi.md §11), not a machine we could test:
+// simModels are the models Simulate knows. The ANV15-52 and AG15-71P values
+// were read from the real machines (the AG15-71P has battery control only:
+// no operating modes, fans, dGPU, USB charging or keyboard backlight). The
+// Predators follow what public sources report (docs/firmware-wmi.md §11),
+// not a machine we could test, with the ANV15-52's battery:
 //   - PHN16-72: 4-zone keyboard (methods 6/20, target 1) and logo (method 20,
 //     target 2, the light bar channel of other models);
 //   - PH16-71: USB keyboard that cannot be read back, and a light bar
-//     (method 20, target 2); no single-colour backlight timeout.
+//     (method 20, target 2); no single-colour backlight timeout;
+//   - PH16-72: product photos show a light bar behind the lid and a lit lid
+//     logo, so a mock with both: the PH16-71's keyboard and light bar and the
+//     PHN16-72's logo (how its logo is reached is not known).
 var simModels = map[string]simModel{
+	"AG15-71P": {
+		product: "Aspire AG15-71P", bios: "V1.13",
+		health: Health{Full: 54_191_250, Design: 53_043_750, Status: "Not charging", Voltage: 12205, Temp: 26.9},
+	},
 	"ANV15-52": {
 		product: "Nitro ANV15-52", bios: "V1.31",
-		profiles:   []string{"low-power", "quiet", "balanced", "balanced-performance"},
-		kbdTimeout: true,
+		profiles: []string{"low-power", "quiet", "balanced", "balanced-performance"},
+		hasFans:  true, hasGPU: true, hasUSBCharging: true, hasKeyboardTimeout: true,
+		health: nitroHealth,
 	},
 	"PHN16-72": {
 		product: "Predator PHN16-72", bios: "V1.31",
-		profiles: predatorProfiles, kbdTimeout: true,
+		profiles: predatorProfiles,
+		hasFans:  true, hasGPU: true, hasUSBCharging: true, hasKeyboardTimeout: true,
+		health: nitroHealth,
 		lights: []LightDevice{
-			{ID: "keyboard", Effects: ecEffects, Zones: 4, Speed: Range{1, 9}, Directions: lr, Readback: true},
-			{ID: "logo", Effects: lightbarEffects, Speed: Range{1, 5}, Directions: lr, Readback: true},
+			{ID: "keyboard", Effects: ecEffects, Zones: 4, Speed: Range{1, 9}, Directions: leftRight, Readback: true},
+			lidLogo,
 		},
 		initial: map[string]LightState{
 			"keyboard": {Effect: "static", Brightness: 80, Colors: []string{"#00a2ff", "#3d7bff", "#7a54ff", "#b833ff"}},
@@ -51,13 +73,22 @@ var simModels = map[string]simModel{
 	"PH16-71": {
 		product: "Predator PH16-71", bios: "V1.31",
 		profiles: predatorProfiles,
-		lights: []LightDevice{
-			{ID: "keyboard", Effects: []string{"static", "breathing", "wave", "snake", "ripple", "rainbow", "rain",
-				"lightning", "spot", "stars", "fireball", "snow", "heartbeat"}, Speed: Range{1, 9}, Directions: lr},
-			{ID: "lightbar", Effects: lightbarEffects, Speed: Range{1, 5}, Directions: lr, Readback: true},
-		},
+		hasFans:  true, hasGPU: true, hasUSBCharging: true,
+		health: nitroHealth,
+		lights: []LightDevice{usbKeyboard, lightBar},
 		initial: map[string]LightState{
 			"lightbar": {Effect: "breathing", Speed: 3, Brightness: 100, Colors: []string{"#00a2ff"}},
+		},
+	},
+	"PH16-72": {
+		product: "Predator PH16-72", bios: "V1.31",
+		profiles: predatorProfiles,
+		hasFans:  true, hasGPU: true, hasUSBCharging: true,
+		health: nitroHealth,
+		lights: []LightDevice{usbKeyboard, lightBar, lidLogo},
+		initial: map[string]LightState{
+			"lightbar": {Effect: "breathing", Speed: 3, Brightness: 100, Colors: []string{"#00a2ff"}},
+			"logo":     {Effect: "static", Brightness: 100, Colors: []string{"#00a2ff"}},
 		},
 	},
 }
@@ -65,8 +96,8 @@ var simModels = map[string]simModel{
 // SimModels lists the model names Simulate accepts.
 func SimModels() []string {
 	out := make([]string, 0, len(simModels))
-	for k := range simModels {
-		out = append(out, k)
+	for name := range simModels {
+		out = append(out, name)
 	}
 	sort.Strings(out)
 	return out
@@ -75,47 +106,63 @@ func SimModels() []string {
 // Simulate returns an in-memory Hardware with the capabilities of a known
 // model (simModels), for developing clients without the hardware.
 func Simulate(model string) (*Hardware, error) {
-	m, ok := simModels[model]
+	spec, ok := simModels[model]
 	if !ok {
 		return nil, fmt.Errorf("unknown simulated model %q (%s)", model, strings.Join(SimModels(), ", "))
 	}
-	s := &sim{
-		profiles: m.profiles,
+	simulated := &sim{
+		profiles: spec.profiles,
 		profile:  "balanced",
+		hasFans:  spec.hasFans,
 		fans:     map[string]FanState{"cpu": {RPM: 2100, Mode: "auto"}, "gpu": {RPM: 0, Mode: "auto"}},
-		timeout:  30, usb: 30, limit: true,
+		timeout:  30, usb: 30, hasChargeLimit: true,
 		power:  Power{Source: "ac", Percent: 80},
+		health: spec.health,
 		lights: map[string]LightState{},
 	}
-	for id, st := range m.initial {
-		s.lights[id] = st
+	for id, state := range spec.initial {
+		simulated.lights[id] = state
 	}
-	h := &Hardware{
-		Model: map[string]interface{}{"vendor": "Acer", "product": m.product + " (simulated)", "bios": m.bios,
+	hardware := &Hardware{
+		Model: map[string]interface{}{"vendor": "Acer", "product": spec.product + " (simulated)", "bios": spec.bios,
 			"kernel": "simulated", "modules": map[string]string{"acer_wmi": "sim", "acer_wmi_extras": "sim", "acer_wmi_battery": "sim"}},
-		Profiles: s, Fans: s, Thermal: s, USB: simUSB{s}, BatteryCtl: s, Battery: s, GPU: s, SenseKey: true,
+		Thermal: simulated, BatteryCtl: simulated, Battery: simulated, SenseKey: true,
 	}
-	if m.kbdTimeout {
-		h.Keyboard = s
+	if len(spec.profiles) > 0 {
+		hardware.Profiles = simulated
 	}
-	if len(m.lights) > 0 {
-		h.Lights = simLights{s, m.lights}
+	if spec.hasFans {
+		hardware.Fans = simulated
 	}
-	return h, nil
+	if spec.hasGPU {
+		hardware.GPU = simulated
+	}
+	if spec.hasUSBCharging {
+		hardware.USB = simUSB{simulated}
+	}
+	if spec.hasKeyboardTimeout {
+		hardware.Keyboard = simulated
+	}
+	if len(spec.lights) > 0 {
+		hardware.Lights = simLights{simulated, spec.lights}
+	}
+	return hardware, nil
 }
 
 type sim struct {
-	mu       sync.Mutex
-	profiles []string
-	profile  string
-	fans     map[string]FanState
-	timeout  uint32
-	on       bool
-	usb      uint32
-	limit    bool
-	calib    bool
-	power    Power
-	lights   map[string]LightState
+	mu             sync.Mutex
+	profiles       []string
+	profile        string
+	hasFans        bool
+	fans           map[string]FanState
+	timeout        uint32
+	isOn           bool
+	usb            uint32
+	hasChargeLimit bool
+	isCalibrating  bool
+	power          Power
+	health         Health
+	lights         map[string]LightState
 }
 
 func (s *sim) Supported() []string { return s.profiles }
@@ -125,10 +172,10 @@ func (s *sim) Current() (string, error) {
 	defer s.mu.Unlock()
 	return s.profile, nil
 }
-func (s *sim) Set(p string) error {
+func (s *sim) Set(profile string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.profile = p
+	s.profile = profile
 	return nil
 }
 
@@ -139,8 +186,8 @@ func (s *sim) State() (map[string]FanState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[string]FanState{}
-	for k, v := range s.fans {
-		out[k] = v
+	for id, fan := range s.fans {
+		out[id] = fan
 	}
 	return out, nil
 }
@@ -148,70 +195,73 @@ func (s *sim) RPM() (map[string]uint32, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[string]uint32{}
-	for k, v := range s.fans {
-		out[k] = v.RPM
+	for id, fan := range s.fans {
+		out[id] = fan.RPM
 	}
 	return out, nil
 }
-func (s *sim) each(id string, f func(st *FanState)) error {
+func (s *sim) forEachFan(id string, change func(state *FanState)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if id == "all" {
-		for k := range s.fans {
-			st := s.fans[k]
-			f(&st)
-			s.fans[k] = st
+		for fanID := range s.fans {
+			state := s.fans[fanID]
+			change(&state)
+			s.fans[fanID] = state
 		}
 		return nil
 	}
-	st, ok := s.fans[id]
+	state, ok := s.fans[id]
 	if !ok {
 		return fmt.Errorf("unknown fan %q", id)
 	}
-	f(&st)
-	s.fans[id] = st
+	change(&state)
+	s.fans[id] = state
 	return nil
 }
 func (s *sim) SetMode(id, mode string) error {
-	return s.each(id, func(st *FanState) {
-		st.Mode = mode
+	return s.forEachFan(id, func(state *FanState) {
+		state.Mode = mode
 		switch mode {
 		case "max":
-			st.RPM = 5800
+			state.RPM = 5800
 		case "auto":
-			st.RPM = 2100
+			state.RPM = 2100
 		}
 	})
 }
-func (s *sim) SetSpeed(id string, pct uint32) error {
-	return s.each(id, func(st *FanState) { st.Mode = "manual"; st.Speed = pct; st.RPM = 1200 + pct*46 })
+func (s *sim) SetSpeed(id string, percent uint32) error {
+	return s.forEachFan(id, func(state *FanState) { state.Mode = "manual"; state.Speed = percent; state.RPM = 1200 + percent*46 })
 }
+
+// Temps follows the real backends: acer_wmi's hwmon on models with fans,
+// otherwise the CPU package sensor alone (coretemp/k10temp).
 func (s *sim) Temps() (map[string]float64, error) {
+	if !s.hasFans {
+		return map[string]float64{"cpu": 52}, nil
+	}
 	return map[string]float64{"cpu": 52, "gpu": 0, "external": 43}, nil
 }
 
-func (s *sim) Timeouts() []uint32         { return []uint32{0, 30} }
-func (s *sim) Timeout() (uint32, error)   { return s.timeout, nil }
-func (s *sim) SetTimeout(t uint32) error  { s.timeout = t; return nil }
-func (s *sim) On() (bool, error)          { return s.on, nil }
-func (s *sim) Values() []uint32           { return []uint32{0, 10, 20, 30} }
-func (s *sim) Get() (uint32, error)       { return s.usb, nil }
-func (s *sim) SetUSB(p uint32) error      { s.usb = p; return nil }
-func (s *sim) HasChargeLimit() bool       { return true }
-func (s *sim) HasCalibration() bool       { return true }
-func (s *sim) ChargeLimit() (bool, error) { return s.limit, nil }
-func (s *sim) SetChargeLimit(b bool) error {
-	s.limit = b
+func (s *sim) Timeouts() []uint32              { return []uint32{0, 30} }
+func (s *sim) Timeout() (uint32, error)        { return s.timeout, nil }
+func (s *sim) SetTimeout(seconds uint32) error { s.timeout = seconds; return nil }
+func (s *sim) On() (bool, error)               { return s.isOn, nil }
+func (s *sim) Values() []uint32                { return []uint32{0, 10, 20, 30} }
+func (s *sim) Get() (uint32, error)            { return s.usb, nil }
+func (s *sim) SetUSB(percent uint32) error     { s.usb = percent; return nil }
+func (s *sim) HasChargeLimit() bool            { return true }
+func (s *sim) HasCalibration() bool            { return true }
+func (s *sim) ChargeLimit() (bool, error)      { return s.hasChargeLimit, nil }
+func (s *sim) SetChargeLimit(isOn bool) error {
+	s.hasChargeLimit = isOn
 	return nil
 }
-func (s *sim) Calibrating() (bool, error)  { return s.calib, nil }
-func (s *sim) SetCalibrating(b bool) error { s.calib = b; return nil }
-func (s *sim) HasSensors() bool            { return true }
-func (s *sim) Power() (Power, error)       { return s.power, nil }
-func (s *sim) Health() (Health, error) {
-	return Health{Cycles: 41, Full: 54_000_000, Design: 57_480_000, Status: "Not charging",
-		Voltage: 16440, Current: 0, Temp: 25.6}, nil
-}
+func (s *sim) Calibrating() (bool, error)     { return s.isCalibrating, nil }
+func (s *sim) SetCalibrating(isOn bool) error { s.isCalibrating = isOn; return nil }
+func (s *sim) HasSensors() bool               { return true }
+func (s *sim) Power() (Power, error)          { return s.power, nil }
+func (s *sim) Health() (Health, error)        { return s.health, nil }
 func (s *sim) Sample() (GPUSample, error) {
 	return GPUSample{Temp: 41, Usage: 3, Clock: 210, MemClock: 405, Power: 7.5}, nil
 }
@@ -220,8 +270,8 @@ func (s *sim) Sample() (GPUSample, error) {
 // Go name, so the USB variant is exposed through this wrapper type.
 type simUSB struct{ *sim }
 
-func (u simUSB) Set(p uint32) error { return u.SetUSB(p) }
-func (u simUSB) Values() []uint32   { return u.sim.Values() }
+func (u simUSB) Set(percent uint32) error { return u.SetUSB(percent) }
+func (u simUSB) Values() []uint32         { return u.sim.Values() }
 func (u simUSB) Get() (uint32, error) {
 	return u.sim.Get()
 }
@@ -230,47 +280,47 @@ func (u simUSB) Get() (uint32, error) {
 // answers like the firmware, including the USB keyboard that cannot be read.
 type simLights struct {
 	*sim
-	devs []LightDevice
+	devices []LightDevice
 }
 
-func (l simLights) Devices() []LightDevice { return l.devs }
+func (l simLights) Devices() []LightDevice { return l.devices }
 
 func (l simLights) device(id string) (LightDevice, error) {
-	for _, d := range l.devs {
-		if d.ID == id {
-			return d, nil
+	for _, device := range l.devices {
+		if device.ID == id {
+			return device, nil
 		}
 	}
 	return LightDevice{}, fmt.Errorf("unknown lighting device %q", id)
 }
 
 func (l simLights) Get(id string) (LightState, error) {
-	d, err := l.device(id)
+	device, err := l.device(id)
 	if err != nil {
 		return LightState{}, err
 	}
-	if !d.Readback {
+	if !device.Readback {
 		return LightState{}, ErrNoReadback
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	st, ok := l.lights[id]
+	state, ok := l.lights[id]
 	if !ok {
-		return d.Default(), nil
+		return device.Default(), nil
 	}
-	return st, nil
+	return state, nil
 }
 
-func (l simLights) Set(id string, st LightState) error {
-	d, err := l.device(id)
+func (l simLights) Set(id string, state LightState) error {
+	device, err := l.device(id)
 	if err != nil {
 		return err
 	}
-	if st, err = d.Normalize(st); err != nil {
+	if state, err = device.Normalize(state); err != nil {
 		return err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.lights[id] = st
+	l.lights[id] = state
 	return nil
 }

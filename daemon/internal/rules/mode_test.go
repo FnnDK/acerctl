@@ -14,7 +14,7 @@ func TestAllowed(t *testing.T) {
 	cases := []struct {
 		name      string
 		supported []string
-		p         hw.Power
+		power     hw.Power
 		allowed   []string
 		extras    []string
 	}{
@@ -24,20 +24,20 @@ func TestAllowed(t *testing.T) {
 		{"battery high", anv15, hw.Power{Source: "battery", Percent: 80}, []string{"low-power", "balanced", "balanced-performance"}, []string{"balanced-performance"}},
 		{"battery low", anv15, hw.Power{Source: "battery", Percent: 30}, []string{"low-power", "balanced"}, nil},
 	}
-	for _, c := range cases {
-		a, e := Allowed(c.supported, c.p)
-		if !reflect.DeepEqual(a, c.allowed) || !reflect.DeepEqual(e, c.extras) {
-			t.Errorf("%s: got %v %v, want %v %v", c.name, a, e, c.allowed, c.extras)
+	for _, testCase := range cases {
+		gotAllowed, gotExtras := Allowed(testCase.supported, testCase.power)
+		if !reflect.DeepEqual(gotAllowed, testCase.allowed) || !reflect.DeepEqual(gotExtras, testCase.extras) {
+			t.Errorf("%s: got %v %v, want %v %v", testCase.name, gotAllowed, gotExtras, testCase.allowed, testCase.extras)
 		}
 	}
 }
 
 func TestNext(t *testing.T) {
-	a := []string{"quiet", "balanced", "balanced-performance"}
-	if got := Next(a, "balanced-performance"); got != "quiet" {
+	allowed := []string{"quiet", "balanced", "balanced-performance"}
+	if got := Next(allowed, "balanced-performance"); got != "quiet" {
 		t.Errorf("wrap: %s", got)
 	}
-	if got := Next(a, "low-power"); got != "quiet" {
+	if got := Next(allowed, "low-power"); got != "quiet" {
 		t.Errorf("not allowed: %s", got)
 	}
 }
@@ -47,10 +47,10 @@ func TestPPD(t *testing.T) {
 	bat := hw.Power{Source: "battery", Percent: 90}
 	batLow := hw.Power{Source: "battery", Percent: 20}
 	cases := []struct {
-		ppd  string
-		p    hw.Power
-		sup  []string
-		want string
+		ppd       string
+		power     hw.Power
+		supported []string
+		want      string
 	}{
 		{PPDPowerSaver, ac, anv15, "quiet"},
 		{PPDPowerSaver, bat, anv15, "low-power"},
@@ -60,10 +60,10 @@ func TestPPD(t *testing.T) {
 		{PPDPerformance, batLow, anv15, "balanced"},
 		{PPDBalanced, bat, anv15, "balanced"},
 	}
-	for _, c := range cases {
-		allowed, _ := Allowed(c.sup, c.p)
-		if got := FromPPD(c.ppd, c.p, allowed); got != c.want {
-			t.Errorf("FromPPD(%s, %v) = %s, want %s", c.ppd, c.p, got, c.want)
+	for _, testCase := range cases {
+		allowed, _ := Allowed(testCase.supported, testCase.power)
+		if got := FromPPD(testCase.ppd, testCase.power, allowed); got != testCase.want {
+			t.Errorf("FromPPD(%s, %v) = %s, want %s", testCase.ppd, testCase.power, got, testCase.want)
 		}
 	}
 	for mode, want := range map[string]string{"low-power": PPDPowerSaver, "quiet": PPDPowerSaver,

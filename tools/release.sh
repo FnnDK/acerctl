@@ -14,47 +14,47 @@
 # Needs what building does (README, Installation): go, node/npm, wails and
 # libwebkit2gtk-4.1-dev.
 set -eu
-R=$(cd "$(dirname "$0")/.." && pwd)
+ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 TAG=${1:?usage: sh tools/release.sh vX.Y.Z | REF VERSION}
-VER=${2:-${TAG#v}}
+VERSION=${2:-${TAG#v}}
 ARCH=$(uname -m)
-DIST=${DIST:-$R/dist}
+DIST=${DIST:-$ROOT_DIR/dist}
 WAILS=$(command -v wails || echo "$HOME/go/bin/wails")
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-git -C "$R" rev-parse -q --verify "$TAG^{commit}" >/dev/null || { echo "no tag or commit $TAG"; exit 1; }
+git -C "$ROOT_DIR" rev-parse -q --verify "$TAG^{commit}" >/dev/null || { echo "no tag or commit $TAG"; exit 1; }
 
 echo "== sources of $TAG"
-NAME="acerctl-$VER"
+NAME="acerctl-$VERSION"
 SRC="$WORK/$NAME"
-git -C "$R" archive --format=tar --prefix="$NAME/" "$TAG" | tar -x -C "$WORK"
+git -C "$ROOT_DIR" archive --format=tar --prefix="$NAME/" "$TAG" | tar -x -C "$WORK"
 (cd "$SRC/daemon" && go mod vendor)
 (cd "$SRC/gui" && go mod vendor)
 (cd "$SRC/gui/frontend" && npm ci --no-audit --no-fund --loglevel=error && npm run build >/dev/null)
 rm -rf "$SRC/gui/frontend/node_modules"
-echo "$VER" > "$SRC/VERSION"
+echo "$VERSION" > "$SRC/VERSION"
 mkdir -p "$DIST"
 tar -C "$WORK" -czf "$DIST/$NAME.tar.gz" "$NAME"
 
 echo "== binaries (vendored modules, frontend already built)"
-B="$WORK/build"
-cp -a "$SRC" "$B"
-(cd "$B/daemon" && CGO_CFLAGS="-Wno-deprecated-declarations" go build -mod=vendor -trimpath \
-  -ldflags "-s -w -X main.Version=$VER" -o acerd ./cmd/acerd)
-(cd "$B/daemon" && go build -mod=vendor -trimpath -ldflags "-s -w" -o acerctl ./cmd/acerctl)
-(cd "$B/daemon" && go build -mod=vendor -trimpath -ldflags "-s -w" -o acer-tray ./cmd/acer-tray)
-(cd "$B/gui" && GOFLAGS=-mod=vendor "$WAILS" build -s -m -tags webkit2_41 -trimpath -ldflags "-s -w" >/dev/null)
+BUILD_DIR="$WORK/build"
+cp -a "$SRC" "$BUILD_DIR"
+(cd "$BUILD_DIR/daemon" && CGO_CFLAGS="-Wno-deprecated-declarations" go build -mod=vendor -trimpath \
+  -ldflags "-s -w -X main.Version=$VERSION" -o acerd ./cmd/acerd)
+(cd "$BUILD_DIR/daemon" && go build -mod=vendor -trimpath -ldflags "-s -w" -o acerctl ./cmd/acerctl)
+(cd "$BUILD_DIR/daemon" && go build -mod=vendor -trimpath -ldflags "-s -w" -o acer-tray ./cmd/acer-tray)
+(cd "$BUILD_DIR/gui" && GOFLAGS=-mod=vendor "$WAILS" build -s -m -tags webkit2_41 -trimpath -ldflags "-s -w" >/dev/null)
 
 # The binaries must run on Debian 12 / Ubuntu 22.04: no glibc symbol newer than 2.34.
-newest=$(for f in "$B/daemon/acerd" "$B/daemon/acerctl" "$B/daemon/acer-tray" "$B/gui/build/bin/nitro-control-center"; do
-  objdump -T "$f" | grep -o 'GLIBC_[0-9.]*'; done | sort -uV | tail -1)
+newest=$(for binary in "$BUILD_DIR/daemon/acerd" "$BUILD_DIR/daemon/acerctl" "$BUILD_DIR/daemon/acer-tray" "$BUILD_DIR/gui/build/bin/nitro-control-center"; do
+  objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*'; done | sort -uV | tail -1)
 case $newest in GLIBC_2.[0-9]|GLIBC_2.[12][0-9]|GLIBC_2.3[0-4]) ;; *) echo "binaries need $newest (> GLIBC_2.34)"; exit 1 ;; esac
 
 BIN="$WORK/$NAME-linux-$ARCH"
 mkdir -p "$BIN/daemon" "$BIN/gui/build/bin" "$BIN/tools" "$BIN/assets"
-cp "$B/daemon/acerd" "$B/daemon/acerctl" "$B/daemon/acer-tray" "$BIN/daemon/"
-cp "$B/gui/build/bin/nitro-control-center" "$BIN/gui/build/bin/"
+cp "$BUILD_DIR/daemon/acerd" "$BUILD_DIR/daemon/acerctl" "$BUILD_DIR/daemon/acer-tray" "$BIN/daemon/"
+cp "$BUILD_DIR/gui/build/bin/nitro-control-center" "$BIN/gui/build/bin/"
 cp -a "$SRC/packaging" "$SRC/drivers" "$BIN/"
 cp -a "$SRC/assets/logo" "$BIN/assets/"
 cp "$SRC/tools/survey.sh" "$BIN/tools/"
@@ -63,13 +63,13 @@ mv "$BIN/packaging/INSTALL-binary.md" "$BIN/INSTALL.md"
 tar -C "$WORK" -czf "$DIST/$NAME-linux-$ARCH.tar.gz" "$NAME-linux-$ARCH"
 
 echo "== Debian/Ubuntu packages"
-D="$WORK/debbin"
-mkdir -p "$D"
-cp "$B/daemon/acerd" "$B/daemon/acerctl" "$B/daemon/acer-tray" "$D/"
-cp "$B/gui/build/bin/nitro-control-center" "$D/control-center"
-sh "$SRC/tools/build-debs.sh" "$D" "$SRC" "$VER" "$DIST" >/dev/null
+DEB_DIR="$WORK/debbin"
+mkdir -p "$DEB_DIR"
+cp "$BUILD_DIR/daemon/acerd" "$BUILD_DIR/daemon/acerctl" "$BUILD_DIR/daemon/acer-tray" "$DEB_DIR/"
+cp "$BUILD_DIR/gui/build/bin/nitro-control-center" "$DEB_DIR/control-center"
+sh "$SRC/tools/build-debs.sh" "$DEB_DIR" "$SRC" "$VERSION" "$DIST" >/dev/null
 
 cd "$DIST"
-sha256sum "$NAME.tar.gz" "$NAME-linux-$ARCH.tar.gz" ./*_"${VER}"_*.deb | sed 's| \./| |' > SHA256SUMS
+sha256sum "$NAME.tar.gz" "$NAME-linux-$ARCH.tar.gz" ./*_"${VERSION}"_*.deb | sed 's| \./| |' > SHA256SUMS
 echo "== $DIST"
-ls -l "$NAME.tar.gz" "$NAME-linux-$ARCH.tar.gz" ./*_"${VER}"_*.deb SHA256SUMS
+ls -l "$NAME.tar.gz" "$NAME-linux-$ARCH.tar.gz" ./*_"${VERSION}"_*.deb SHA256SUMS

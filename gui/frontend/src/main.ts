@@ -1,10 +1,10 @@
 import './style.css'
-import { App, caps, el, esc, onSample, onState, profileName, profiles, start, state, type State } from './core'
+import { App, capabilities, elementFrom, escapeHtml, find, onSample, onStateChange, profileLabel, profiles, startStateSync, state, type State } from './core'
 import { lang, savedLang, setLang, t, type Lang } from './i18n'
 import { icon, mark } from './icons'
-import type { Page } from './widgets'
+import type { Page } from './pages/page'
 import { titlebar } from './titlebar'
-import { openSetup, setupPending } from './setup'
+import { isSetupPending, openSetup } from './setup'
 import { appName, brand } from './flavor'
 import { home } from './pages/home'
 import { monitor } from './pages/monitor'
@@ -24,63 +24,64 @@ App.Lang().then(cfg => {
   else if (cfg !== local) { setLang(cfg as Lang | ''); location.reload() }
 }).catch(() => {})
 
-const NAV: { id: string, icon: string, make: () => Page, show?: () => boolean }[] = [
-  { id: 'home', icon: 'home', make: home },
-  { id: 'monitor', icon: 'monitor', make: monitor },
-  { id: 'fans', icon: 'fan', make: fans, show: () => !!state.system?.Capabilities?.fans },
-  { id: 'lighting', icon: 'light', make: lighting, show: () => !!caps().kbd_backlight || !!caps().lighting },
-  { id: 'battery', icon: 'battery', make: battery },
+const NAV: { id: string, icon: string, create: () => Page, isShown?: () => boolean }[] = [
+  { id: 'home', icon: 'home', create: home },
+  { id: 'monitor', icon: 'monitor', create: monitor },
+  { id: 'fans', icon: 'fan', create: fans, isShown: () => !!state.system?.Capabilities?.fans },
+  { id: 'lighting', icon: 'light', create: lighting, isShown: () => !!capabilities().kbd_backlight || !!capabilities().lighting },
+  { id: 'battery', icon: 'battery', create: battery },
   // a scenario combines mode, fans and keyboard: nothing to save without them
-  { id: 'scenarios', icon: 'scenarios', make: scenarios, show: () => profiles().length > 0 || !!caps().fans || !!caps().kbd_backlight },
-  { id: 'settings', icon: 'settings', make: settings },
+  { id: 'scenarios', icon: 'scenarios', create: scenarios, isShown: () => profiles().length > 0 || !!capabilities().fans || !!capabilities().kbd_backlight },
+  { id: 'settings', icon: 'settings', create: settings },
 ]
 
 const app = document.getElementById('app')!
-app.append(el(`<nav class="sidebar">
-  ${NAV.map(n => `<button class="nav-item" data-nav="${n.id}">${icon(n.icon)}<span>${t('nav.' + n.id)}</span></button>`).join('')}
+app.append(elementFrom(`<nav class="sidebar">
+  ${NAV.map(entry => `<button class="nav-item" data-nav="${entry.id}">${icon(entry.icon)}<span>${t('nav.' + entry.id)}</span></button>`).join('')}
   <div class="sidebar-foot">
     <div class="pill" data-mode-pill></div>
     <div class="pill" data-power-pill></div>
     <button class="pill upd hidden" data-update-pill></button>
   </div>
 </nav>`))
-const main = el('<main></main>')
-app.append(main)
+const pageHost = elementFrom('<main></main>')
+app.append(pageHost)
 document.title = appName
 titlebar(app, `<div class="brand">${mark}<div><b>${brand}</b><span>${t('app.tagline')}</span></div></div>`)
 
 const pages = new Map<string, Page>()
-NAV.forEach(n => pages.set(n.id, n.make()))
-let current = ''
+NAV.forEach(entry => pages.set(entry.id, entry.create()))
+let currentPageId = ''
 
-function go(id: string) {
+function showPage(id: string) {
   if (!pages.has(id)) id = 'home'
-  current = id
+  currentPageId = id
   try { localStorage.setItem('page', id) } catch { /* no storage */ }
-  document.querySelectorAll<HTMLElement>('[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === id))
-  main.replaceChildren(pages.get(id)!.el)
-  main.scrollTop = 0
-  pages.get(id)!.update(state)
-  pages.get(id)!.shown?.()
-  monitorPolicy()
+  document.querySelectorAll<HTMLElement>('[data-nav]').forEach(navButton => navButton.classList.toggle('active', navButton.dataset.nav === id))
+  const page = pages.get(id)!
+  pageHost.replaceChildren(page.element)
+  pageHost.scrollTop = 0
+  page.update(state)
+  page.onShown?.()
+  updateSamplingRate()
 }
 
-document.querySelector('.sidebar')!.addEventListener('click', e => {
-  const b = (e.target as HTMLElement).closest('[data-nav]') as HTMLElement | null
-  if (b) go(b.dataset.nav!)
+find(document, '.sidebar').addEventListener('click', e => {
+  const navButton = (e.target as HTMLElement).closest<HTMLElement>('[data-nav]')
+  if (navButton) showPage(navButton.dataset.nav!)
 })
 
 // Samples only while a live page is on screen: without subscribers the
 // daemon does not sample at all.
-let monWant = -1
-function monitorPolicy() {
-  const want = state.connected && !document.hidden && pages.get(current)?.live ? 1000 : 0
-  if (want !== monWant) { monWant = want; App.Monitor(want) }
+let samplingInterval = -1
+function updateSamplingRate() {
+  const wantedInterval = state.connected && !document.hidden && pages.get(currentPageId)?.isLive ? 1000 : 0
+  if (wantedInterval !== samplingInterval) { samplingInterval = wantedInterval; App.Monitor(wantedInterval) }
 }
-document.addEventListener('visibilitychange', monitorPolicy)
+document.addEventListener('visibilitychange', updateSamplingRate)
 
 // ---- connection overlay ----
-const overlay = el(`<div class="overlay hidden"><div class="box">
+const overlay = elementFrom(`<div class="overlay hidden"><div class="box">
   ${mark}
   <h2 style="margin:6px 0 0">${t('conn.title')}</h2>
   <p class="muted" style="margin:0">${t('conn.hint')} <code>systemctl status acerd</code></p>
@@ -89,48 +90,45 @@ const overlay = el(`<div class="overlay hidden"><div class="box">
 </div></div>`)
 document.body.append(overlay)
 
-function chrome(s: State) {
-  overlay.classList.toggle('hidden', s.connected)
-  overlay.querySelector('[data-err]')!.textContent = s.error ?? ''
-  for (const n of NAV) {
-    const b = document.querySelector(`[data-nav="${n.id}"]`) as HTMLElement
-    b.classList.toggle('hidden', !!n.show && !n.show())
-  }
-  const m = s.mode ?? {}
-  const mp = document.querySelector('[data-mode-pill]') as HTMLElement
-  mp.innerHTML = m.Current ? `${icon('gauge')}<b>${esc(profileName(m.Current))}</b>${s.scenarios?.Active ? `<span>· ${esc(s.scenarios.Active)}</span>` : ''}` : ''
-  mp.classList.toggle('hidden', !m.Current)
-  const pp = document.querySelector('[data-power-pill]') as HTMLElement
-  pp.innerHTML = m.PowerSource ? `${icon(m.PowerSource === 'ac' ? 'plug' : 'battery')}<b class="num">${m.BatteryPercent ?? '–'} %</b><span>${m.PowerSource === 'ac' ? t('power.ac') : t('power.battery')}</span>` : ''
-  pp.classList.toggle('hidden', !m.PowerSource)
+function renderChrome(current: State) {
+  overlay.classList.toggle('hidden', current.connected)
+  find(overlay, '[data-err]').textContent = current.error ?? ''
+  for (const entry of NAV) find(document, `[data-nav="${entry.id}"]`).classList.toggle('hidden', !!entry.isShown && !entry.isShown())
+  const mode = current.mode ?? {}
+  const modePill = find(document, '[data-mode-pill]')
+  modePill.innerHTML = mode.Current ? `${icon('gauge')}<b>${escapeHtml(profileLabel(mode.Current))}</b>${current.scenarios?.Active ? `<span>· ${escapeHtml(current.scenarios.Active)}</span>` : ''}` : ''
+  modePill.classList.toggle('hidden', !mode.Current)
+  const powerPill = find(document, '[data-power-pill]')
+  powerPill.innerHTML = mode.PowerSource ? `${icon(mode.PowerSource === 'ac' ? 'plug' : 'battery')}<b class="num">${mode.BatteryPercent ?? '–'} %</b><span>${mode.PowerSource === 'ac' ? t('power.ac') : t('power.battery')}</span>` : ''
+  powerPill.classList.toggle('hidden', !mode.PowerSource)
   // a new release, an update in progress or waiting for a restart
-  const u = s.update ?? {}
-  const up = document.querySelector('[data-update-pill]') as HTMLElement
-  const txt = u.State === 'downloading' || u.State === 'installing' ? t('upd.pill_busy')
-    : u.State === 'reboot' ? t('upd.pill_reboot')
-    : u.State === 'done' ? t('upd.pill_done')
-    : u.Available ? t('upd.pill', u.Latest) : ''
-  up.innerHTML = txt ? `${icon('refresh')}<b>${esc(txt)}</b>` : ''
-  up.classList.toggle('hidden', !txt)
+  const update = current.update ?? {}
+  const updatePill = find(document, '[data-update-pill]')
+  const updateText = update.State === 'downloading' || update.State === 'installing' ? t('upd.pill_busy')
+    : update.State === 'reboot' ? t('upd.pill_reboot')
+    : update.State === 'done' ? t('upd.pill_done')
+    : update.Available ? t('upd.pill', update.Latest) : ''
+  updatePill.innerHTML = updateText ? `${icon('refresh')}<b>${escapeHtml(updateText)}</b>` : ''
+  updatePill.classList.toggle('hidden', !updateText)
 }
-document.querySelector('[data-update-pill]')!.addEventListener('click', () => go('settings'))
+find(document, '[data-update-pill]').addEventListener('click', () => showPage('settings'))
 
-let setupShown = false
-onState(s => {
-  chrome(s)
+let hasShownSetup = false
+onStateChange(current => {
+  renderChrome(current)
   // once per start, while acerd reports something to do
-  if (s.connected && !setupShown && setupPending()) { setupShown = true; openSetup() }
-  if (current) {
-    const nav = NAV.find(n => n.id === current)
-    if (nav?.show && !nav.show()) go('home')
-    else pages.get(current)!.update(s)
+  if (current.connected && !hasShownSetup && isSetupPending()) { hasShownSetup = true; openSetup() }
+  if (currentPageId) {
+    const entry = NAV.find(candidate => candidate.id === currentPageId)
+    if (entry?.isShown && !entry.isShown()) showPage('home')
+    else pages.get(currentPageId)!.update(current)
   }
-  monitorPolicy()
+  updateSamplingRate()
 })
-onSample(x => { pages.get(current)?.sample?.(x) })
+onSample(sample => { pages.get(currentPageId)?.showSample?.(sample) })
 
 document.documentElement.lang = lang() === 'pt' ? 'pt-BR' : 'en'
-start()
+startStateSync()
 // #page in the URL opens that page (and follows later changes).
-window.addEventListener('hashchange', () => go(location.hash.slice(1)))
-go(location.hash.slice(1) || (() => { try { return localStorage.getItem('page') ?? 'home' } catch { return 'home' } })())
+window.addEventListener('hashchange', () => showPage(location.hash.slice(1)))
+showPage(location.hash.slice(1) || (() => { try { return localStorage.getItem('page') ?? 'home' } catch { return 'home' } })())

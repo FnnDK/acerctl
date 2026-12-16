@@ -1,0 +1,11 @@
+@layer components {
+/* The floating panel of the dropdown and the colour picker: in <body>, above dialogs. */
+.popover {
+  position: fixed; z-index: 50;
+  background: var(--surface-2); border: 1px solid #3c3542; border-radius: var(--radius-sm);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .55); animation: popover-down .12s ease-out;
+}
+.popover.up { animation-name: popover-up; }
+@keyframes popover-down { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes popover-up { from { opacity: 0; transform: translateY(4px); } }
+}

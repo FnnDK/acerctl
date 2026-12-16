@@ -29,17 +29,17 @@ const (
 
 // Client is a connection to the daemon.
 type Client struct {
-	conn *dbus.Conn
-	obj  dbus.BusObject
+	conn   *dbus.Conn
+	object dbus.BusObject
 }
 
 // Connect opens the system bus (or the session bus, for a daemon started
 // with --session) and makes sure the daemon is there, starting it through
 // D-Bus activation when it is installed but not running.
-func Connect(session bool) (*Client, error) {
+func Connect(useSessionBus bool) (*Client, error) {
 	var conn *dbus.Conn
 	var err error
-	if session {
+	if useSessionBus {
 		conn, err = dbus.ConnectSessionBus()
 	} else {
 		conn, err = dbus.ConnectSystemBus()
@@ -47,12 +47,12 @@ func Connect(session bool) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connect to D-Bus: %w", err)
 	}
-	var has bool
-	if err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, BusName).Store(&has); err != nil {
+	var isRunning bool
+	if err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, BusName).Store(&isRunning); err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("ask D-Bus for acerd: %w", err)
 	}
-	if !has {
+	if !isRunning {
 		// The bus starts acerd.service (packaging/io.github.fnndk.Acerd1.service)
 		// and answers once the daemon owns its name; ServiceUnknown means
 		// there is no activation file, i.e. acerd is not installed.
@@ -60,14 +60,14 @@ func Connect(session bool) (*Client, error) {
 		err := conn.BusObject().Call("org.freedesktop.DBus.StartServiceByName", 0, BusName, uint32(0)).Store(&reply)
 		if err != nil {
 			conn.Close()
-			var de dbus.Error
-			if errors.As(err, &de) && de.Name == "org.freedesktop.DBus.Error.ServiceUnknown" {
+			var dbusError dbus.Error
+			if errors.As(err, &dbusError) && dbusError.Name == "org.freedesktop.DBus.Error.ServiceUnknown" {
 				return nil, errors.New("acerd is not running (systemctl status acerd)")
 			}
 			return nil, fmt.Errorf("acerd could not be started: %v (systemctl status acerd)", err)
 		}
 	}
-	return &Client{conn: conn, obj: conn.Object(BusName, ObjPath)}, nil
+	return &Client{conn: conn, object: conn.Object(BusName, ObjPath)}, nil
 }
 
 // Close closes the connection.
@@ -77,23 +77,23 @@ func (c *Client) Close() { c.conn.Close() }
 func (c *Client) Conn() *dbus.Conn { return c.conn }
 
 // Property reads one property.
-func (c *Client) Property(iface, name string) (dbus.Variant, error) {
-	var v dbus.Variant
-	err := c.obj.Call("org.freedesktop.DBus.Properties.Get", 0, iface, name).Store(&v)
-	return v, wrap(err)
+func (c *Client) Property(interfaceName, name string) (dbus.Variant, error) {
+	var value dbus.Variant
+	err := c.object.Call("org.freedesktop.DBus.Properties.Get", 0, interfaceName, name).Store(&value)
+	return value, wrap(err)
 }
 
 // Properties reads every property of an interface.
-func (c *Client) Properties(iface string) (map[string]dbus.Variant, error) {
-	var m map[string]dbus.Variant
-	err := c.obj.Call("org.freedesktop.DBus.Properties.GetAll", 0, iface).Store(&m)
-	return m, wrap(err)
+func (c *Client) Properties(interfaceName string) (map[string]dbus.Variant, error) {
+	var properties map[string]dbus.Variant
+	err := c.object.Call("org.freedesktop.DBus.Properties.GetAll", 0, interfaceName).Store(&properties)
+	return properties, wrap(err)
 }
 
-// Call invokes iface.method and stores the reply in out (may be nil). It
+// Call invokes interfaceName.method and stores the reply in out (may be nil). It
 // allows interactive polkit authentication (password dialog).
-func (c *Client) Call(iface, method string, out []interface{}, args ...interface{}) error {
-	call := c.obj.Call(iface+"."+method, dbus.FlagAllowInteractiveAuthorization, args...)
+func (c *Client) Call(interfaceName, method string, out []interface{}, args ...interface{}) error {
+	call := c.object.Call(interfaceName+"."+method, dbus.FlagAllowInteractiveAuthorization, args...)
 	if call.Err != nil {
 		return wrap(call.Err)
 	}
@@ -127,20 +127,20 @@ func (e *Error) Error() string {
 }
 
 func wrap(err error) error {
-	var de dbus.Error
-	if errors.As(err, &de) {
-		kind := de.Name
+	var dbusError dbus.Error
+	if errors.As(err, &dbusError) {
+		kind := dbusError.Name
 		switch {
-		case strings.HasPrefix(de.Name, errBase):
-			kind = strings.TrimPrefix(de.Name, errBase)
-		case de.Name == "org.freedesktop.DBus.Error.AccessDenied":
+		case strings.HasPrefix(dbusError.Name, errBase):
+			kind = strings.TrimPrefix(dbusError.Name, errBase)
+		case dbusError.Name == "org.freedesktop.DBus.Error.AccessDenied":
 			kind = "AccessDenied"
 		}
-		msg := ""
-		if len(de.Body) > 0 {
-			msg, _ = de.Body[0].(string)
+		message := ""
+		if len(dbusError.Body) > 0 {
+			message, _ = dbusError.Body[0].(string)
 		}
-		return &Error{Kind: kind, Msg: msg}
+		return &Error{Kind: kind, Msg: message}
 	}
 	return err
 }
@@ -155,10 +155,10 @@ func (c *Client) Subscribe(intervalMs uint32) (samples <-chan map[string]dbus.Va
 	); err != nil {
 		return nil, nil, err
 	}
-	sigs := make(chan *dbus.Signal, 16)
-	c.conn.Signal(sigs)
+	signals := make(chan *dbus.Signal, 16)
+	c.conn.Signal(signals)
 	if err := c.Call(IfMonitor, "Subscribe", nil, intervalMs); err != nil {
-		c.conn.RemoveSignal(sigs)
+		c.conn.RemoveSignal(signals)
 		return nil, nil, err
 	}
 	out := make(chan map[string]dbus.Variant, 4)
@@ -169,13 +169,13 @@ func (c *Client) Subscribe(intervalMs uint32) (samples <-chan map[string]dbus.Va
 			select {
 			case <-done:
 				return
-			case s := <-sigs:
-				if s == nil || s.Name != IfMonitor+".Sample" || len(s.Body) < 1 {
+			case signal := <-signals:
+				if signal == nil || signal.Name != IfMonitor+".Sample" || len(signal.Body) < 1 {
 					continue
 				}
-				if m, ok := s.Body[0].(map[string]dbus.Variant); ok {
+				if sample, ok := signal.Body[0].(map[string]dbus.Variant); ok {
 					select {
-					case out <- m:
+					case out <- sample:
 					default: // the reader is slow; drop rather than block
 					}
 				}
@@ -184,7 +184,7 @@ func (c *Client) Subscribe(intervalMs uint32) (samples <-chan map[string]dbus.Va
 	}()
 	stop = func() {
 		_ = c.Call(IfMonitor, "Unsubscribe", nil)
-		c.conn.RemoveSignal(sigs)
+		c.conn.RemoveSignal(signals)
 		close(done)
 	}
 	return out, stop, nil

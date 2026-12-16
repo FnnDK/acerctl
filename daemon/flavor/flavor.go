@@ -35,22 +35,22 @@ var (
 // else Nitro.
 func Detect() Flavor {
 	env := os.Getenv("ACERCTL_FLAVOR")
-	for _, f := range All {
-		if env == f.ID {
-			return f
+	for _, candidate := range All {
+		if env == candidate.ID {
+			return candidate
 		}
 	}
 	if exe, err := os.Executable(); err == nil {
-		for _, f := range All {
-			if filepath.Base(exe) == f.Binary {
-				return f
+		for _, candidate := range All {
+			if filepath.Base(exe) == candidate.Binary {
+				return candidate
 			}
 		}
 	}
 	var found []Flavor
-	for _, f := range All {
-		if installed(f.Binary) {
-			found = append(found, f)
+	for _, candidate := range All {
+		if isInstalled(candidate.Binary) {
+			found = append(found, candidate)
 		}
 	}
 	if len(found) == 1 {
@@ -61,16 +61,16 @@ func Detect() Flavor {
 
 // Path returns the installed executable of the flavor.
 func (f Flavor) Path() string {
-	if p, err := exec.LookPath(f.Binary); err == nil {
-		return p
+	if path, err := exec.LookPath(f.Binary); err == nil {
+		return path
 	}
 	return "/usr/local/bin/" + f.Binary
 }
 
-func installed(bin string) bool {
-	if _, err := exec.LookPath(bin); err == nil {
+func isInstalled(binary string) bool {
+	if _, err := exec.LookPath(binary); err == nil {
 		return true
 	}
-	_, err := os.Stat("/usr/local/bin/" + bin)
+	_, err := os.Stat("/usr/local/bin/" + binary)
 	return err == nil
 }

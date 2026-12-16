@@ -10,21 +10,23 @@
 # the session bus, otherwise the system bus (root, as acerd.service runs).
 set -eu
 SRC=$(cd "$1" && pwd)
+# BUS is empty or --session, so it is expanded unquoted on purpose (empty means no argument);
+# ACERD and ACERCTL are expanded the same way.
 ACERD=${ACERD:-acerd} ACERCTL=${ACERCTL:-acerctl} BUS=${BUS:-}
-W=$(mktemp -d)
-PID=
-trap 'if [ -n "$PID" ]; then kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; fi; rm -rf "$W"' EXIT
-cp -a "$SRC" "$W/root"
-mkdir "$W/state"
+WORK_DIR=$(mktemp -d)
+acerd_pid=
+trap 'if [ -n "$acerd_pid" ]; then kill "$acerd_pid" 2>/dev/null; wait "$acerd_pid" 2>/dev/null; fi; rm -rf "$WORK_DIR"' EXIT
+cp -a "$SRC" "$WORK_DIR/root"
+mkdir "$WORK_DIR/state"
 
-$ACERD $BUS --no-polkit --root "$W/root" --state "$W/state/state.json" >"$W/acerd.log" 2>&1 &
-PID=$!
+$ACERD $BUS --no-polkit --root "$WORK_DIR/root" --state "$WORK_DIR/state/state.json" >"$WORK_DIR/acerd.log" 2>&1 &
+acerd_pid=$!
 i=0
-until grep -q "acerd ready" "$W/acerd.log"; do
+until grep -q "acerd ready" "$WORK_DIR/acerd.log"; do
   i=$((i + 1))
-  if [ $i -gt 100 ] || ! kill -0 "$PID" 2>/dev/null; then
+  if [ $i -gt 100 ] || ! kill -0 "$acerd_pid" 2>/dev/null; then
     echo "acerd did not start:" >&2
-    cat "$W/acerd.log" >&2
+    cat "$WORK_DIR/acerd.log" >&2
     exit 1
   fi
   sleep 0.1
@@ -32,8 +34,8 @@ done
 sleep 1 # the state restore runs right after "ready"
 
 # The version is the build's, not the model's.
-status() { $ACERCTL $BUS --json status 2>&1 | sed 's/"Version": "[^"]*"/"Version": "VERSION"/'; }
-run() {
+print_status() { $ACERCTL $BUS --json status 2>&1 | sed 's/"Version": "[^"]*"/"Version": "VERSION"/'; }
+run_acerctl() {
   echo "\$ acerctl $*"
   if out=$($ACERCTL $BUS "$@" 2>&1); then rc=0; else rc=$?; fi
   [ -z "$out" ] || printf '%s\n' "$out"
@@ -41,22 +43,22 @@ run() {
 }
 
 echo "# status"
-status
+print_status
 echo "# commands"
-run setup
-run mode quiet
-run mode performance
-run fan all max
-run fan cpu 40
-run fan all auto
-run kbd timeout 0
-run usb-charging 20
-run battery limit off
-run battery limit on
-run battery calibrate start
+run_acerctl setup
+run_acerctl mode quiet
+run_acerctl mode performance
+run_acerctl fan all max
+run_acerctl fan cpu 40
+run_acerctl fan all auto
+run_acerctl kbd timeout 0
+run_acerctl usb-charging 20
+run_acerctl battery limit off
+run_acerctl battery limit on
+run_acerctl battery calibrate start
 echo "# status after"
-status
+print_status
 echo "# files written"
-(cd "$W/root" && find . -type f | sort) | while read -r f; do
-  cmp -s "$W/root/$f" "$SRC/$f" 2>/dev/null || printf '%s = %s\n' "${f#.}" "$(cat "$W/root/$f")"
+(cd "$WORK_DIR/root" && find . -type f | sort) | while read -r file_path; do
+  cmp -s "$WORK_DIR/root/$file_path" "$SRC/$file_path" 2>/dev/null || printf '%s = %s\n' "${file_path#.}" "$(cat "$WORK_DIR/root/$file_path")"
 done

@@ -16,42 +16,42 @@
 # (from a distrobox, the host's podman). The release build archives HEAD:
 # uncommitted changes are not in it.
 set -eu
-R=$(cd "$(dirname "$0")/.." && pwd)
-cd "$R"
-VER=0.0.0~ci
-DIST="$R/.ci/dist"
-step() { printf '\n== %s\n' "$*"; }
+ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT_DIR"
+VERSION=0.0.0~ci
+DIST="$ROOT_DIR/.ci/dist"
+print_step() { printf '\n== %s\n' "$*"; }
 
-code() {
-  step "code"
+run_code() {
+  print_step "code"
   (cd daemon && { test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }; } && go vet ./... && go test ./...)
   (cd gui/frontend && npm ci --no-audit --no-fund --loglevel=error && npm run build >/dev/null)
   (cd gui && { test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }; } &&
     CGO_CFLAGS=-Wno-deprecated-declarations go vet -tags desktop,production,webkit2_41 ./... &&
     go test ./internal/... &&
     CGO_CFLAGS=-Wno-deprecated-declarations go build -tags desktop,production,webkit2_41 -o /dev/null .)
-  for f in tools/*.sh packaging/*.sh; do sh -n "$f"; done
+  for script in tools/*.sh packaging/*.sh; do sh -n "$script"; done
   echo "code ok"
 }
-modules() { step "modules"; STRICT=1 sh tools/modules-matrix.sh "$@"; }
-release() {
-  step "release build of HEAD"
+run_modules() { print_step "modules"; STRICT=1 sh tools/modules-matrix.sh "$@"; }
+run_release() {
+  print_step "release build of HEAD"
   [ -z "$(git status --porcelain)" ] || echo "note: uncommitted changes are not in this build"
   rm -rf "$DIST"
-  DIST="$DIST" sh tools/release.sh HEAD "$VER"
+  DIST="$DIST" sh tools/release.sh HEAD "$VERSION"
 }
-debs() { step "debs"; sh tools/debs-install-test.sh "$DIST" "$@"; }
-rpms() { step "rpms"; FORCE_VERSION=1 sh tools/build-rpms.sh "$DIST" "$VER"; }
-models() { step "models"; sh tools/models-test.sh "$DIST" "$@"; }
-updater() {
-  step "updater"
-  (cd daemon && ACERCTL_DIST="$DIST" ACERCTL_DIST_VERSION="$VER" go test -count=1 -run TestReleaseHasEveryPackage ./internal/update)
+run_debs() { print_step "debs"; sh tools/debs-install-test.sh "$DIST" "$@"; }
+run_rpms() { print_step "rpms"; FORCE_VERSION=1 sh tools/build-rpms.sh "$DIST" "$VERSION"; }
+run_models() { print_step "models"; sh tools/models-test.sh "$DIST" "$@"; }
+run_updater() {
+  print_step "updater"
+  (cd daemon && ACERCTL_DIST="$DIST" ACERCTL_DIST_VERSION="$VERSION" go test -count=1 -run TestReleaseHasEveryPackage ./internal/update)
 }
 
 case "${1:-all}" in
-  all) code; modules; release; debs debian:13 ubuntu:24.04; rpms; updater; models ;;
-  full) code; modules; release; debs; rpms; updater; models ;;
-  code|modules|release|debs|rpms|updater|models) s=$1; shift; $s "$@" ;;
+  all) run_code; run_modules; run_release; run_debs debian:13 ubuntu:24.04; run_rpms; run_updater; run_models ;;
+  full) run_code; run_modules; run_release; run_debs; run_rpms; run_updater; run_models ;;
+  code|modules|release|debs|rpms|updater|models) step_name=$1; shift; "run_$step_name" "$@" ;;
   *) sed -n '2,17p' "$0"; exit 2 ;;
 esac
-step "ok"
+print_step "ok"

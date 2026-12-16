@@ -1,0 +1,9 @@
+@layer components {
+.chart-gauge { display: grid; justify-items: center; gap: 2px; }
+.chart-gauge svg { width: 100%; max-width: 170px; height: auto; overflow: visible; }
+.chart-gauge .track { stroke: var(--surface-3); }
+.chart-gauge .bar { transition: stroke-dashoffset .6s ease, stroke .4s; }
+.chart-gauge .value { font-size: 30px; font-weight: 650; fill: var(--text); font-variant-numeric: tabular-nums; }
+.chart-gauge .unit { font-size: 13px; fill: var(--muted); }
+.chart-gauge .label { color: var(--muted); font-size: 13px; font-weight: 500; margin-top: -10px; }
+}

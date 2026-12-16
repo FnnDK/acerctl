@@ -317,28 +317,30 @@ const en: Record<Key, string> = {
 export const langs = { pt, en } as const
 export type Lang = keyof typeof langs
 
-function pick(): Lang {
+function detectLang(): Lang {
   let saved = ''
   try { saved = localStorage.getItem('lang') ?? '' } catch { /* no storage */ }
   if (saved in langs) return saved as Lang
   return navigator.language.toLowerCase().startsWith('pt') ? 'pt' : 'en'
 }
 
-let current: Lang = pick()
+let currentLang: Lang = detectLang()
 
-export function lang(): Lang { return current }
+export function lang(): Lang { return currentLang }
 
-export function setLang(l: Lang | '') {
-  try { l ? localStorage.setItem('lang', l) : localStorage.removeItem('lang') } catch { /* no storage */ }
-  current = pick()
-  document.documentElement.lang = current === 'pt' ? 'pt-BR' : 'en'
+/** Saves the chosen language ('' follows the system) and switches to it. */
+export function setLang(language: Lang | '') {
+  try { language ? localStorage.setItem('lang', language) : localStorage.removeItem('lang') } catch { /* no storage */ }
+  currentLang = detectLang()
+  document.documentElement.lang = currentLang === 'pt' ? 'pt-BR' : 'en'
 }
 
+/** The text for key in the current language ({0}, {1}… replaced by args); Portuguese, then the key, as fallbacks. */
 export function t(key: string, ...args: (string | number)[]): string {
-  const dict = langs[current] as Record<string, string>
-  let s = dict[key] ?? (pt as Record<string, string>)[key] ?? key
-  args.forEach((a, i) => { s = s.replace(`{${i}}`, String(a)) })
-  return s
+  const texts = langs[currentLang] as Record<string, string>
+  let text = texts[key] ?? (pt as Record<string, string>)[key] ?? key
+  args.forEach((arg, i) => { text = text.replace(`{${i}}`, String(arg)) })
+  return text
 }
 
 export function savedLang(): string {

@@ -28,7 +28,7 @@ import (
 
 const (
 	busName     = "io.github.fnndk.Acerd1"
-	objPath     = dbus.ObjectPath("/io/github/fnndk/Acerd1")
+	objectPath  = dbus.ObjectPath("/io/github/fnndk/Acerd1")
 	ifSystem    = busName + ".System"
 	ifMode      = busName + ".Mode"
 	ifFans      = busName + ".Fans"
@@ -70,28 +70,28 @@ type Config struct {
 
 // Daemon is the exported object with its state.
 type Daemon struct {
-	cfg     Config
-	hw      *hw.Hardware
-	st      *state.Store
-	sc      *scenarios.Store
-	ctx     context.Context
-	conn    *dbus.Conn
-	props   *prop.Properties
-	ppd     atomic.Pointer[ppd.Client] // nil until a PPD is on the bus
-	applyMu sync.Mutex                 // one mode change at a time
-	sampler *monitor.Sampler
+	config        Config
+	hw            *hw.Hardware
+	stateStore    *state.Store
+	scenarioStore *scenarios.Store
+	ctx           context.Context
+	conn          *dbus.Conn
+	properties    *prop.Properties
+	ppd           atomic.Pointer[ppd.Client] // nil until a PPD is on the bus
+	applyMu       sync.Mutex                 // one mode change at a time
+	sampler       *monitor.Sampler
 
-	mu          sync.Mutex
-	power       hw.Power
-	powerKnown  bool
-	current     string
-	allowed     []string
-	extras      []string
-	ignoreSysfs time.Time // until then, platform_profile changes are tuned's, not the user's
-	resuming    bool      // from PrepareForSleep(true) until onResume is done
+	mu           sync.Mutex
+	power        hw.Power
+	isPowerKnown bool
+	current      string
+	allowed      []string
+	extras       []string
+	ignoreSysfs  time.Time // until then, platform_profile changes are tuned's, not the user's
+	isResuming   bool      // from PrepareForSleep(true) until onResume is done
 
-	subMu sync.Mutex
-	subs  map[string]*subscriber
+	subMu       sync.Mutex
+	subscribers map[string]*subscriber
 
 	fanMu    sync.Mutex
 	fanModes map[string]hw.FanState // mode and speed from the last full read
@@ -102,23 +102,23 @@ type Daemon struct {
 	syncWatch *appsync.Watcher
 
 	// inhibitMu guards the logind inhibitor held while the battery calibrates.
-	inhibitMu     sync.Mutex
-	calibInhibit  *os.File
-	inhibitFailed bool // logged once until the calibration ends
+	inhibitMu               sync.Mutex
+	calibrationInhibitor    *os.File
+	hasLoggedInhibitFailure bool // logged once until the calibration ends
 
-	upd updater // Update interface (update.go)
+	updater updater // Update interface (update.go)
 }
 
 // New builds the daemon; Run connects it.
-func New(cfg Config, h *hw.Hardware, st *state.Store, sc *scenarios.Store) *Daemon {
-	return &Daemon{cfg: cfg, hw: h, st: st, sc: sc, sampler: monitor.New(h), subs: map[string]*subscriber{}}
+func New(config Config, hardware *hw.Hardware, stateStore *state.Store, scenarioStore *scenarios.Store) *Daemon {
+	return &Daemon{config: config, hw: hardware, stateStore: stateStore, scenarioStore: scenarioStore, sampler: monitor.New(hardware), subscribers: map[string]*subscriber{}}
 }
 
 // Run serves until ctx is done.
 func (d *Daemon) Run(ctx context.Context) error {
 	d.ctx = ctx
 	var err error
-	if d.cfg.Session {
+	if d.config.Session {
 		d.conn, err = dbus.ConnectSessionBus()
 	} else {
 		d.conn, err = dbus.ConnectSystemBus()
@@ -145,8 +145,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// The PPD (power-profiles-daemon or tuned-ppd) is only mirrored onto
 	// firmware profiles; without them it is left entirely to the desktop.
 	// Subscribe before the export, so no change is missed once clients see us.
-	if c := d.ppd.Load(); c != nil && d.hw.Profiles != nil {
-		d.watchPPD(ctx, c)
+	if client := d.ppd.Load(); client != nil && d.hw.Profiles != nil {
+		d.watchPPD(ctx, client)
 	}
 
 	d.readInitial()
@@ -154,17 +154,17 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := d.export(); err != nil {
 		return err
 	}
-	slog.Info("acerd ready", "bus", map[bool]string{true: "session", false: "system"}[d.cfg.Session],
-		"version", d.cfg.Version)
+	slog.Info("acerd ready", "bus", map[bool]string{true: "session", false: "system"}[d.config.Session],
+		"version", d.config.Version)
 
 	go d.refreshLoop(ctx)
-	go d.modeLoop(ctx)
+	go d.pollMode(ctx)
 	go d.watchNameOwners(ctx)
 	go d.updateLoop(ctx)
-	if !d.cfg.Session {
+	if !d.config.Session {
 		go d.watchSleep(ctx)
 	}
-	if d.hw.SenseKey && d.cfg.Reprobe != nil && !d.cfg.Session {
+	if d.hw.SenseKey && d.config.Reprobe != nil && !d.config.Session {
 		go hw.WatchSenseKey(ctx, d.onSenseKey)
 	}
 	d.restoreMode()
@@ -183,12 +183,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 
 func (d *Daemon) export() error {
 	var active string
-	d.st.View(func(s state.Data) { active = s.Scenario })
+	d.stateStore.View(func(data state.Data) { active = data.Scenario })
 	spec := prop.Map{
 		ifSystem: {
-			"Version":      {Value: d.cfg.Version, Emit: prop.EmitTrue},
-			"Capabilities": {Value: variants(d.hw.Capabilities()), Emit: prop.EmitTrue},
-			"Model":        {Value: variants(d.hw.Model), Emit: prop.EmitTrue},
+			"Version":      {Value: d.config.Version, Emit: prop.EmitTrue},
+			"Capabilities": {Value: toVariants(d.hw.Capabilities()), Emit: prop.EmitTrue},
+			"Model":        {Value: toVariants(d.hw.Model), Emit: prop.EmitTrue},
 			"SenseKey":     {Value: d.senseKey(), Emit: prop.EmitTrue},
 			"Setup":        {Value: d.setupItems(), Emit: prop.EmitTrue},
 		},
@@ -196,8 +196,8 @@ func (d *Daemon) export() error {
 			"Current":        {Value: d.current, Emit: prop.EmitTrue},
 			"PowerSource":    {Value: d.power.Source, Emit: prop.EmitTrue},
 			"BatteryPercent": {Value: d.power.Percent, Emit: prop.EmitTrue},
-			"Allowed":        {Value: nonNil(d.allowed), Emit: prop.EmitTrue},
-			"Extras":         {Value: nonNil(d.extras), Emit: prop.EmitTrue},
+			"Allowed":        {Value: ensureNonNil(d.allowed), Emit: prop.EmitTrue},
+			"Extras":         {Value: ensureNonNil(d.extras), Emit: prop.EmitTrue},
 			"PPD":            {Value: d.ppdProvider(), Emit: prop.EmitTrue},
 		},
 		ifFans: {
@@ -208,8 +208,8 @@ func (d *Daemon) export() error {
 			"Devices":  {Value: d.lightStates(), Emit: prop.EmitTrue},
 		},
 		ifBattery: {
-			"ChargeLimit": {Value: d.chargeLimit(), Emit: prop.EmitTrue},
-			"Calibrating": {Value: d.calibrating(), Emit: prop.EmitTrue},
+			"ChargeLimit": {Value: d.isChargeLimitOn(), Emit: prop.EmitTrue},
+			"Calibrating": {Value: d.isCalibrating(), Emit: prop.EmitTrue},
 			"UsbCharging": {Value: d.usbCharging(), Emit: prop.EmitTrue},
 			"Health":      {Value: d.health(), Emit: prop.EmitTrue},
 		},
@@ -219,15 +219,15 @@ func (d *Daemon) export() error {
 			"ActiveApp": {Value: "", Emit: prop.EmitTrue},    // set by App Sync
 			"AppSync":   {Value: false, Emit: prop.EmitTrue}, // set when the watcher starts
 		},
-		ifUpdate: updateSpec(d.updateValues()),
+		ifUpdate: buildUpdateSpec(d.updateValues()),
 	}
 	var err error
-	d.props, err = prop.Export(d.conn, objPath, spec)
+	d.properties, err = prop.Export(d.conn, objectPath, spec)
 	if err != nil {
 		return fmt.Errorf("export properties: %w", err)
 	}
 
-	objs := map[string]interface{}{
+	objects := map[string]interface{}{
 		ifSystem:    &systemIface{d},
 		ifMode:      &modeIface{d},
 		ifFans:      &fansIface{d},
@@ -237,12 +237,12 @@ func (d *Daemon) export() error {
 		ifScenarios: &scenariosIface{d},
 		ifUpdate:    &updateIface{d},
 	}
-	node := &introspect.Node{Name: string(objPath), Interfaces: []introspect.Interface{introspect.IntrospectData, prop.IntrospectData}}
-	for name, obj := range objs {
-		if err := d.conn.Export(obj, objPath, name); err != nil {
+	node := &introspect.Node{Name: string(objectPath), Interfaces: []introspect.Interface{introspect.IntrospectData, prop.IntrospectData}}
+	for name, object := range objects {
+		if err := d.conn.Export(object, objectPath, name); err != nil {
 			return fmt.Errorf("export %s: %w", name, err)
 		}
-		iface := introspect.Interface{Name: name, Methods: introspect.Methods(obj), Properties: d.props.Introspection(name)}
+		iface := introspect.Interface{Name: name, Methods: introspect.Methods(object), Properties: d.properties.Introspection(name)}
 		switch name {
 		case ifMonitor:
 			iface.Signals = []introspect.Signal{{Name: "Sample", Args: []introspect.Arg{{Name: "sample", Type: "a{sv}"}}}}
@@ -251,19 +251,19 @@ func (d *Daemon) export() error {
 		}
 		node.Interfaces = append(node.Interfaces, iface)
 	}
-	return d.conn.Export(introspect.NewIntrospectable(node), objPath, "org.freedesktop.DBus.Introspectable")
+	return d.conn.Export(introspect.NewIntrospectable(node), objectPath, "org.freedesktop.DBus.Introspectable")
 }
 
 // setProp updates a property only when its value changed, so that
 // PropertiesChanged is only emitted on real changes.
-func (d *Daemon) setProp(iface, name string, v interface{}) {
-	if d.props == nil {
+func (d *Daemon) setProp(iface, name string, value interface{}) {
+	if d.properties == nil {
 		return
 	}
-	if reflect.DeepEqual(d.props.GetMust(iface, name), v) {
+	if reflect.DeepEqual(d.properties.GetMust(iface, name), value) {
 		return
 	}
-	d.props.SetMust(iface, name, v)
+	d.properties.SetMust(iface, name, value)
 }
 
 // ---- state readers ---------------------------------------------------------
@@ -271,8 +271,8 @@ func (d *Daemon) setProp(iface, name string, v interface{}) {
 func (d *Daemon) readInitial() {
 	d.refreshPower()
 	if d.hw.Profiles != nil {
-		if cur, err := d.hw.Profiles.Current(); err == nil {
-			d.current = cur
+		if current, err := d.hw.Profiles.Current(); err == nil {
+			d.current = current
 		}
 	}
 	d.recompute()
@@ -281,7 +281,7 @@ func (d *Daemon) readInitial() {
 func (d *Daemon) refreshLoop(ctx context.Context) {
 	var events <-chan struct{}
 	every := powerEvery
-	if d.cfg.Reprobe != nil { // real hardware
+	if d.config.Reprobe != nil { // real hardware
 		if events = hw.WatchPowerSupply(ctx); events != nil {
 			every = powerFallback
 		}
@@ -321,36 +321,36 @@ func (d *Daemon) refreshLoop(ctx context.Context) {
 func (d *Daemon) refreshSlow() {
 	d.setProp(ifLighting, "Keyboard", d.keyboardState())
 	d.refreshLights()
-	d.setProp(ifBattery, "ChargeLimit", d.chargeLimit())
+	d.setProp(ifBattery, "ChargeLimit", d.isChargeLimitOn())
 	d.updateCalibrating()
 	d.setProp(ifBattery, "UsbCharging", d.usbCharging())
 	d.setProp(ifBattery, "Health", d.health())
 }
 
-// modeLoop checks platform_profile on sysfs notifications when the backend
+// pollMode checks platform_profile on sysfs notifications when the backend
 // supports poll(), and on a slow timer otherwise / as a fallback.
-func (d *Daemon) modeLoop(ctx context.Context) {
+func (d *Daemon) pollMode(ctx context.Context) {
 	if d.hw.Profiles == nil {
 		return
 	}
 	var events <-chan struct{}
 	every := powerEvery
-	if w, ok := d.hw.Profiles.(hw.ProfileWatcher); ok {
-		events = w.Watch(ctx)
+	if watcher, ok := d.hw.Profiles.(hw.ProfileWatcher); ok {
+		events = watcher.Watch(ctx)
 		every = modeFallback
 	}
-	t := time.NewTicker(every)
-	defer t.Stop()
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-ticker.C:
 			d.watchSysfsMode()
 		case _, ok := <-events:
 			if !ok {
 				events = nil
-				t.Reset(powerEvery)
+				ticker.Reset(powerEvery)
 				continue
 			}
 			d.watchSysfsMode()
@@ -362,42 +362,42 @@ func (d *Daemon) readPower() hw.Power {
 	if d.hw.Battery == nil {
 		return hw.Power{Source: "ac", Percent: 100}
 	}
-	p, err := d.hw.Battery.Power()
+	power, err := d.hw.Battery.Power()
 	if err != nil {
 		return hw.Power{Source: "ac", Percent: 100}
 	}
-	return p
+	return power
 }
 
 // refreshPower re-reads AC/battery, recomputes Allowed and reacts to a
 // source change or to the current profile becoming forbidden.
 func (d *Daemon) refreshPower() {
-	p := d.readPower()
+	power := d.readPower()
 	d.mu.Lock()
-	prev, known := d.power, d.powerKnown
-	d.power, d.powerKnown = p, true
+	previous, wasKnown := d.power, d.isPowerKnown
+	d.power, d.isPowerKnown = power, true
 	d.mu.Unlock()
-	d.setProp(ifMode, "PowerSource", p.Source)
-	d.setProp(ifMode, "BatteryPercent", p.Percent)
+	d.setProp(ifMode, "PowerSource", power.Source)
+	d.setProp(ifMode, "BatteryPercent", power.Percent)
 	// acer-wmi-battery raises a power_supply uevent when health_mode changes
 	// (GNOME/UPower included); its health_mode is a cached value, no WMI call.
-	d.setProp(ifBattery, "ChargeLimit", d.chargeLimit())
+	d.setProp(ifBattery, "ChargeLimit", d.isChargeLimitOn())
 	d.recompute()
-	if !known || d.hw.Profiles == nil {
+	if !wasKnown || d.hw.Profiles == nil {
 		return
 	}
-	if prev.Source != p.Source {
-		slog.Info("power source changed", "from", prev.Source, "to", p.Source)
-		go d.onSourceChange(p.Source)
+	if previous.Source != power.Source {
+		slog.Info("power source changed", "from", previous.Source, "to", power.Source)
+		go d.onSourceChange(power.Source)
 		return
 	}
 	d.mu.Lock()
-	cur, allowed := d.current, d.allowed
+	current, allowed := d.current, d.allowed
 	d.mu.Unlock()
-	if cur != "" && !rules.Contains(allowed, cur) {
-		if fb := rules.Fallback(allowed, d.st.ModeFor(p.Source)); fb != "" && fb != cur {
-			slog.Info("profile no longer allowed", "current", cur, "fallback", fb)
-			if err := d.applyMode(fb, false); err != nil {
+	if current != "" && !rules.Contains(allowed, current) {
+		if fallback := rules.Fallback(allowed, d.stateStore.ModeFor(power.Source)); fallback != "" && fallback != current {
+			slog.Info("profile no longer allowed", "current", current, "fallback", fallback)
+			if err := d.applyMode(fallback, false); err != nil {
 				slog.Error("fallback failed", "err", err)
 			}
 		}
@@ -412,8 +412,8 @@ func (d *Daemon) recompute() {
 	d.allowed, d.extras = rules.Allowed(d.hw.Profiles.Supported(), d.power)
 	allowed, extras := d.allowed, d.extras
 	d.mu.Unlock()
-	d.setProp(ifMode, "Allowed", nonNil(allowed))
-	d.setProp(ifMode, "Extras", nonNil(extras))
+	d.setProp(ifMode, "Allowed", ensureNonNil(allowed))
+	d.setProp(ifMode, "Extras", ensureNonNil(extras))
 }
 
 func (d *Daemon) onSourceChange(source string) {
@@ -421,7 +421,7 @@ func (d *Daemon) onSourceChange(source string) {
 	d.mu.Lock()
 	allowed := d.allowed
 	d.mu.Unlock()
-	target := rules.Fallback(allowed, d.st.ModeFor(source))
+	target := rules.Fallback(allowed, d.stateStore.ModeFor(source))
 	if target == "" {
 		return
 	}
@@ -437,13 +437,13 @@ func (d *Daemon) restoreMode() {
 		return
 	}
 	d.mu.Lock()
-	allowed, cur, source := d.allowed, d.current, d.power.Source
+	allowed, current, source := d.allowed, d.current, d.power.Source
 	d.mu.Unlock()
-	target := rules.Fallback(allowed, d.st.ModeFor(source))
-	if target == "" || target == cur {
+	target := rules.Fallback(allowed, d.stateStore.ModeFor(source))
+	if target == "" || target == current {
 		return
 	}
-	slog.Info("restoring profile", "source", source, "profile", target, "was", cur)
+	slog.Info("restoring profile", "source", source, "profile", target, "was", current)
 	if err := d.applyMode(target, false); err != nil {
 		slog.Error("restore failed", "err", err)
 	}
@@ -454,29 +454,29 @@ func (d *Daemon) watchSysfsMode() {
 	if d.hw.Profiles == nil {
 		return
 	}
-	v, err := d.hw.Profiles.Current()
+	profile, err := d.hw.Profiles.Current()
 	if err != nil {
 		return // a concurrent WMI call from another process garbled the answer
 	}
 	d.mu.Lock()
-	cur, ignore, power, allowed, resuming := d.current, d.ignoreSysfs, d.power, d.allowed, d.resuming
+	current, ignoreUntil, power, allowed, isResuming := d.current, d.ignoreSysfs, d.power, d.allowed, d.isResuming
 	d.mu.Unlock()
 	// The firmware puts platform_profile back to balanced on resume and tuned
 	// follows; neither is the user's choice.
-	if v == cur || resuming || time.Now().Before(ignore) {
+	if profile == current || isResuming || time.Now().Before(ignoreUntil) {
 		return
 	}
 	// Garbled reads show up as values outside the firmware list or as a
 	// value that is gone on the next read; only a stable, known value counts.
-	if !rules.Contains(d.hw.Profiles.Supported(), v) && !rules.Contains(platformProfileNames, v) {
+	if !rules.Contains(d.hw.Profiles.Supported(), profile) && !rules.Contains(platformProfileNames, profile) {
 		return
 	}
 	time.Sleep(modeDebounce)
-	if again, err := d.hw.Profiles.Current(); err != nil || again != v {
+	if again, err := d.hw.Profiles.Current(); err != nil || again != profile {
 		return
 	}
-	resolved := rules.FromExternal(v, power, allowed)
-	slog.Info("external platform_profile write", "written", v, "applied", resolved)
+	resolved := rules.FromExternal(profile, power, allowed)
+	slog.Info("external platform_profile write", "written", profile, "applied", resolved)
 	if err := d.applyMode(resolved, true); err != nil {
 		slog.Error("apply external profile failed", "err", err)
 	}
@@ -484,13 +484,13 @@ func (d *Daemon) watchSysfsMode() {
 
 // watchPPD turns profile changes made through the PPD (GNOME menu) into the
 // best Acer mode for the current power source.
-func (d *Daemon) watchPPD(ctx context.Context, c *ppd.Client) {
-	ch, err := c.Watch()
+func (d *Daemon) watchPPD(ctx context.Context, client *ppd.Client) {
+	changes, err := client.Watch()
 	if err != nil {
 		slog.Warn("cannot watch PPD", "err", err)
 		return
 	}
-	go d.followPPD(ctx, c, ch)
+	go d.followPPD(ctx, client, changes)
 }
 
 // followPPD treats each signal only as "the PPD changed": what it acts on is
@@ -500,19 +500,19 @@ func (d *Daemon) watchPPD(ctx context.Context, c *ppd.Client) {
 // switch each other forever (seen on 2026-11-22 after clicks queued behind a
 // 15 s tuned switch). With the PPD read fresh, an echo or an old value finds
 // the PPD already on the current mode and does nothing.
-func (d *Daemon) followPPD(ctx context.Context, c *ppd.Client, ch <-chan string) {
+func (d *Daemon) followPPD(ctx context.Context, client *ppd.Client, changes <-chan string) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case p := <-ch:
+		case profile := <-changes:
 			d.mu.Lock()
-			if d.resuming {
+			if d.isResuming {
 				d.mu.Unlock()
-				slog.Info("PPD changed while resuming; ignored", "ppd", p)
+				slog.Info("PPD changed while resuming; ignored", "ppd", profile)
 				continue
 			}
-			if p != rules.NearestPPD(d.current) {
+			if profile != rules.NearestPPD(d.current) {
 				d.ignoreSysfs = time.Now().Add(settleTimeout + time.Second)
 			}
 			d.mu.Unlock()
@@ -520,7 +520,7 @@ func (d *Daemon) followPPD(ctx context.Context, c *ppd.Client, ch <-chan string)
 			if ctx.Err() != nil {
 				return
 			}
-			if err := d.syncFromPPD(c); err != nil {
+			if err := d.syncFromPPD(client); err != nil {
 				slog.Error("apply PPD-derived profile failed", "err", err)
 			}
 		}
@@ -529,31 +529,31 @@ func (d *Daemon) followPPD(ctx context.Context, c *ppd.Client, ch <-chan string)
 
 // syncFromPPD moves the mode to the PPD's current profile when the two
 // disagree, the PPD being the side that changed.
-func (d *Daemon) syncFromPPD(c *ppd.Client) error {
+func (d *Daemon) syncFromPPD(client *ppd.Client) error {
 	d.applyMu.Lock()
 	defer d.applyMu.Unlock()
 	if d.ctx.Err() != nil {
 		return nil
 	}
-	p, err := c.Active()
+	profile, err := client.Active()
 	if err != nil {
 		return fmt.Errorf("read PPD profile: %w", err)
 	}
 	d.mu.Lock()
-	cur, power, allowed, resuming := d.current, d.power, d.allowed, d.resuming
+	current, power, allowed, isResuming := d.current, d.power, d.allowed, d.isResuming
 	d.mu.Unlock()
-	if resuming || p == rules.NearestPPD(cur) {
+	if isResuming || profile == rules.NearestPPD(current) {
 		return nil
 	}
-	mode := rules.FromPPD(p, power, allowed)
-	slog.Info("PPD profile changed elsewhere", "ppd", p, "mode", mode)
-	return d.applyModeFrom(mode, true, p)
+	mode := rules.FromPPD(profile, power, allowed)
+	slog.Info("PPD profile changed elsewhere", "ppd", profile, "mode", mode)
+	return d.applyModeFrom(mode, true, profile)
 }
 
 // ppdProvider is Mode.PPD: who the mode is kept in sync with, "" when nobody.
 func (d *Daemon) ppdProvider() string {
-	if c := d.ppd.Load(); c != nil && d.hw.Profiles != nil {
-		return c.Provider
+	if client := d.ppd.Load(); client != nil && d.hw.Profiles != nil {
+		return client.Provider
 	}
 	return ""
 }
@@ -570,23 +570,23 @@ func (d *Daemon) ppdAppeared(ctx context.Context) {
 		d.setProp(ifMode, "PPD", ppd.ProviderName(d.conn))
 		return
 	}
-	c := ppd.Connect(d.conn)
-	if c == nil || !d.ppd.CompareAndSwap(nil, c) {
+	client := ppd.Connect(d.conn)
+	if client == nil || !d.ppd.CompareAndSwap(nil, client) {
 		return
 	}
-	d.setProp(ifMode, "PPD", c.Provider)
-	d.watchPPD(ctx, c)
+	d.setProp(ifMode, "PPD", client.Provider)
+	d.watchPPD(ctx, client)
 	// Read the mode under applyMu: a desktop change that got there first
 	// must not be undone by the stale value.
 	d.applyMu.Lock()
 	defer d.applyMu.Unlock()
 	d.mu.Lock()
-	cur := d.current
+	current := d.current
 	d.mu.Unlock()
-	if cur == "" || ctx.Err() != nil {
+	if current == "" || ctx.Err() != nil {
 		return
 	}
-	if err := d.applyModeLocked(cur, false); err != nil {
+	if err := d.applyModeLocked(current, false); err != nil {
 		slog.Error("sync with the new PPD failed", "err", err)
 	}
 }
@@ -594,18 +594,18 @@ func (d *Daemon) ppdAppeared(ctx context.Context) {
 // applyMode is the single writer of platform_profile: it first moves the
 // PPD to the nearest profile (the tuned write that follows is ignored), then
 // writes the real mode, then remembers it per source when asked.
-func (d *Daemon) applyMode(profile string, remember bool) error {
+func (d *Daemon) applyMode(profile string, shouldRemember bool) error {
 	d.applyMu.Lock()
 	defer d.applyMu.Unlock()
 	if d.ctx.Err() != nil {
 		return fmt.Errorf("shutting down")
 	}
-	return d.applyModeLocked(profile, remember)
+	return d.applyModeLocked(profile, shouldRemember)
 }
 
 // applyModeLocked is applyMode with applyMu held.
-func (d *Daemon) applyModeLocked(profile string, remember bool) error {
-	return d.applyModeFrom(profile, remember, "")
+func (d *Daemon) applyModeLocked(profile string, shouldRemember bool) error {
+	return d.applyModeFrom(profile, shouldRemember, "")
 }
 
 // applyModeFrom is applyModeLocked for a mode derived from the PPD profile
@@ -613,17 +613,17 @@ func (d *Daemon) applyModeLocked(profile string, remember bool) error {
 // moved only while it still shows ppdSaw: had the desktop picked again in
 // the meantime, writing the nearest profile would undo the newer choice,
 // which followPPD applies on its next round instead.
-func (d *Daemon) applyModeFrom(profile string, remember bool, ppdSaw string) error {
+func (d *Daemon) applyModeFrom(profile string, shouldRemember bool, ppdSaw string) error {
 	if d.hw.Profiles == nil {
 		return fmt.Errorf("no thermal profiles on this machine")
 	}
-	if c := d.ppd.Load(); c != nil {
+	if client := d.ppd.Load(); client != nil {
 		target := rules.NearestPPD(profile)
-		if cur, err := c.Active(); err == nil && cur != target && (ppdSaw == "" || cur == ppdSaw) {
+		if current, err := client.Active(); err == nil && current != target && (ppdSaw == "" || current == ppdSaw) {
 			d.mu.Lock()
 			d.ignoreSysfs = time.Now().Add(settleTimeout + time.Second)
 			d.mu.Unlock()
-			if err := c.Set(target); err != nil {
+			if err := client.Set(target); err != nil {
 				slog.Warn("PPD set failed", "profile", target, "err", err)
 			} else {
 				d.waitSysfsSettle()
@@ -638,13 +638,13 @@ func (d *Daemon) applyModeFrom(profile string, remember bool, ppdSaw string) err
 	source := d.power.Source
 	d.mu.Unlock()
 	d.setProp(ifMode, "Current", profile)
-	if remember {
+	if shouldRemember {
 		d.leaveScenario()
-		d.st.Update(func(s *state.Data) {
+		d.stateStore.Update(func(data *state.Data) {
 			if source == "battery" {
-				s.ModeBattery = profile
+				data.ModeBattery = profile
 			} else {
-				s.ModeAC = profile
+				data.ModeAC = profile
 			}
 		})
 	}
@@ -658,7 +658,7 @@ func (d *Daemon) waitSysfsSettle() {
 	deadline := time.Now().Add(settleTimeout)
 	for time.Now().Before(deadline) {
 		time.Sleep(100 * time.Millisecond)
-		if v, _ := d.hw.Profiles.Current(); v != start {
+		if profile, _ := d.hw.Profiles.Current(); profile != start {
 			time.Sleep(200 * time.Millisecond)
 			return
 		}
@@ -681,74 +681,74 @@ func (d *Daemon) cycle() (string, error) {
 // readFans builds Fans.State. A full read also re-reads mode and speed,
 // which cost WMI calls; otherwise only the RPM is read and mode/speed come
 // from the last full read (writes and resume always do a full read).
-func (d *Daemon) readFans(full bool) map[string]map[string]dbus.Variant {
+func (d *Daemon) readFans(isFull bool) map[string]map[string]dbus.Variant {
 	out := map[string]map[string]dbus.Variant{}
 	if d.hw.Fans == nil {
 		return out
 	}
 	d.fanMu.Lock()
 	defer d.fanMu.Unlock()
-	if full || d.fanModes == nil {
-		st, err := d.hw.Fans.State()
+	if isFull || d.fanModes == nil {
+		states, err := d.hw.Fans.State()
 		if err != nil {
 			return out
 		}
-		d.fanModes = st
+		d.fanModes = states
 	} else if rpm, err := d.hw.Fans.RPM(); err == nil {
-		for id, r := range rpm {
-			f := d.fanModes[id]
-			f.RPM = r
-			d.fanModes[id] = f
+		for id, rpmValue := range rpm {
+			fan := d.fanModes[id]
+			fan.RPM = rpmValue
+			d.fanModes[id] = fan
 		}
 	}
-	for id, f := range d.fanModes {
+	for id, fan := range d.fanModes {
 		out[id] = map[string]dbus.Variant{
-			"rpm":   dbus.MakeVariant(f.RPM),
-			"mode":  dbus.MakeVariant(f.Mode),
-			"speed": dbus.MakeVariant(f.Speed),
+			"rpm":   dbus.MakeVariant(fan.RPM),
+			"mode":  dbus.MakeVariant(fan.Mode),
+			"speed": dbus.MakeVariant(fan.Speed),
 		}
 	}
 	return out
 }
 
-func (d *Daemon) refreshFans(full bool) { d.setProp(ifFans, "State", d.readFans(full)) }
+func (d *Daemon) refreshFans(isFull bool) { d.setProp(ifFans, "State", d.readFans(isFull)) }
 
 func (d *Daemon) keyboardState() map[string]dbus.Variant {
 	out := map[string]dbus.Variant{}
 	if d.hw.Keyboard == nil {
 		return out
 	}
-	if on, err := d.hw.Keyboard.On(); err == nil {
-		out["on"] = dbus.MakeVariant(on)
+	if isOn, err := d.hw.Keyboard.On(); err == nil {
+		out["on"] = dbus.MakeVariant(isOn)
 	}
-	if t, err := d.hw.Keyboard.Timeout(); err == nil {
-		out["timeout_s"] = dbus.MakeVariant(t)
+	if timeout, err := d.hw.Keyboard.Timeout(); err == nil {
+		out["timeout_s"] = dbus.MakeVariant(timeout)
 	}
 	return out
 }
 
-func (d *Daemon) chargeLimit() bool {
+func (d *Daemon) isChargeLimitOn() bool {
 	if d.hw.BatteryCtl == nil {
 		return false
 	}
-	v, _ := d.hw.BatteryCtl.ChargeLimit()
-	return v
+	isLimited, _ := d.hw.BatteryCtl.ChargeLimit()
+	return isLimited
 }
 
-func (d *Daemon) calibrating() bool {
+func (d *Daemon) isCalibrating() bool {
 	if d.hw.BatteryCtl == nil {
 		return false
 	}
-	v, _ := d.hw.BatteryCtl.Calibrating()
-	return v
+	isCalibrating, _ := d.hw.BatteryCtl.Calibrating()
+	return isCalibrating
 }
 
 func (d *Daemon) usbCharging() uint32 {
 	if d.hw.USB == nil {
 		return 0
 	}
-	v, _ := d.hw.USB.Get()
-	return v
+	percent, _ := d.hw.USB.Get()
+	return percent
 }
 
 func (d *Daemon) health() map[string]dbus.Variant {
@@ -756,21 +756,21 @@ func (d *Daemon) health() map[string]dbus.Variant {
 	if d.hw.Battery == nil {
 		return out
 	}
-	h, err := d.hw.Battery.Health()
+	health, err := d.hw.Battery.Health()
 	if err != nil {
 		return out
 	}
-	out["cycles"] = dbus.MakeVariant(h.Cycles)
-	out["full"] = dbus.MakeVariant(h.Full)
-	out["design"] = dbus.MakeVariant(h.Design)
-	if h.Design > 0 {
-		out["health_pct"] = dbus.MakeVariant(uint32(h.Full * 100 / h.Design))
+	out["cycles"] = dbus.MakeVariant(health.Cycles)
+	out["full"] = dbus.MakeVariant(health.Full)
+	out["design"] = dbus.MakeVariant(health.Design)
+	if health.Design > 0 {
+		out["health_pct"] = dbus.MakeVariant(uint32(health.Full * 100 / health.Design))
 	}
-	out["status"] = dbus.MakeVariant(h.Status)
-	out["voltage"] = dbus.MakeVariant(h.Voltage)
-	out["current"] = dbus.MakeVariant(h.Current)
-	if !math.IsNaN(h.Temp) {
-		out["temp"] = dbus.MakeVariant(h.Temp)
+	out["status"] = dbus.MakeVariant(health.Status)
+	out["voltage"] = dbus.MakeVariant(health.Voltage)
+	out["current"] = dbus.MakeVariant(health.Current)
+	if !math.IsNaN(health.Temp) {
+		out["temp"] = dbus.MakeVariant(health.Temp)
 	}
 	return out
 }
@@ -781,22 +781,22 @@ var platformProfileNames = []string{"low-power", "quiet", "balanced", "balanced-
 
 // ---- helpers ---------------------------------------------------------------
 
-// variants converts a nested map into a{sv}, recursing into sub-maps.
-func variants(m map[string]interface{}) map[string]dbus.Variant {
+// toVariants converts a nested map into a{sv}, recursing into sub-maps.
+func toVariants(values map[string]interface{}) map[string]dbus.Variant {
 	out := map[string]dbus.Variant{}
-	for k, v := range m {
-		if sub, ok := v.(map[string]interface{}); ok {
-			out[k] = dbus.MakeVariant(variants(sub))
+	for key, value := range values {
+		if sub, ok := value.(map[string]interface{}); ok {
+			out[key] = dbus.MakeVariant(toVariants(sub))
 			continue
 		}
-		out[k] = dbus.MakeVariant(v)
+		out[key] = dbus.MakeVariant(value)
 	}
 	return out
 }
 
-func nonNil(s []string) []string {
-	if s == nil {
+func ensureNonNil(items []string) []string {
+	if items == nil {
 		return []string{}
 	}
-	return s
+	return items
 }

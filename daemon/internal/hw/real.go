@@ -17,87 +17,87 @@ import (
 )
 
 const (
-	extrasDir     = "/sys/devices/platform/acer-wmi-extras"
-	batteryDrvDir = "/sys/bus/wmi/drivers/acer-wmi-battery"
-	ppClassGlob   = "/sys/class/platform-profile/*/profile"
-	ppLegacy      = "/sys/firmware/acpi/platform_profile"
+	extrasDir                 = "/sys/devices/platform/acer-wmi-extras"
+	batteryDriverDir          = "/sys/bus/wmi/drivers/acer-wmi-battery"
+	platformProfileClassGlob  = "/sys/class/platform-profile/*/profile"
+	platformProfileLegacyPath = "/sys/firmware/acpi/platform_profile"
 )
 
 // Probe detects every backend on the running machine.
 func Probe() *Hardware {
-	h := &Hardware{Model: probeModel()}
-	if p := probeProfiles(); p != nil {
-		h.Profiles = p
+	hardware := &Hardware{Model: probeModel()}
+	if profiles := probeProfiles(); profiles != nil {
+		hardware.Profiles = profiles
 	}
-	if f := probeFans(); f != nil {
-		h.Fans = f
-		h.Thermal = f
-	} else if t := probeCPUThermal(); t != nil {
-		h.Thermal = t
+	if fans := probeFans(); fans != nil {
+		hardware.Fans = fans
+		hardware.Thermal = fans
+	} else if cpuThermal := probeCPUThermal(); cpuThermal != nil {
+		hardware.Thermal = cpuThermal
 	}
 	if exists(filepath.Join(extrasDir, "kbd_backlight_timeout")) {
-		h.Keyboard = &extrasKeyboard{}
+		hardware.Keyboard = &extrasKeyboard{}
 	}
 	if exists(filepath.Join(extrasDir, "usb_charging")) {
-		h.USB = &extrasUSB{}
+		hardware.USB = &extrasUSB{}
 	}
-	if b := probeBatteryControl(); b != nil {
-		h.BatteryCtl = b
+	if batteryControl := probeBatteryControl(); batteryControl != nil {
+		hardware.BatteryCtl = batteryControl
 	}
-	h.Battery = probeBatteryInfo()
+	hardware.Battery = probeBatteryInfo()
 	if Root == "" { // NVML and nvidia-smi ask the driver, which a fixture tree does not have
-		if g := probeNVML(); g != nil {
-			h.GPU = gateRuntimePM(g)
-		} else if g := probeGPU(); g != nil {
-			h.GPU = gateRuntimePM(g) // nvidia-smi fallback
+		if gpu := probeNVML(); gpu != nil {
+			hardware.GPU = gateRuntimePM(gpu)
+		} else if gpu := probeGPU(); gpu != nil {
+			hardware.GPU = gateRuntimePM(gpu) // nvidia-smi fallback
 		}
 	}
-	h.SenseKey = probeSenseKey()
-	h.Setup = realSetup{}
-	slog.Info("probe done", "caps", h.Capabilities())
-	return h
+	hardware.SenseKey = probeSenseKey()
+	hardware.Setup = realSetup{}
+	slog.Info("probe done", "caps", hardware.Capabilities())
+	return hardware
 }
 
 // ---- model / DMI -----------------------------------------------------------
 
 func probeModel() map[string]interface{} {
-	m := map[string]interface{}{}
+	model := map[string]interface{}{}
 	for key, file := range map[string]string{"vendor": "sys_vendor", "product": "product_name", "bios": "bios_version"} {
-		if v, err := readStr("/sys/class/dmi/id/" + file); err == nil {
-			m[key] = v
+		if value, err := readStr("/sys/class/dmi/id/" + file); err == nil {
+			model[key] = value
 		}
 	}
-	if v, err := readStr("/proc/sys/kernel/osrelease"); err == nil {
-		m["kernel"] = v
+	if release, err := readStr("/proc/sys/kernel/osrelease"); err == nil {
+		model["kernel"] = release
 	}
-	mods := map[string]string{}
+	moduleVersions := map[string]string{}
 	for _, name := range []string{"acer_wmi", "acer_wmi_extras", "acer_wmi_battery"} {
 		dir := "/sys/module/" + name
 		if !exists(dir) {
-			mods[name] = "absent"
+			moduleVersions[name] = "absent"
 			continue
 		}
-		if v, err := readStr(dir + "/version"); err == nil {
-			mods[name] = v
+		if version, err := readStr(dir + "/version"); err == nil {
+			moduleVersions[name] = version
 		} else {
-			mods[name] = "loaded"
+			moduleVersions[name] = "loaded"
 		}
 	}
-	m["modules"] = mods
-	if v, err := readStr("/sys/module/acer_wmi/parameters/force_caps"); err == nil {
-		if n, err := strconv.ParseInt(v, 0, 64); err == nil && n >= 0 {
-			m["acer_wmi_caps"] = uint32(n)
+	model["modules"] = moduleVersions
+	if text, err := readStr("/sys/module/acer_wmi/parameters/force_caps"); err == nil {
+		if forceCaps, err := strconv.ParseInt(text, 0, 64); err == nil && forceCaps >= 0 {
+			model["acer_wmi_caps"] = uint32(forceCaps)
 		}
 	}
-	return m
+	return model
 }
 
 // ---- thermal profiles ------------------------------------------------------
 
 type sysfsProfiles struct {
-	path         string
-	supported    []string
-	fromFirmware bool
+	path           string
+	supported      []string
+	isFromFirmware bool
 }
 
 // profilesRetry bounds readSupported: right after boot the firmware can fail
@@ -114,50 +114,50 @@ var profilesRead = readStr // replaced in tests
 // that can pass; a missing file (module not loaded) and "not supported"
 // (no profile mask in this firmware) are final.
 func readSupported(path string) (string, error) {
-	var s string
+	var supported string
 	var err error
 	for i := 0; i < profilesRetry.tries; i++ {
 		if i > 0 {
 			time.Sleep(profilesRetry.delay)
 		}
-		s, err = profilesRead(path)
+		supported, err = profilesRead(path)
 		if err == nil || errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.EOPNOTSUPP) {
-			return s, err
+			return supported, err
 		}
 		slog.Info("supported_profiles not readable yet", "attempt", i+1, "err", err)
 	}
-	return s, err
+	return supported, err
 }
 
 func probeProfiles() *sysfsProfiles {
 	var path string
-	if m := glob(ppClassGlob); len(m) > 0 {
-		path = m[0]
-	} else if exists(ppLegacy) {
-		path = ppLegacy
+	if matches := glob(platformProfileClassGlob); len(matches) > 0 {
+		path = matches[0]
+	} else if exists(platformProfileLegacyPath) {
+		path = platformProfileLegacyPath
 	} else {
 		return nil
 	}
-	p := &sysfsProfiles{path: path}
-	s, err := readSupported(filepath.Join(extrasDir, "supported_profiles"))
-	if err == nil && s != "" {
-		p.supported = strings.Fields(s)
-		p.fromFirmware = true
-		return p
+	profiles := &sysfsProfiles{path: path}
+	supported, err := readSupported(filepath.Join(extrasDir, "supported_profiles"))
+	if err == nil && supported != "" {
+		profiles.supported = strings.Fields(supported)
+		profiles.isFromFirmware = true
+		return profiles
 	}
 	choices := filepath.Join(filepath.Dir(path), "choices")
-	if path == ppLegacy {
-		choices = ppLegacy + "_choices"
+	if path == platformProfileLegacyPath {
+		choices = platformProfileLegacyPath + "_choices"
 	}
 	// err stays the supported_profiles one: it tells which warning applies
-	if cs, cerr := readStr(choices); cerr == nil {
-		p.supported = strings.Fields(cs)
+	if driverChoices, choicesErr := readStr(choices); choicesErr == nil {
+		profiles.supported = strings.Fields(driverChoices)
 		if errors.Is(err, fs.ErrNotExist) {
-			slog.Warn("acer-wmi-extras absent: profile list comes from the driver, not the firmware", "profiles", p.supported)
+			slog.Warn("acer-wmi-extras absent: profile list comes from the driver, not the firmware", "profiles", profiles.supported)
 		} else {
-			slog.Warn("the firmware's profile list could not be read: profile list comes from the driver", "err", err, "profiles", p.supported)
+			slog.Warn("the firmware's profile list could not be read: profile list comes from the driver", "err", err, "profiles", profiles.supported)
 		}
-		return p
+		return profiles
 	}
 	return nil
 }
@@ -165,72 +165,72 @@ func probeProfiles() *sysfsProfiles {
 // Watch polls the class attribute and the legacy /sys/firmware/acpi file:
 // writes through either path notify at least one of them. Every poll() wake
 // re-reads the attribute (a WMI call, so under wmiMu) to re-arm it.
-func (p *sysfsProfiles) Watch(ctx context.Context) <-chan struct{} {
-	ch := make(chan struct{}, 1)
-	var fds []unix.PollFd
-	for _, f := range []string{p.path, ppLegacy} {
-		if !exists(f) {
+func (sp *sysfsProfiles) Watch(ctx context.Context) <-chan struct{} {
+	events := make(chan struct{}, 1)
+	var pollFds []unix.PollFd
+	for _, path := range []string{sp.path, platformProfileLegacyPath} {
+		if !exists(path) {
 			continue
 		}
-		fd, err := unix.Open(rooted(f), unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		fd, err := unix.Open(rooted(path), unix.O_RDONLY|unix.O_CLOEXEC, 0)
 		if err != nil {
 			continue
 		}
-		fds = append(fds, unix.PollFd{Fd: int32(fd), Events: unix.POLLPRI | unix.POLLERR})
+		pollFds = append(pollFds, unix.PollFd{Fd: int32(fd), Events: unix.POLLPRI | unix.POLLERR})
 	}
-	if len(fds) == 0 {
-		close(ch)
-		return ch
+	if len(pollFds) == 0 {
+		close(events)
+		return events
 	}
 	rearm := func() {
-		buf := make([]byte, 64)
+		buffer := make([]byte, 64)
 		wmiMu.Lock()
-		for _, fd := range fds {
-			_, _ = unix.Pread(int(fd.Fd), buf, 0)
+		for _, pollFd := range pollFds {
+			_, _ = unix.Pread(int(pollFd.Fd), buffer, 0)
 		}
 		wmiMu.Unlock()
 	}
 	rearm()
 	go func() {
 		defer func() {
-			for _, fd := range fds {
-				_ = unix.Close(int(fd.Fd))
+			for _, pollFd := range pollFds {
+				_ = unix.Close(int(pollFd.Fd))
 			}
-			close(ch)
+			close(events)
 		}()
 		for ctx.Err() == nil {
-			n, err := unix.Poll(fds, 1000)
+			readyCount, err := unix.Poll(pollFds, 1000)
 			if err != nil && err != unix.EINTR {
 				slog.Warn("platform_profile poll failed", "err", err)
 				return
 			}
-			if n <= 0 {
+			if readyCount <= 0 {
 				continue
 			}
-			for i := range fds {
-				fds[i].Revents = 0
+			for i := range pollFds {
+				pollFds[i].Revents = 0
 			}
 			rearm()
 			select {
-			case ch <- struct{}{}:
+			case events <- struct{}{}:
 			default:
 			}
 		}
 	}()
-	return ch
+	return events
 }
 
-func (p *sysfsProfiles) Supported() []string      { return p.supported }
-func (p *sysfsProfiles) FromFirmware() bool       { return p.fromFirmware }
-func (p *sysfsProfiles) Current() (string, error) { return readStr(p.path) }
-func (p *sysfsProfiles) Set(profile string) error { return writeStr(p.path, profile) }
+func (sp *sysfsProfiles) Supported() []string      { return sp.supported }
+func (sp *sysfsProfiles) FromFirmware() bool       { return sp.isFromFirmware }
+func (sp *sysfsProfiles) Current() (string, error) { return readStr(sp.path) }
+func (sp *sysfsProfiles) Set(profile string) error { return writeStr(sp.path, profile) }
 
 // ---- fans and temperatures (hwmon "acer") ----------------------------------
 
 type acerHwmon struct {
-	dir string
-	ids []string // in channel order: cpu=1, gpu=2
-	pwm bool
+	dir    string
+	ids    []string // in channel order: cpu=1, gpu=2
+	hasPWM bool
 }
 
 var fanChannel = map[string]int{"cpu": 1, "gpu": 2}
@@ -241,116 +241,116 @@ func probeFans() *acerHwmon {
 	if dir == "" {
 		return nil
 	}
-	f := &acerHwmon{dir: dir}
+	hwmon := &acerHwmon{dir: dir}
 	for _, id := range []string{"cpu", "gpu"} {
 		if exists(filepath.Join(dir, fmt.Sprintf("fan%d_input", fanChannel[id]))) {
-			f.ids = append(f.ids, id)
+			hwmon.ids = append(hwmon.ids, id)
 		}
 	}
-	f.pwm = exists(filepath.Join(dir, "pwm1_enable"))
-	return f
+	hwmon.hasPWM = exists(filepath.Join(dir, "pwm1_enable"))
+	return hwmon
 }
 
-func (f *acerHwmon) IDs() []string      { return f.ids }
-func (f *acerHwmon) Controllable() bool { return f.pwm }
-func (f *acerHwmon) Range(string) Range { return Range{0, 100} }
+func (ah *acerHwmon) IDs() []string      { return ah.ids }
+func (ah *acerHwmon) Controllable() bool { return ah.hasPWM }
+func (ah *acerHwmon) Range(string) Range { return Range{0, 100} }
 
-func (f *acerHwmon) RPM() (map[string]uint32, error) {
+func (ah *acerHwmon) RPM() (map[string]uint32, error) {
 	out := map[string]uint32{}
-	for _, id := range f.ids {
-		if rpm, err := readUint(filepath.Join(f.dir, fmt.Sprintf("fan%d_input", fanChannel[id]))); err == nil {
+	for _, id := range ah.ids {
+		if rpm, err := readUint(filepath.Join(ah.dir, fmt.Sprintf("fan%d_input", fanChannel[id]))); err == nil {
 			out[id] = uint32(rpm)
 		}
 	}
 	return out, nil
 }
 
-func (f *acerHwmon) State() (map[string]FanState, error) {
+func (ah *acerHwmon) State() (map[string]FanState, error) {
 	out := map[string]FanState{}
-	for _, id := range f.ids {
-		ch := fanChannel[id]
-		st := FanState{Mode: "auto"}
-		if rpm, err := readUint(filepath.Join(f.dir, fmt.Sprintf("fan%d_input", ch))); err == nil {
-			st.RPM = uint32(rpm)
+	for _, id := range ah.ids {
+		channel := fanChannel[id]
+		state := FanState{Mode: "auto"}
+		if rpm, err := readUint(filepath.Join(ah.dir, fmt.Sprintf("fan%d_input", channel))); err == nil {
+			state.RPM = uint32(rpm)
 		}
-		if f.pwm {
-			switch en, _ := readInt(filepath.Join(f.dir, fmt.Sprintf("pwm%d_enable", ch))); en {
+		if ah.hasPWM {
+			switch enable, _ := readInt(filepath.Join(ah.dir, fmt.Sprintf("pwm%d_enable", channel))); enable {
 			case 0:
-				st.Mode = "max"
+				state.Mode = "max"
 			case 1:
-				st.Mode = "manual"
+				state.Mode = "manual"
 			default:
-				st.Mode = "auto"
+				state.Mode = "auto"
 			}
-			if pwm, err := readUint(filepath.Join(f.dir, fmt.Sprintf("pwm%d", ch))); err == nil {
-				st.Speed = uint32((pwm*100 + 127) / 255)
+			if pwm, err := readUint(filepath.Join(ah.dir, fmt.Sprintf("pwm%d", channel))); err == nil {
+				state.Speed = uint32((pwm*100 + 127) / 255)
 			}
 		}
-		out[id] = st
+		out[id] = state
 	}
 	return out, nil
 }
 
-func (f *acerHwmon) targets(id string) ([]string, error) {
+func (ah *acerHwmon) targets(id string) ([]string, error) {
 	if id == "all" {
-		return f.ids, nil
+		return ah.ids, nil
 	}
-	for _, x := range f.ids {
-		if x == id {
+	for _, fanID := range ah.ids {
+		if fanID == id {
 			return []string{id}, nil
 		}
 	}
 	return nil, fmt.Errorf("unknown fan %q", id)
 }
 
-func (f *acerHwmon) SetMode(id, mode string) error {
-	if !f.pwm {
+func (ah *acerHwmon) SetMode(id, mode string) error {
+	if !ah.hasPWM {
 		return ErrAbsent
 	}
 	enable := map[string]string{"max": "0", "manual": "1", "auto": "2"}[mode]
 	if enable == "" {
 		return fmt.Errorf("unknown fan mode %q", mode)
 	}
-	ids, err := f.targets(id)
+	ids, err := ah.targets(id)
 	if err != nil {
 		return err
 	}
-	for _, x := range ids {
-		if err := writeStr(filepath.Join(f.dir, fmt.Sprintf("pwm%d_enable", fanChannel[x])), enable); err != nil {
+	for _, fanID := range ids {
+		if err := writeStr(filepath.Join(ah.dir, fmt.Sprintf("pwm%d_enable", fanChannel[fanID])), enable); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (f *acerHwmon) SetSpeed(id string, percent uint32) error {
-	if !f.pwm {
+func (ah *acerHwmon) SetSpeed(id string, percent uint32) error {
+	if !ah.hasPWM {
 		return ErrAbsent
 	}
-	ids, err := f.targets(id)
+	ids, err := ah.targets(id)
 	if err != nil {
 		return err
 	}
-	pwm := strconv.FormatUint(uint64((percent*255+50)/100), 10)
-	for _, x := range ids {
-		ch := fanChannel[x]
-		if en, _ := readInt(filepath.Join(f.dir, fmt.Sprintf("pwm%d_enable", ch))); en != 1 {
-			if err := writeStr(filepath.Join(f.dir, fmt.Sprintf("pwm%d_enable", ch)), "1"); err != nil {
+	pwmValue := strconv.FormatUint(uint64((percent*255+50)/100), 10)
+	for _, fanID := range ids {
+		channel := fanChannel[fanID]
+		if enable, _ := readInt(filepath.Join(ah.dir, fmt.Sprintf("pwm%d_enable", channel))); enable != 1 {
+			if err := writeStr(filepath.Join(ah.dir, fmt.Sprintf("pwm%d_enable", channel)), "1"); err != nil {
 				return err
 			}
 		}
-		if err := writeStr(filepath.Join(f.dir, fmt.Sprintf("pwm%d", ch)), pwm); err != nil {
+		if err := writeStr(filepath.Join(ah.dir, fmt.Sprintf("pwm%d", channel)), pwmValue); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (f *acerHwmon) Temps() (map[string]float64, error) {
+func (ah *acerHwmon) Temps() (map[string]float64, error) {
 	out := map[string]float64{}
-	for id, ch := range tempChannel {
-		if v, err := readInt(filepath.Join(f.dir, fmt.Sprintf("temp%d_input", ch))); err == nil {
-			out[id] = float64(v) / 1000
+	for id, channel := range tempChannel {
+		if milliCelsius, err := readInt(filepath.Join(ah.dir, fmt.Sprintf("temp%d_input", channel))); err == nil {
+			out[id] = float64(milliCelsius) / 1000
 		}
 	}
 	return out, nil
@@ -372,12 +372,12 @@ func probeCPUThermal() *cpuThermal {
 	return nil
 }
 
-func (c *cpuThermal) Temps() (map[string]float64, error) {
-	v, err := readInt(c.input)
+func (ct *cpuThermal) Temps() (map[string]float64, error) {
+	milliCelsius, err := readInt(ct.input)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]float64{"cpu": float64(v) / 1000}, nil
+	return map[string]float64{"cpu": float64(milliCelsius) / 1000}, nil
 }
 
 // ---- acer-wmi-extras: keyboard timeout, USB charging -----------------------
@@ -386,88 +386,88 @@ type extrasKeyboard struct{}
 
 func (extrasKeyboard) Timeouts() []uint32 { return []uint32{0, 30} }
 func (extrasKeyboard) Timeout() (uint32, error) {
-	v, err := readUint(filepath.Join(extrasDir, "kbd_backlight_timeout"))
-	return uint32(v), err
+	timeout, err := readUint(filepath.Join(extrasDir, "kbd_backlight_timeout"))
+	return uint32(timeout), err
 }
-func (extrasKeyboard) SetTimeout(s uint32) error {
-	return writeStr(filepath.Join(extrasDir, "kbd_backlight_timeout"), strconv.FormatUint(uint64(s), 10))
+func (extrasKeyboard) SetTimeout(seconds uint32) error {
+	return writeStr(filepath.Join(extrasDir, "kbd_backlight_timeout"), strconv.FormatUint(uint64(seconds), 10))
 }
 func (extrasKeyboard) On() (bool, error) {
-	v, err := readInt(filepath.Join(extrasDir, "kbd_backlight_state"))
-	return v != 0, err
+	state, err := readInt(filepath.Join(extrasDir, "kbd_backlight_state"))
+	return state != 0, err
 }
 
 type extrasUSB struct{}
 
 func (extrasUSB) Values() []uint32 { return []uint32{0, 10, 20, 30} }
 func (extrasUSB) Get() (uint32, error) {
-	v, err := readUint(filepath.Join(extrasDir, "usb_charging"))
-	return uint32(v), err
+	percent, err := readUint(filepath.Join(extrasDir, "usb_charging"))
+	return uint32(percent), err
 }
-func (extrasUSB) Set(p uint32) error {
-	return writeStr(filepath.Join(extrasDir, "usb_charging"), strconv.FormatUint(uint64(p), 10))
+func (extrasUSB) Set(percent uint32) error {
+	return writeStr(filepath.Join(extrasDir, "usb_charging"), strconv.FormatUint(uint64(percent), 10))
 }
 
 // ---- acer-wmi-battery: charge limit, calibration ---------------------------
 
 type wmiBattery struct {
-	limit, calib bool
-	upower       *upowerLimit // nil: no power_supply extension, write health_mode
+	hasLimit, hasCalibration bool
+	upower                   *upowerLimit // nil: no power_supply extension, write health_mode
 }
 
 func probeBatteryControl() *wmiBattery {
-	if !exists(batteryDrvDir) {
+	if !exists(batteryDriverDir) {
 		return nil
 	}
-	b := &wmiBattery{}
+	battery := &wmiBattery{}
 	// The driver reports -1 when the firmware lacks the function.
-	if v, err := readInt(filepath.Join(batteryDrvDir, "health_mode")); err == nil && v >= 0 {
-		b.limit = true
+	if healthMode, err := readInt(filepath.Join(batteryDriverDir, "health_mode")); err == nil && healthMode >= 0 {
+		battery.hasLimit = true
 	}
-	if v, err := readInt(filepath.Join(batteryDrvDir, "calibration_mode")); err == nil && v >= 0 {
-		b.calib = true
+	if calibrationMode, err := readInt(filepath.Join(batteryDriverDir, "calibration_mode")); err == nil && calibrationMode >= 0 {
+		battery.hasCalibration = true
 	}
-	if !b.limit && !b.calib {
+	if !battery.hasLimit && !battery.hasCalibration {
 		return nil
 	}
-	if b.limit {
-		if b.upower = probeUPowerLimit(); b.upower != nil {
-			slog.Info("charge limit through UPower", "battery", b.upower.native)
+	if battery.hasLimit {
+		if battery.upower = probeUPowerLimit(); battery.upower != nil {
+			slog.Info("charge limit through UPower", "battery", battery.upower.native)
 		}
 	}
-	return b
+	return battery
 }
 
-func (b *wmiBattery) HasChargeLimit() bool { return b.limit }
-func (b *wmiBattery) HasCalibration() bool { return b.calib }
-func (b *wmiBattery) ChargeLimit() (bool, error) {
-	v, err := readInt(filepath.Join(batteryDrvDir, "health_mode"))
-	return v > 0, err
+func (wb *wmiBattery) HasChargeLimit() bool { return wb.hasLimit }
+func (wb *wmiBattery) HasCalibration() bool { return wb.hasCalibration }
+func (wb *wmiBattery) ChargeLimit() (bool, error) {
+	healthMode, err := readInt(filepath.Join(batteryDriverDir, "health_mode"))
+	return healthMode > 0, err
 }
-func (b *wmiBattery) SetChargeLimit(on bool) error {
-	if b.upower != nil {
+func (wb *wmiBattery) SetChargeLimit(isOn bool) error {
+	if wb.upower != nil {
 		if DryRun {
-			slog.Info("dry-run: skip UPower EnableChargeThreshold", "on", on)
+			slog.Info("dry-run: skip UPower EnableChargeThreshold", "on", isOn)
 			return nil
 		}
-		err := b.upower.set(on)
+		err := wb.upower.set(isOn)
 		if err == nil {
 			return nil
 		}
 		slog.Warn("UPower charge threshold failed, writing health_mode", "err", err)
 	}
-	return writeStr(filepath.Join(batteryDrvDir, "health_mode"), boolStr(on))
+	return writeStr(filepath.Join(batteryDriverDir, "health_mode"), formatBool(isOn))
 }
-func (b *wmiBattery) Calibrating() (bool, error) {
-	v, err := readInt(filepath.Join(batteryDrvDir, "calibration_mode"))
-	return v > 0, err
+func (wb *wmiBattery) Calibrating() (bool, error) {
+	calibrationMode, err := readInt(filepath.Join(batteryDriverDir, "calibration_mode"))
+	return calibrationMode > 0, err
 }
-func (b *wmiBattery) SetCalibrating(on bool) error {
-	return writeStr(filepath.Join(batteryDrvDir, "calibration_mode"), boolStr(on))
+func (wb *wmiBattery) SetCalibrating(isOn bool) error {
+	return writeStr(filepath.Join(batteryDriverDir, "calibration_mode"), formatBool(isOn))
 }
 
-func boolStr(b bool) string {
-	if b {
+func formatBool(isOn bool) string {
+	if isOn {
 		return "1"
 	}
 	return "0"
@@ -475,133 +475,133 @@ func boolStr(b bool) string {
 
 // ---- power_supply + hwmon "acer_battery" -----------------------------------
 
-type psBattery struct {
-	ac, bat, hwmon string
+type powerSupplyBattery struct {
+	acPath, batteryPath, hwmonDir string
 
-	mu       sync.Mutex
-	temp     float64   // acer_battery temp1: a WMI call (~5 ms), and it moves slowly
-	tempRead time.Time // so it is read at most every batteryTempEvery
+	mu         sync.Mutex
+	temp       float64   // acer_battery temp1: a WMI call (~5 ms), and it moves slowly
+	tempReadAt time.Time // so it is read at most every batteryTempEvery
 }
 
 const batteryTempEvery = 30 * time.Second
 
-func probeBatteryInfo() *psBattery {
-	return &psBattery{
-		ac:    powerSupplyByType("Mains"),
-		bat:   powerSupplyByType("Battery"),
-		hwmon: hwmonByName("acer_battery"),
+func probeBatteryInfo() *powerSupplyBattery {
+	return &powerSupplyBattery{
+		acPath:      powerSupplyByType("Mains"),
+		batteryPath: powerSupplyByType("Battery"),
+		hwmonDir:    hwmonByName("acer_battery"),
 	}
 }
 
-func (p *psBattery) HasSensors() bool { return p.hwmon != "" }
+func (pb *powerSupplyBattery) HasSensors() bool { return pb.hwmonDir != "" }
 
-func (p *psBattery) Power() (Power, error) {
-	pw := Power{Source: "ac", Percent: 100}
-	if p.ac != "" {
-		if on, err := readInt(filepath.Join(p.ac, "online")); err == nil && on == 0 {
-			pw.Source = "battery"
+func (pb *powerSupplyBattery) Power() (Power, error) {
+	power := Power{Source: "ac", Percent: 100}
+	if pb.acPath != "" {
+		if online, err := readInt(filepath.Join(pb.acPath, "online")); err == nil && online == 0 {
+			power.Source = "battery"
 		}
 	}
-	if p.bat != "" {
-		if c, err := readUint(filepath.Join(p.bat, "capacity")); err == nil {
-			pw.Percent = uint32(c)
+	if pb.batteryPath != "" {
+		if capacity, err := readUint(filepath.Join(pb.batteryPath, "capacity")); err == nil {
+			power.Percent = uint32(capacity)
 		}
 	}
-	return pw, nil
+	return power, nil
 }
 
 // batteryTemp returns the acer_battery temperature, re-read at most every
 // batteryTempEvery; NoTemp without the sensor.
-func (p *psBattery) batteryTemp() float64 {
-	if p.hwmon == "" {
+func (pb *powerSupplyBattery) batteryTemp() float64 {
+	if pb.hwmonDir == "" {
 		return NoTemp
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.tempRead.IsZero() || time.Since(p.tempRead) >= batteryTempEvery {
-		if v, err := readInt(filepath.Join(p.hwmon, "temp1_input")); err == nil {
-			p.temp, p.tempRead = float64(v)/1000, time.Now()
-		} else if p.tempRead.IsZero() {
+	pb.mu.Lock()
+	defer pb.mu.Unlock()
+	if pb.tempReadAt.IsZero() || time.Since(pb.tempReadAt) >= batteryTempEvery {
+		if milliCelsius, err := readInt(filepath.Join(pb.hwmonDir, "temp1_input")); err == nil {
+			pb.temp, pb.tempReadAt = float64(milliCelsius)/1000, time.Now()
+		} else if pb.tempReadAt.IsZero() {
 			return NoTemp
 		}
 	}
-	return p.temp
+	return pb.temp
 }
 
-func (p *psBattery) Health() (Health, error) {
-	h := Health{Temp: NoTemp}
-	if p.bat == "" {
-		return h, ErrAbsent
+func (pb *powerSupplyBattery) Health() (Health, error) {
+	health := Health{Temp: NoTemp}
+	if pb.batteryPath == "" {
+		return health, ErrAbsent
 	}
-	if v, err := readUint(filepath.Join(p.bat, "cycle_count")); err == nil {
-		h.Cycles = uint32(v)
+	if value, err := readUint(filepath.Join(pb.batteryPath, "cycle_count")); err == nil {
+		health.Cycles = uint32(value)
 	}
-	h.Full, _ = readUint(filepath.Join(p.bat, "energy_full"))
-	h.Design, _ = readUint(filepath.Join(p.bat, "energy_full_design"))
-	if h.Full == 0 {
+	health.Full, _ = readUint(filepath.Join(pb.batteryPath, "energy_full"))
+	health.Design, _ = readUint(filepath.Join(pb.batteryPath, "energy_full_design"))
+	if health.Full == 0 {
 		// charge_* devices (the ANV15-52) report µAh: convert at the
 		// nominal voltage, as UPower does (3 733 000 µAh × 15.4 V = 57.5 Wh).
-		full, _ := readUint(filepath.Join(p.bat, "charge_full"))
-		design, _ := readUint(filepath.Join(p.bat, "charge_full_design"))
-		uv, _ := readUint(filepath.Join(p.bat, "voltage_min_design"))
-		h.Full, h.Design = full*uv/1e6, design*uv/1e6
+		full, _ := readUint(filepath.Join(pb.batteryPath, "charge_full"))
+		design, _ := readUint(filepath.Join(pb.batteryPath, "charge_full_design"))
+		nominalMicrovolts, _ := readUint(filepath.Join(pb.batteryPath, "voltage_min_design"))
+		health.Full, health.Design = full*nominalMicrovolts/1e6, design*nominalMicrovolts/1e6
 	}
-	h.Status, _ = readStr(filepath.Join(p.bat, "status"))
+	health.Status, _ = readStr(filepath.Join(pb.batteryPath, "status"))
 	// Voltage and current: power_supply is a cached ACPI read; the
 	// acer_battery hwmon (SBS over WMI) only when power_supply lacks them.
 	// power_supply gives the magnitude; the sign follows the status, as in
 	// the signed SBS current (negative while discharging).
-	if v, err := readInt(filepath.Join(p.bat, "voltage_now")); err == nil {
-		h.Voltage = uint32(v / 1000)
-	} else if p.hwmon != "" {
-		if v, err := readInt(filepath.Join(p.hwmon, "in0_input")); err == nil {
-			h.Voltage = uint32(v)
+	if value, err := readInt(filepath.Join(pb.batteryPath, "voltage_now")); err == nil {
+		health.Voltage = uint32(value / 1000)
+	} else if pb.hwmonDir != "" {
+		if value, err := readInt(filepath.Join(pb.hwmonDir, "in0_input")); err == nil {
+			health.Voltage = uint32(value)
 		}
 	}
-	if v, err := readInt(filepath.Join(p.bat, "current_now")); err == nil {
-		h.Current = int32(v / 1000)
-		if h.Status == "Discharging" && h.Current > 0 {
-			h.Current = -h.Current
+	if value, err := readInt(filepath.Join(pb.batteryPath, "current_now")); err == nil {
+		health.Current = int32(value / 1000)
+		if health.Status == "Discharging" && health.Current > 0 {
+			health.Current = -health.Current
 		}
-	} else if p.hwmon != "" {
-		if v, err := readInt(filepath.Join(p.hwmon, "curr1_input")); err == nil {
-			h.Current = int32(v)
+	} else if pb.hwmonDir != "" {
+		if value, err := readInt(filepath.Join(pb.hwmonDir, "curr1_input")); err == nil {
+			health.Current = int32(value)
 		}
 	}
-	h.Temp = p.batteryTemp()
-	return h, nil
+	health.Temp = pb.batteryTemp()
+	return health, nil
 }
 
 // ---- GPU via nvidia-smi (NVML comes later) ---------------------------------
 
-type smiGPU struct{ bin string }
+type smiGPU struct{ binaryPath string }
 
 func probeGPU() *smiGPU {
-	bin, err := exec.LookPath("nvidia-smi")
+	binaryPath, err := exec.LookPath("nvidia-smi")
 	if err != nil {
 		return nil
 	}
-	g := &smiGPU{bin: bin}
-	if _, err := g.Sample(); err != nil {
+	gpu := &smiGPU{binaryPath: binaryPath}
+	if _, err := gpu.Sample(); err != nil {
 		slog.Warn("nvidia-smi present but not usable", "err", err)
 		return nil
 	}
-	return g
+	return gpu
 }
 
-func (g *smiGPU) Sample() (GPUSample, error) {
-	out, err := exec.Command(g.bin, "--query-gpu=temperature.gpu,utilization.gpu,clocks.gr,clocks.mem,power.draw",
+func (sg *smiGPU) Sample() (GPUSample, error) {
+	out, err := exec.Command(sg.binaryPath, "--query-gpu=temperature.gpu,utilization.gpu,clocks.gr,clocks.mem,power.draw",
 		"--format=csv,noheader,nounits").Output()
 	if err != nil {
 		return GPUSample{}, err
 	}
-	f := strings.Split(strings.TrimSpace(string(out)), ",")
-	if len(f) < 5 {
+	fields := strings.Split(strings.TrimSpace(string(out)), ",")
+	if len(fields) < 5 {
 		return GPUSample{}, fmt.Errorf("unexpected nvidia-smi output %q", out)
 	}
-	num := func(s string) float64 { v, _ := strconv.ParseFloat(strings.TrimSpace(s), 64); return v }
-	return GPUSample{Temp: num(f[0]), Usage: uint32(num(f[1])), Clock: uint32(num(f[2])),
-		MemClock: uint32(num(f[3])), Power: num(f[4])}, nil
+	parse := func(text string) float64 { value, _ := strconv.ParseFloat(strings.TrimSpace(text), 64); return value }
+	return GPUSample{Temp: parse(fields[0]), Usage: uint32(parse(fields[1])), Clock: uint32(parse(fields[2])),
+		MemClock: uint32(parse(fields[3])), Power: parse(fields[4])}, nil
 }
 
 // ---- Sense key -------------------------------------------------------------
@@ -609,6 +609,6 @@ func (g *smiGPU) Sample() (GPUSample, error) {
 // probeSenseKey checks that the internal keyboard has the NitroSense /
 // PredatorSense button mapped (see sensekey.go).
 func probeSenseKey() bool {
-	dev := senseKeyDevice()
-	return dev != "" && senseKeyMapped(dev)
+	devicePath := senseKeyDevice()
+	return devicePath != "" && senseKeyMapped(devicePath)
 }
