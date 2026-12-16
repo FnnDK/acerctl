@@ -9,6 +9,8 @@ Chrome (DevTools Protocol), then stops everything it started:
   python3 -I tools/gui-screenshots.py predator          # simulated PH16-72 (keyboard, light bar, logo)
   python3 -I tools/gui-screenshots.py acer              # simulated Aspire AG15-71P (battery control only)
   python3 -I tools/gui-screenshots.py acer --dry-run    # this machine, read-only
+  python3 -I tools/gui-screenshots.py predator --root daemon/internal/hw/testdata/models/PH16-71/root
+                                                        # a fixture tree, read-only
 
 Screenshots are always in English (a temporary XDG_CONFIG_HOME with
 "lang": "en"; the user's settings are not touched), 1216x796 with the window's
@@ -83,6 +85,11 @@ EXTRA_SHOTS = {
         ('-color', "(() => { const main = document.querySelector('main'); main.scrollTop = main.scrollHeight;"
                    " return !!main.querySelector('.color-picker') })()",
                    "[...document.querySelectorAll('main .color-picker')].pop().click()"),
+        # lighting that acerd keeps read-only: the toast of a change tried anyway
+        ('-locked', "(() => { const main = document.querySelector('main'), note = main.querySelector('[data-locked]');"
+                    " if (!note || note.classList.contains('hidden')) return false; main.scrollTop = 0;"
+                    " const select = main.querySelector('[data-effect]'); select.value = select.options[1].value;"
+                    " select.dispatchEvent(new Event('change')); return true })()", None),
     ],
     'scenarios': [
         # the app picker, from the first scenario's editor: the apps installed where the tool runs
@@ -205,6 +212,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('flavor', choices=sorted(SIMULATED_MACHINES))
     parser.add_argument('--dry-run', action='store_true', help="use this machine's hardware read-only instead of a simulated model")
+    parser.add_argument('--root', help='use this fixture tree read-only instead of a simulated model '
+                                       '(daemon/internal/hw/testdata/models/<model>/root)')
     parser.add_argument('--out', help='output directory (default: docs/screenshots/<flavor>)')
     parser.add_argument('--monitor-wait', type=int, default=95, help='seconds of Monitor history before capturing (default 95)')
     options = parser.parse_args()
@@ -229,13 +238,17 @@ def main():
 
     daemon_arguments = [acerd_path, '--session', '--no-polkit', '--state', os.path.join(temp_dir, 'state.json')]
     simulated_model, staging_commands = SIMULATED_MACHINES[options.flavor]
-    daemon_arguments += ['--dry-run'] if options.dry_run else ['--simulate', simulated_model]
+    is_staged = not options.dry_run and not options.root
+    if options.root:
+        daemon_arguments += ['--root', os.path.abspath(options.root), '--dry-run']
+    else:
+        daemon_arguments += ['--dry-run'] if options.dry_run else ['--simulate', simulated_model]
     daemon_log = open(os.path.join(temp_dir, 'acerd.log'), 'w')
     daemon_process = subprocess.Popen(daemon_arguments, stdout=daemon_log, stderr=daemon_log)
     wails_process = None
     try:
         wait_for(lambda: has_session_bus_name('io.github.fnndk.Acerd1'), 20, 'acerd')
-        if not options.dry_run:
+        if is_staged:
             for stage_arguments in staging_commands:
                 subprocess.run([acerctl_path, '--session'] + stage_arguments, check=True, stdout=subprocess.DEVNULL)
         subprocess.run([acerctl_path, '--session', 'status'], check=True)

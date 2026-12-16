@@ -203,8 +203,12 @@ func runStatusCommand(args []string) error {
 	}
 	if lightingCapabilities, ok := capabilities["lighting"].(map[string]interface{}); ok {
 		states := plainMap(light["Devices"])
+		readOnly := ""
+		if capabilities["lighting_locked"] == true {
+			readOnly = " (read-only)"
+		}
 		for _, id := range sortedKeys(lightingCapabilities) {
-			printRow(lightLabel(id), lightLine(states[id]))
+			printRow(lightLabel(id), lightLine(states[id])+readOnly)
 		}
 	}
 	printRow("Battery", batteryLine(capabilities, battery))
@@ -706,7 +710,8 @@ func runLightCommand(args []string) error {
 		if err != nil {
 			return err
 		}
-		lightingCapabilities, ok := plainMap(capabilitiesProperty)["lighting"].(map[string]interface{})
+		capabilities := plainMap(capabilitiesProperty)
+		lightingCapabilities, ok := capabilities["lighting"].(map[string]interface{})
 		if !ok {
 			fmt.Println("no RGB lighting: the firmware exposes none on this machine")
 			return nil
@@ -716,6 +721,11 @@ func runLightCommand(args []string) error {
 			deviceCapabilities, _ := lightingCapabilities[id].(map[string]interface{})
 			printRow(id, lightLine(states[id]))
 			fmt.Printf("%-10s effects %s\n", "", compact(deviceCapabilities["effects"]))
+		}
+		if capabilities["lighting_locked"] == true {
+			fmt.Println("\nRead-only: changes stay off until a lighting test confirms them on this laptop.")
+			fmt.Println("To turn them on, run tools/lighting-test.sh and send its report in a GitHub issue:")
+			fmt.Println(lightingTestURL)
 		}
 		return nil
 	}
@@ -764,6 +774,9 @@ func runLightCommand(args []string) error {
 	}
 	return daemonClient.Call(client.IfLighting, "SetLight", nil, id, fields)
 }
+
+// lightingTestURL explains the lighting test that turns lighting changes on.
+const lightingTestURL = "https://github.com/FnnDK/acerctl/blob/main/docs/hardware-reports.md#lighting-test"
 
 func lightLabel(id string) string {
 	switch id {

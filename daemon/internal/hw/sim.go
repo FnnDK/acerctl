@@ -360,6 +360,7 @@ type simLights struct {
 }
 
 func (l simLights) Devices() []LightDevice { return l.devices }
+func (l simLights) IsLocked() bool         { return false }
 
 func (l simLights) device(id string) (LightDevice, error) {
 	for _, device := range l.devices {

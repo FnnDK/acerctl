@@ -20,7 +20,13 @@ type lightBackend interface {
 }
 
 // realLights is the Lighting of the machine: one backend per device.
-type realLights struct{ backends []lightBackend }
+// While locked (lighting_set off) the devices are only read.
+type realLights struct {
+	backends []lightBackend
+	isLocked bool
+}
+
+func (l realLights) IsLocked() bool { return l.isLocked }
 
 func (l realLights) Devices() []LightDevice {
 	devices := make([]LightDevice, len(l.backends))
@@ -55,6 +61,9 @@ func (l realLights) apply(id string, state LightState, isRestore bool) error {
 	if err != nil {
 		return err
 	}
+	if l.isLocked {
+		return ErrLightingLocked
+	}
 	if state, err = backend.device().Normalize(state); err != nil {
 		return err
 	}
@@ -64,7 +73,7 @@ func (l realLights) apply(id string, state LightState, isRestore bool) error {
 // probeLighting finds the lighting devices: the firmware's (acer-wmi-extras)
 // and the USB keyboard. A USB keyboard means the keyboard target of the
 // firmware is a store with no LEDs behind it (the PH16-71, §11), so it is
-// left out. Nil without devices, or while lighting_set is off.
+// left out. Nil without devices; locked while lighting_set is off.
 func probeLighting() Lighting {
 	backends := ecLightBackends()
 	if node := findUSBKeyboard(); node != "" {
@@ -79,16 +88,17 @@ func probeLighting() Lighting {
 	if len(backends) == 0 {
 		return nil
 	}
-	lights := realLights{backends}
+	setting, _ := readStr(lightingSetParam)
+	lights := realLights{backends: backends, isLocked: setting != "Y"}
 	var ids []string
 	for _, device := range lights.Devices() {
 		ids = append(ids, device.ID)
 	}
-	if setting, _ := readStr(lightingSetParam); setting != "Y" {
-		slog.Warn("lighting found, but off until a reversible test on this machine validates its Set calls "+
+	if lights.isLocked {
+		slog.Warn("lighting found, read-only until a reversible test on this machine validates its Set calls "+
 			"(acer_wmi_extras lighting_set=1, docs/firmware-wmi.md §11)", "devices", ids)
-		return nil
+	} else {
+		slog.Info("lighting", "devices", ids)
 	}
-	slog.Info("lighting", "devices", ids)
 	return lights
 }

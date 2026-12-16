@@ -42,28 +42,29 @@ func deviceIDs(lights Lighting) []string {
 
 func TestProbeLightingDevices(t *testing.T) {
 	cases := []struct {
-		name  string
-		files map[string]string
-		want  []string // nil: no Lighting
+		name     string
+		files    map[string]string
+		want     []string // nil: no Lighting
+		isLocked bool
 	}{
-		{"nothing found", map[string]string{testParam: "Y\n"}, nil},
-		{"found, Set calls off", map[string]string{testParam: "N\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n"}, nil},
-		{"found, module without the parameter", map[string]string{testExtras + "kbd_rgb": "0 0 80 0 ffffff\n"}, nil},
+		{"nothing found", map[string]string{testParam: "Y\n"}, nil, false},
+		{"found, Set calls off", map[string]string{testParam: "N\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n"}, []string{"keyboard"}, true},
+		{"found, module without the parameter", map[string]string{testExtras + "kbd_rgb": "0 0 80 0 ffffff\n"}, []string{"keyboard"}, true},
 		{"4-zone keyboard and light bar", map[string]string{testParam: "Y\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n",
 			testExtras + "kbd_rgb_zones": "ff0000 00ff00 0000ff ffffff\n", testExtras + "lightbar_rgb": "1 3 100 1 00a2ff\n"},
-			[]string{"keyboard", "lightbar"}},
+			[]string{"keyboard", "lightbar"}, false},
 		{"the logo takes the light bar target", map[string]string{testParam: "Y\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n",
 			testExtras + "lightbar_rgb": "1 0 0 0 000000\n", testExtras + "logo_rgb": "100 00a2ff\n"},
-			[]string{"keyboard", "logo"}},
+			[]string{"keyboard", "logo"}, false},
 		{"a USB keyboard replaces the firmware's keyboard target", map[string]string{testParam: "Y\n",
 			testExtras + "kbd_rgb": "0 0 0 0 000000\n", testExtras + "kbd_rgb_zones": "000000 000000 000000 000000\n",
 			testExtras + "lightbar_rgb":          "1 3 100 1 00a2ff\n",
 			testHidraw + "hidraw0/device/uevent": usbKeyboardU, testHidraw + "hidraw0/device/report_descriptor": "\x05\x01\x09\x06",
 			testHidraw + "hidraw1/device/uevent": usbKeyboardU, testHidraw + "hidraw1/device/report_descriptor": "\x06\x02\xff\x09"},
-			[]string{"keyboard", "lightbar"}},
+			[]string{"keyboard", "lightbar"}, false},
 		{"another USB device on the same vendor page", map[string]string{testParam: "Y\n",
 			testHidraw + "hidraw0/device/uevent": "HID_ID=0003:000004F2:00000118\n", testHidraw + "hidraw0/device/report_descriptor": "\x06\x02\xff"},
-			nil},
+			nil, false},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -80,6 +81,9 @@ func TestProbeLightingDevices(t *testing.T) {
 			}
 			if got := deviceIDs(lights); !reflect.DeepEqual(got, testCase.want) {
 				t.Errorf("got devices %v, want %v", got, testCase.want)
+			}
+			if lights.IsLocked() != testCase.isLocked {
+				t.Errorf("locked %v, want %v", lights.IsLocked(), testCase.isLocked)
 			}
 		})
 	}
@@ -121,7 +125,11 @@ func TestECKeyboard(t *testing.T) {
 	}
 
 	writes := recordECWrites(keyboard)
-	lights := realLights{[]lightBackend{keyboard}}
+	locked := realLights{backends: []lightBackend{keyboard}, isLocked: true}
+	if err := locked.Set("keyboard", want); err != ErrLightingLocked || len(*writes) > 0 {
+		t.Errorf("locked Set: %v and writes %q, want ErrLightingLocked and none", err, *writes)
+	}
+	lights := realLights{backends: []lightBackend{keyboard}}
 	steps := []struct {
 		state LightState
 		want  []string
@@ -194,7 +202,7 @@ func TestECLightBarWake(t *testing.T) {
 			lightingRoot(t, map[string]string{testExtras + "lightbar_rgb": testCase.readback})
 			lightBar := newECLightBar()
 			writes := recordECWrites(lightBar)
-			lights := realLights{[]lightBackend{lightBar}}
+			lights := realLights{backends: []lightBackend{lightBar}}
 			apply := lights.Set
 			if testCase.isRestore {
 				apply = lights.Restore
@@ -225,7 +233,7 @@ func TestECLogo(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, %v; want %+v", got, err, want)
 	}
-	lights := realLights{[]lightBackend{ecLogo{}}}
+	lights := realLights{backends: []lightBackend{ecLogo{}}}
 	if err := lights.Set("logo", LightState{Effect: "static", Brightness: 40, Colors: []string{"#ff00ff"}}); err != nil {
 		t.Fatal(err)
 	}

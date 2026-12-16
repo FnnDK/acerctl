@@ -324,6 +324,7 @@ textarea { resize: vertical; min-height: 70px; font-family: var(--mono); font-si
 .light-slider { flex: 0 1 320px; }
 /* each drawing over the settings of the devices it shows: the keyboard's in one card, the others in a card each */
 .light-group + .light-group { margin-top: 28px; }
+.light-locked { margin-bottom: 20px; }
 .light-art { margin: 4px 0 18px; }
 .light-card + .light-card { margin-top: 16px; }
 .light-section { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); }

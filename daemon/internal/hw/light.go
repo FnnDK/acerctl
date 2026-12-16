@@ -86,10 +86,20 @@ type Lighting interface {
 	// Restore is Set at boot and on resume: a NeedsWake device gets its
 	// breathing frame first.
 	Restore(id string, state LightState) error
+	// IsLocked says Set and Restore answer ErrLightingLocked: the devices
+	// can be read, but no Set format is validated on this machine yet.
+	IsLocked() bool
 }
 
 // ErrNoReadback is Lighting.Get on a device that cannot be read.
 var ErrNoReadback = errors.New("the device cannot be read back")
+
+// ErrLightingLocked is Set and Restore on a locked Lighting. Its text is
+// what the daemon answers clients, so it says why and what to do.
+var ErrLightingLocked = errors.New("lighting changes are off on this laptop until a lighting test confirms " +
+	"the formats, so that an untested command cannot hang the embedded controller or leave the lighting " +
+	"in an odd state; to turn them on, run tools/lighting-test.sh and send its report in a GitHub issue " +
+	"(docs/hardware-reports.md, \"Lighting test\")")
 
 var hexColor = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 

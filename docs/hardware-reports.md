@@ -57,7 +57,7 @@ We decode the firmware tables, compare them with the models already known and re
 
 ## Lighting test
 
-RGB lighting (4-zone keyboards, light bars, lid logos, the Predator PH16-71's USB keyboard) ships switched off: the formats come from public projects, and no laptop with RGB has been tested by acerctl yet. When a report shows lighting (the summary's `lighting:` or `USB RGB kbd:` lines), the reply in the issue asks for this test, with acerctl installed in a version that has the lighting backends:
+RGB lighting (4-zone keyboards, light bars, lid logos, the Predator PH16-71's USB keyboard) ships read-only: the formats come from public projects, and no laptop with RGB has been tested by acerctl yet. The app's Lighting page shows what it reads, with a notice that changes are off and a link here; `acerctl light` says the same. When a report shows lighting (the summary's `lighting:` or `USB RGB kbd:` lines), the reply in the issue asks for this test, with acerctl installed in a version that has the lighting backends:
 
 ```bash
 sudo sh tools/lighting-test.sh
