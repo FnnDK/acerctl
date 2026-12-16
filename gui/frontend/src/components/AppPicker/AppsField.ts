@@ -18,7 +18,8 @@ export interface AppsField {
   readNames(): string[]
 }
 
-export function createAppsField(initialNames: string[]): AppsField {
+/** onNamesChange gets the chosen names whenever the chips change. */
+export function createAppsField(initialNames: string[], onNamesChange?: (names: string[]) => void): AppsField {
   let names = [...new Set(initialNames.map(normalizeAppName).filter(Boolean))]
   let installed: apps.Entry[] = []
   const element = elementFrom(`<div class="field apps-field"><span>${t('scn.apps')} — <span class="faint">${t('scn.apps_hint')}</span></span>
@@ -48,6 +49,7 @@ export function createAppsField(initialNames: string[]): AppsField {
           ${appIconHtml(group.icon, fallbackIconFor(group.names[0]))}<span>${escapeHtml(group.label)}</span>
           <button type="button" data-remove="${index}" title="${escapeHtml(t('scn.app_remove'))}">${icon('x')}</button></span>`).join('')
       : `<span class="small faint">${t('scn.apps_none')}</span>`
+    onNamesChange?.(names)
     chips.querySelectorAll<HTMLElement>('[data-remove]').forEach(removeButton => {
       removeButton.onclick = () => {
         const group = groups[Number(removeButton.dataset.remove)]

@@ -1,5 +1,5 @@
 import { main } from '../../wailsjs/go/models'
-import { App, capabilities, elementFrom, escapeHtml, fanIds, find, profileLabel, profiles, runAction, showToast, state, type Dict, type State } from '../core'
+import { App, capabilities, elementFrom, escapeHtml, fanIds, find, profileLabel, profiles, runAction, setHidden, showToast, state, type Dict, type State } from '../core'
 import { appSourceHtml, createAppsField, loadInstalledApps } from '../components/AppPicker'
 import { askConfirmation, openDialog } from '../components/Dialog'
 import { mountDropdowns } from '../components/Dropdown'
@@ -56,22 +56,28 @@ function openEditor(scenario: Dict | null, title: string) {
       <label class="field"><span>${t('scn.mode_ac')}</span><select data-field="mode_ac">${optionsHtml(acProfiles(), scenario?.mode_ac, profileLabel)}</select></label>
       <label class="field"><span>${t('scn.mode_battery')}</span><select data-field="mode_battery">${optionsHtml(batteryProfiles(), scenario?.mode_battery, profileLabel)}</select></label>
     </div>
-    ${fanIds().length ? `<div class="field"><span>${t('scn.fans')}</span>${fanIds().map(id => `
-      <div class="fan-edit" data-fan="${id}"><span>${t('fan.' + id)}</span>
-        <select>${optionsHtml(fanModes, fans[id]?.mode, mode => t('fan.' + mode))}</select>
-        <input type="number" min="0" max="100" value="${fans[id]?.speed ?? 50}" title="%">
-      </div>`).join('')}</div>` : ''}
+    ${fanIds().length ? `<div class="grid g2">${fanIds().map(id => `
+      <label class="field" data-fan="${id}"><span>${t('fan.' + id)}</span>
+        <div class="fan-edit"><select>${optionsHtml(fanModes, fans[id]?.mode, mode => t('fan.' + mode))}</select>
+          <span class="input-append" data-speed><input type="number" min="0" max="100" value="${fans[id]?.speed ?? 50}"><span>%</span></span></div>
+      </label>`).join('')}</div>` : ''}
     ${timeouts.length ? `<label class="field"><span>${t('scn.kbd_timeout')}</span><select data-field="kbd">${optionsHtml(timeouts.map(String), scenario?.kbd_timeout_s != null ? String(scenario.kbd_timeout_s) : undefined, seconds => timeoutText(Number(seconds)))}</select></label>` : ''}
     <div data-apps></div>
+    ${state.scenarios?.AppSync ? '' : `<div class="note warn hidden" data-appsync-off>${icon('info')}<span>${t('scn.appsync_off')}</span><button class="btn sm" type="button" data-appsync-on>${t('scn.appsync_turn_on')}</button></div>`}
     <div class="foot"><button class="btn" data-cancel>${t('scn.cancel')}</button><button class="btn primary" data-save>${icon('save')}${t('scn.save')}</button></div>`,
   })
   mountDropdowns(dialog.panel)
-  const appsField = createAppsField(scenario?.apps ?? [])
+  // App Sync off: apps chosen here would never apply the scenario
+  const appsField = createAppsField(scenario?.apps ?? [], names => setHidden(dialog.panel, '[data-appsync-off]', !names.length))
   dialog.find('[data-apps]').replaceWith(appsField.element)
+  const appSyncOffNote = dialog.panel.querySelector<HTMLElement>('[data-appsync-off]')
+  if (appSyncOffNote) find(appSyncOffNote, '[data-appsync-on]').onclick = async () => {
+    if (await runAction(App.SetAppSync(true))) appSyncOffNote.remove()
+  }
   const fanRows = () => dialog.panel.querySelectorAll<HTMLElement>('[data-fan]')
   // the speed field only for a fan set to manual
   const showSpeedFields = () => fanRows().forEach(row => {
-    find(row, 'input').style.visibility = find<HTMLSelectElement>(row, 'select').value === 'manual' ? 'visible' : 'hidden'
+    setHidden(row, '[data-speed]', find<HTMLSelectElement>(row, 'select').value !== 'manual')
   })
   dialog.panel.addEventListener('change', showSpeedFields)
   showSpeedFields()
