@@ -235,9 +235,10 @@ The app uses its own dark theme, with an integrated title bar that follows GNOME
 |---|---|
 | ![Monitor](docs/screenshots/predator/monitor.png) | ![Fans](docs/screenshots/predator/fans.png) |
 | ![Battery](docs/screenshots/predator/battery.png) | ![Scenarios](docs/screenshots/predator/scenarios.png) |
-| ![Lighting](docs/screenshots/predator/lighting.png) | ![Settings](docs/screenshots/predator/settings.png) |
+| ![Settings](docs/screenshots/predator/settings.png) | ![Lighting, colour picker open](docs/screenshots/predator/lighting-color.png) |
+| ![Lighting: the keyboard](docs/screenshots/predator/lighting.png) | ![Lighting: the logo and the light bar](docs/screenshots/predator/lighting-2.png) |
 
-<sub>Daemon in simulated mode (`acerd --simulate PHN16-72`: a Predator with 5 modes, a 4-zone RGB keyboard and an RGB logo, modelled on public reports; no Predator has been tested yet).</sub>
+<sub>Daemon in simulated mode (`acerd --simulate PH16-72`: a Predator with 5 modes, an RGB keyboard, an RGB logo and a light bar, a mock built from public reports and product photos; no Predator has been tested yet).</sub>
 
 </details>
 
