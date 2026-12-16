@@ -18,6 +18,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"acerctl/daemon/client"
+	"acerctl/daemon/internal/update"
 )
 
 const usage = `usage: acerctl [--json] [--session] <command> [args]
@@ -66,7 +67,8 @@ Other
   reload                          re-probe kernel modules and capabilities
   update                          installed and newest release
   update check                    ask GitHub for a new release now
-  update apply                    install the newest release (administrator password)
+  update apply [VERSION]          install the newest release, or that one, older or newer (administrator password)
+  update list                     the last 10 releases, pre-releases included
   update auto on|off              the daily check
   version
 `
@@ -1145,11 +1147,15 @@ func runUpdateCommand(args []string) error {
 			return err
 		}
 	case subcommand == "apply" && len(args) == 1:
-		return applyUpdate()
+		return applyUpdate("")
+	case subcommand == "apply" && len(args) == 2:
+		return applyUpdate(strings.TrimPrefix(args[1], "v"))
+	case subcommand == "list" && len(args) == 1:
+		return listReleases()
 	case subcommand == "auto" && len(args) == 2 && (args[1] == "on" || args[1] == "off"):
 		return daemonClient.Call(client.IfUpdate, "SetAutoCheck", nil, args[1] == "on")
 	default:
-		return newUsageError("update [check | apply | auto on|off]")
+		return newUsageError("update [check | list | apply [VERSION] | auto on|off]")
 	}
 	update, err := daemonClient.Properties(client.IfUpdate)
 	if err != nil {
@@ -1163,17 +1169,70 @@ func runUpdateCommand(args []string) error {
 	return nil
 }
 
+// firstInstallScript is the first release with packaging/install.sh.
+const firstInstallScript = "0.1.5"
+
+// listReleases prints the newest releases, one per line.
+func listReleases() error {
+	var releases []map[string]dbus.Variant
+	if err := daemonClient.Call(client.IfUpdate, "Releases", []interface{}{&releases}); err != nil {
+		return err
+	}
+	plainReleases := make([]map[string]interface{}, 0, len(releases))
+	for _, release := range releases {
+		plainReleases = append(plainReleases, client.PlainMap(release))
+	}
+	if isJSONOutput {
+		return printJSON(plainReleases)
+	}
+	versionProperty, _ := daemonClient.Property(client.IfSystem, "Version")
+	installed := asString(versionProperty.Value())
+	hasScriptInstall := false
+	for _, release := range plainReleases {
+		version, _ := release["Version"].(string)
+		published, _ := release["Published"].(string)
+		var notes []string
+		if release["Prerelease"] == true {
+			notes = append(notes, "pre-release")
+		}
+		if version == installed {
+			notes = append(notes, "installed")
+		}
+		switch {
+		case release["Signed"] == true:
+		case update.Newer(firstInstallScript, version):
+			notes = append(notes, "no signature or install.sh")
+		default:
+			notes = append(notes, "no signature: its own install.sh, below")
+			hasScriptInstall = true
+		}
+		date, _, _ := strings.Cut(published, "T")
+		fmt.Println(strings.TrimRight(fmt.Sprintf("%-8s %-10s %s", version, date, strings.Join(notes, ", ")), " "))
+	}
+	if hasScriptInstall {
+		fmt.Printf("\nAn unsigned release installs with the install.sh of its tag, not acerctl update apply:\n"+
+			"  curl -fLO https://raw.githubusercontent.com/%s/vVERSION/packaging/install.sh\n"+
+			"  sudo sh install.sh --nitro   # or --predator, --acer, --no-gui\n"+
+			"Going back from a newer version, dnf and apt may refuse: run packaging/uninstall.sh first.\n", update.Repo)
+	}
+	return nil
+}
+
 // updateLine words the Update properties for one installed version.
 func updateLine(installed string, update map[string]interface{}) string {
 	latest, _ := update["Latest"].(string)
 	detail, _ := update["Detail"].(string)
 	manager, _ := update["Manager"].(string)
+	target, _ := update["Target"].(string)
+	if target == "" { // an acerd from before ApplyVersion
+		target = latest
+	}
 	var status string
 	switch update["State"] {
 	case "checking":
 		status = "checking for a new release"
 	case "downloading":
-		status = "downloading " + latest + " " + detail
+		status = "downloading " + target + " " + detail
 	case "installing":
 		status = "installing " + detail
 	case "done":
@@ -1204,9 +1263,16 @@ func updateLine(installed string, update map[string]interface{}) string {
 	return line
 }
 
-// updateApply starts the update and follows it to its end.
-func applyUpdate() error {
-	if err := daemonClient.Call(client.IfUpdate, "Apply", nil); err != nil {
+// applyUpdate starts the update (to version, or to the newest release when
+// version is "") and follows it to its end.
+func applyUpdate(version string) error {
+	var err error
+	if version == "" {
+		err = daemonClient.Call(client.IfUpdate, "Apply", nil)
+	} else {
+		err = daemonClient.Call(client.IfUpdate, "ApplyVersion", nil, version)
+	}
+	if err != nil {
 		return err
 	}
 	versionProperty, _ := daemonClient.Property(client.IfSystem, "Version")

@@ -560,10 +560,14 @@ func (a *agent) redrawUpdate(daemonClient *client.Client) {
 	latest, _ := update["Latest"].(string)
 	detail, _ := update["Detail"].(string)
 	manager, _ := update["Manager"].(string)
+	target, _ := update["Target"].(string)
+	if target == "" { // an acerd from before ApplyVersion
+		target = latest
+	}
 	isAvailable := update["Available"] == true
 	switch {
 	case state == "downloading":
-		menu.update.SetTitle(fmt.Sprintf(translate("updating"), latest))
+		menu.update.SetTitle(fmt.Sprintf(translate("updating"), target))
 		menu.update.Disable()
 		menu.update.Show()
 	case state == "installing":
