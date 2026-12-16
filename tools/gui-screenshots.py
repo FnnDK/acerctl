@@ -44,7 +44,7 @@ GAMING_STAGING = [
 LIGHTING_STAGING = [
     ['light', 'keyboard', 'wave', '--speed', '5', '--brightness', '100'],
     ['light', 'logo', 'static', '--color', '#00a2ff', '--brightness', '100'],
-    ['light', 'lightbar', 'static', '--color', '#00a2ff', '--brightness', '100'],
+    ['light', 'lightbar', 'twinkling', '--color', '#00a2ff', '--speed', '3', '--brightness', '100'],
 ]
 
 
