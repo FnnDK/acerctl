@@ -101,7 +101,15 @@ func (f *fakePPD) written() []string {
 // startDaemon runs a simulated ANV15-52 on the private bus until the test ends.
 func startDaemon(t *testing.T) *dbus.Conn {
 	t.Helper()
-	hardware, err := hw.Simulate("ANV15-52")
+	_, conn := startSimulatedDaemon(t, "ANV15-52")
+	return conn
+}
+
+// startSimulatedDaemon runs acerd on a simulated model (one with thermal
+// profiles) on the session bus and waits for its export.
+func startSimulatedDaemon(t *testing.T, model string) (*Daemon, *dbus.Conn) {
+	t.Helper()
+	hardware, err := hw.Simulate(model)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +128,7 @@ func startDaemon(t *testing.T) *dbus.Conn {
 	t.Cleanup(func() { conn.Close() })
 	// The name is taken early; a readable Mode.Current means the export is done.
 	waitFor(t, "acerd exported", func() bool { return currentMode(conn) != "" })
-	return conn
+	return daemon, conn
 }
 
 func waitFor(t *testing.T, what string, isDone func() bool) {

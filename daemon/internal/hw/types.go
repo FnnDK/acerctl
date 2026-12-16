@@ -83,9 +83,9 @@ type USBCharging interface {
 	Set(percent uint32) error
 }
 
-// BootSound is the firmware's boot animation and sound switch
-// (acer-wmi-extras).
-type BootSound interface {
+// Switch is a firmware setting that is only on or off (acer-wmi-extras):
+// LCD overdrive, boot animation and sound.
+type Switch interface {
 	IsOn() (bool, error)
 	SetOn(isOn bool) error
 }
@@ -130,12 +130,15 @@ type Hardware struct {
 	Keyboard   Keyboard
 	Lights     Lighting
 	USB        USBCharging
-	BootSound  BootSound
+	Overdrive  Switch // LCD overdrive
+	BootSound  Switch // boot animation and sound
 	BatteryCtl BatteryControl
 	Battery    BatteryInfo
 	GPU        GPU
 	SenseKey   bool
-	Setup      Setup // system changes the app can make (setup.go)
+	WMIEvents  WMIEvents // events of acer_wmi's GUID, where the Turbo key arrives (wmievents.go)
+	Setup      Setup     // system changes the app can make (setup.go)
+	Simulator  Simulator // only on a simulated machine (sim.go)
 }
 
 // Capabilities builds the System.Capabilities dictionary from what was
@@ -178,6 +181,9 @@ func (h *Hardware) Capabilities() map[string]interface{} {
 	}
 	if h.USB != nil {
 		capabilities["usb_charging"] = h.USB.Values()
+	}
+	if h.Overdrive != nil {
+		capabilities["lcd_overdrive"] = true
 	}
 	if h.BootSound != nil {
 		capabilities["boot_sound"] = true

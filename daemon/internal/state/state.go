@@ -41,6 +41,14 @@ type Data struct {
 	// LegacyNitroKey is SenseKey as saved before the rename (2026-10-13);
 	// Load moves it over.
 	LegacyNitroKey string `json:"nitro_key,omitempty"`
+	// TurboKey is the chosen action of the Turbo key ("turbo" or "cycle");
+	// empty means "turbo" where the firmware has Turbo. TurboKeySeen: a
+	// press was recognised on this machine (nothing else tells it has the key).
+	TurboKey     string `json:"turbo_key,omitempty"`
+	TurboKeySeen bool   `json:"turbo_key_seen,omitempty"`
+	// ModeBeforeTurbo is the last mode other than Turbo chosen on AC, where
+	// the Turbo key goes back to.
+	ModeBeforeTurbo string `json:"mode_before_turbo,omitempty"`
 	// While App Sync holds a scenario: what to go back to and which
 	// scenario it applied (if Scenario differs, the user took over).
 	SyncRevert  *scenarios.Scenario `json:"app_sync_revert,omitempty"`

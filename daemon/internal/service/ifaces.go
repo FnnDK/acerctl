@@ -23,31 +23,14 @@ func (s *systemIface) Reload(sender dbus.Sender) *dbus.Error {
 		return nil
 	}
 	daemon.hw = daemon.config.Reprobe()
-	daemon.setProp(ifSystem, "Capabilities", toVariants(daemon.hw.Capabilities()))
+	daemon.setProp(ifSystem, "Capabilities", toVariants(daemon.capabilities()))
+	daemon.setProp(ifSystem, "TurboKey", daemon.turboKey())
 	daemon.setProp(ifSystem, "Model", toVariants(daemon.hw.Model))
 	daemon.readInitial()
 	daemon.setProp(ifMode, "Current", daemon.current)
+	daemon.refreshSwitches()
 	daemon.refreshLights()
 	daemon.refreshSetup()
-	daemon.setProp(ifSystem, "BootSound", daemon.isBootSoundOn())
-	return nil
-}
-
-// SetBootSound turns the firmware's boot animation and sound on or off. It
-// is kept in the firmware, so it needs the settings action, like the other
-// settings that act while the laptop is off.
-func (s *systemIface) SetBootSound(sender dbus.Sender, isOn bool) *dbus.Error {
-	daemon := s.daemon
-	if daemon.hw.BootSound == nil {
-		return newNotSupportedError("boot animation and sound")
-	}
-	if err := daemon.authorize(sender, actionSettings); err != nil {
-		return err
-	}
-	if err := daemon.hw.BootSound.SetOn(isOn); err != nil {
-		return newHardwareError(err)
-	}
-	daemon.setProp(ifSystem, "BootSound", daemon.isBootSoundOn())
 	return nil
 }
 

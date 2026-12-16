@@ -177,10 +177,16 @@ func exercise(hardware *Hardware) map[string]interface{} {
 		read["usb_charging"], _ = hardware.USB.Get()
 		record("usb charging 20%", hardware.USB.Set(20))
 	}
-	if hardware.BootSound != nil {
-		isOn, _ := hardware.BootSound.IsOn()
-		read["boot_sound"] = isOn
-		record(fmt.Sprintf("boot sound %v", !isOn), hardware.BootSound.SetOn(!isOn))
+	for _, setting := range []struct {
+		name    string
+		backend Switch
+	}{{"lcd_overdrive", hardware.Overdrive}, {"boot_sound", hardware.BootSound}} {
+		if setting.backend == nil {
+			continue
+		}
+		isOn, _ := setting.backend.IsOn()
+		read[setting.name] = isOn
+		record(fmt.Sprintf("%s %v", strings.ReplaceAll(setting.name, "_", " "), !isOn), setting.backend.SetOn(!isOn))
 	}
 	if hardware.BatteryCtl != nil {
 		isLimited, _ := hardware.BatteryCtl.ChargeLimit()

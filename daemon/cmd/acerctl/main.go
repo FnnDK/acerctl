@@ -33,13 +33,16 @@ Thermal profile
   mode <profile>                  set: low-power|eco, quiet, balanced,
                                   balanced-performance, performance|turbo
   mode cycle                      next allowed profile (what the Sense key does)
+  turbo-key [turbo|cycle]         what the Turbo key does: Turbo on, then back to the
+                                  mode before, or the next allowed profile (shown
+                                  once acerd has seen the key pressed)
 
 Fans
   fan                             rpm, mode and speed of each fan
   fan <cpu|gpu|all> auto|max      firmware curve / full speed
   fan <cpu|gpu|all> <percent>     manual speed
 
-Keyboard, lighting, battery, USB
+Keyboard, lighting, battery, USB, display, boot
   kbd timeout <seconds>           backlight timeout (values in caps)
   light                           effect of each RGB lighting device
   light <device> [effect] [--color C[,C...]] [--speed N] [--brightness PCT]
@@ -50,7 +53,8 @@ Keyboard, lighting, battery, USB
   battery limit on|off            stop charging at 80 %
   battery calibrate start|stop    calibration (needs AC)
   usb-charging <percent>          charge USB devices while off (0 = off)
-  boot-sound [on|off]             the firmware's animation and sound at power-on
+  lcd-overdrive [on|off]          faster panel response, where the firmware has it
+  boot-sound [on|off]             the animation and sound at power-on, where the firmware has it
 
 Scenarios
   scenario [list]                 saved scenarios; * marks the active one
@@ -72,6 +76,10 @@ Other
   update list                     the last 10 releases, pre-releases included
   update auto on|off              the daily check
   version
+
+Development (a daemon started with --simulate)
+  simulate turbo-key              press the Turbo key, as acer_wmi sees it
+  simulate power ac|battery [PCT] plug or unplug the charger and set the charge
 `
 
 // Acer names of the platform_profile values.
@@ -113,9 +121,10 @@ func main() {
 	commands := map[string]func([]string) error{
 		"status": runStatusCommand, "caps": runCapabilitiesCommand, "monitor": runMonitorCommand,
 		"mode": runModeCommand, "fan": runFanCommand, "fans": runFanCommand, "kbd": runKeyboardCommand, "light": runLightCommand,
-		"battery": runBatteryCommand, "usb-charging": runUSBChargingCommand, "boot-sound": runBootSoundCommand,
+		"battery": runBatteryCommand, "usb-charging": runUSBChargingCommand, "lcd-overdrive": lcdOverdriveSwitch.run, "boot-sound": bootSoundSwitch.run,
 		"scenario": runScenarioCommand, "scenarios": runScenarioCommand, "appsync": runAppSyncCommand,
 		"setup": runSetupCommand, "reload": runReloadCommand, "version": runVersionCommand, "update": runUpdateCommand,
+		"turbo-key": runTurboKeyCommand, "simulate": runSimulateCommand,
 	}
 	runCommand, ok := commands[args[0]]
 	if !ok {
@@ -178,6 +187,9 @@ func runStatusCommand(args []string) error {
 			printRow("PPD sync", ppdLine(mode))
 		}
 	}
+	if _, ok := capabilities["turbo_key"]; ok {
+		printRow("Turbo key", turboKeyText[asString(system["TurboKey"].Value())])
+	}
 	if _, ok := capabilities["fans"]; ok {
 		printRow("Fans", fanLine(plainMap(fans["State"])))
 	}
@@ -196,8 +208,10 @@ func runStatusCommand(args []string) error {
 		}
 	}
 	printRow("Battery", batteryLine(capabilities, battery))
-	if _, ok := capabilities["boot_sound"]; ok {
-		printRow("Boot", "animation and sound "+onOff(system["BootSound"].Value()))
+	for _, setting := range firmwareSwitches {
+		if _, ok := capabilities[setting.capability]; ok {
+			printRow(setting.row, setting.label+" "+onOff(system[setting.property].Value()))
+		}
 	}
 	// a scenario combines mode, fans and keyboard: nothing to show without them
 	_, hasProfiles := capabilities["profiles"]
@@ -320,6 +334,66 @@ func runVersionCommand(args []string) error {
 
 func runReloadCommand(args []string) error {
 	return daemonClient.Call(client.IfSystem, "Reload", nil)
+}
+
+// ---- Turbo key -------------------------------------------------------------
+
+var turboKeyText = map[string]string{
+	"turbo": "Turbo on, then back to the mode before", "cycle": "next allowed profile",
+}
+
+func runTurboKeyCommand(args []string) error {
+	if len(args) > 1 {
+		return newUsageError("turbo-key [turbo|cycle]")
+	}
+	if len(args) == 1 {
+		return daemonClient.Call(client.IfSystem, "SetTurboKey", nil, args[0])
+	}
+	if hasTurboKey, err := hasCapability("turbo_key"); err != nil {
+		return err
+	} else if !hasTurboKey {
+		return fmt.Errorf("no Turbo key seen on this laptop yet: acerd recognises it at its first press")
+	}
+	action, err := daemonClient.Property(client.IfSystem, "TurboKey")
+	if err != nil {
+		return err
+	}
+	if isJSONOutput {
+		return printJSON(action.Value())
+	}
+	fmt.Printf("%s (%s)\n", asString(action.Value()), turboKeyText[asString(action.Value())])
+	return nil
+}
+
+// ---- simulation ------------------------------------------------------------
+
+func runSimulateCommand(args []string) error {
+	if len(args) == 0 {
+		return newUsageError("simulate turbo-key | power ac|battery [percent]")
+	}
+	var err error
+	switch args[0] {
+	case "turbo-key":
+		err = daemonClient.Call(client.IfSimulation, "PressTurboKey", nil)
+	case "power":
+		if len(args) < 2 || len(args) > 3 {
+			return newUsageError("simulate power ac|battery [percent]")
+		}
+		percent := uint64(80)
+		if len(args) == 3 {
+			if percent, err = strconv.ParseUint(strings.TrimSuffix(args[2], "%"), 10, 32); err != nil {
+				return newUsageError("simulate power takes a percentage, not %q", args[2])
+			}
+		}
+		err = daemonClient.Call(client.IfSimulation, "SetPower", nil, args[1], uint32(percent))
+	default:
+		return newUsageError("unknown simulation %q", args[0])
+	}
+	var clientError *client.Error
+	if errors.As(err, &clientError) && clientError.Kind == "org.freedesktop.DBus.Error.UnknownInterface" {
+		return fmt.Errorf("this acerd is not simulating a laptop (start it with --simulate)")
+	}
+	return err
 }
 
 // ---- setup -----------------------------------------------------------------
@@ -776,27 +850,47 @@ func runUSBChargingCommand(args []string) error {
 	return daemonClient.Call(client.IfBattery, "SetUsbCharging", nil, uint32(percent))
 }
 
-func runBootSoundCommand(args []string) error {
+// firmwareSwitch is a setting the firmware only turns on or off: a System
+// property and its Set method (docs/api-dbus.md §2).
+type firmwareSwitch struct {
+	command    string // acerctl command
+	capability string // System.Capabilities key
+	property   string // System property; its setter is "Set" + property
+	label      string // what it is, in output
+	row        string // its row in status
+}
+
+var (
+	lcdOverdriveSwitch = firmwareSwitch{"lcd-overdrive", "lcd_overdrive", "LcdOverdrive", "LCD overdrive", "Display"}
+	bootSoundSwitch    = firmwareSwitch{"boot-sound", "boot_sound", "BootSound", "boot animation and sound", "Boot"}
+	firmwareSwitches   = []firmwareSwitch{lcdOverdriveSwitch, bootSoundSwitch}
+)
+
+// run shows the switch, or turns it on or off.
+func (setting firmwareSwitch) run(args []string) error {
 	if len(args) == 0 {
-		hasBootSound, err := hasCapability("boot_sound")
+		property, err := daemonClient.Property(client.IfSystem, setting.property)
 		if err != nil {
 			return err
 		}
-		if !hasBootSound {
-			fmt.Println("the firmware has no boot animation and sound setting")
+		if isJSONOutput {
+			return printJSON(plain(property))
+		}
+		hasSwitch, err := hasCapability(setting.capability)
+		if err != nil {
+			return err
+		}
+		if !hasSwitch {
+			fmt.Printf("no %s control: the firmware exposes none on this machine\n", setting.label)
 			return nil
 		}
-		property, err := daemonClient.Property(client.IfSystem, "BootSound")
-		if err != nil {
-			return err
-		}
-		fmt.Println("boot animation and sound", onOff(property.Value()))
+		fmt.Println(setting.label + " " + onOff(property.Value()))
 		return nil
 	}
 	if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
-		return newUsageError("boot-sound [on|off]")
+		return newUsageError("%s [on|off]", setting.command)
 	}
-	return daemonClient.Call(client.IfSystem, "SetBootSound", nil, args[0] == "on")
+	return daemonClient.Call(client.IfSystem, "Set"+setting.property, nil, args[0] == "on")
 }
 
 // ---- scenarios -------------------------------------------------------------

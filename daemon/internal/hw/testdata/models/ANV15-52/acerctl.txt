@@ -113,6 +113,7 @@
         30
       ]
     },
+    "LcdOverdrive": false,
     "Model": {
       "acer_wmi_caps": 7206,
       "bios": "V1.31",
@@ -127,6 +128,7 @@
     },
     "SenseKey": "cycle",
     "Setup": [],
+    "TurboKey": "cycle",
     "Version": "VERSION"
   }
 }
@@ -149,6 +151,9 @@ $ acerctl kbd timeout 0
 [exit 0]
 $ acerctl usb-charging 20
 [exit 0]
+$ acerctl lcd-overdrive on
+acerctl: not supported: LCD overdrive is not available on this hardware
+[exit 1]
 $ acerctl boot-sound off
 acerctl: not supported: boot animation and sound is not available on this hardware
 [exit 1]
@@ -273,6 +278,7 @@ $ acerctl battery calibrate start
         30
       ]
     },
+    "LcdOverdrive": false,
     "Model": {
       "acer_wmi_caps": 7206,
       "bios": "V1.31",
@@ -287,6 +293,7 @@ $ acerctl battery calibrate start
     },
     "SenseKey": "cycle",
     "Setup": [],
+    "TurboKey": "cycle",
     "Version": "VERSION"
   }
 }

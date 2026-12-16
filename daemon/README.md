@@ -7,7 +7,7 @@ Go daemon that exposes `io.github.fnndk.Acerd1` on the system bus and applies th
 ```
 cmd/acerd/      main: flags, probe or simulation, stop signal
 cmd/acerctl/   CLI: status, caps, monitor, mode, fan, kbd, battery, usb-charging,
-                      scenario, appsync, setup, reload (--json on every read)
+                      lcd-overdrive, scenario, appsync, setup, reload (--json on every read)
 client/               public D-Bus client (CLI now, GUI/tray later): constants,
                       typed errors (NotAllowed etc.), Monitor Subscribe
 internal/hw/          sysfs read/write backends (real.go) and simulated (sim.go);
@@ -32,9 +32,12 @@ cd daemon && go test ./... && go build ./cmd/acerd
 ./acerd --session --root internal/hw/testdata/models/AG15-71P/root --state /tmp/ns-state.json   # a known model's fixture
 busctl --user introspect io.github.fnndk.Acerd1 /io/github/fnndk/Acerd1
 busctl --user call io.github.fnndk.Acerd1 /io/github/fnndk/Acerd1 io.github.fnndk.Acerd1.Mode Set s quiet
+go build ./cmd/acerctl && ./acerctl --session simulate turbo-key     # a simulated daemon: press the Turbo key
+./acerctl --session simulate power battery 30                        # unplug the charger at 30 %
+./acerd --watch-turbo-key                                            # real hardware: the Acer WMI events and the profile
 ```
 
-`--session` uses the session bus and disables polkit; `--dry-run` logs the writes instead of performing them; `--root DIR` reads and writes the kernel interfaces under a fixture tree instead of `/` (writes go into that tree, so use a copy; no GPU, UPower or Sense key device there). Without PPD on the session bus, syncing is disabled (it shows up in the log).
+`--session` uses the session bus and disables polkit; `--dry-run` logs the writes instead of performing them; `--root DIR` reads and writes the kernel interfaces under a fixture tree instead of `/` (writes go into that tree, so use a copy; no GPU, UPower or Sense key device there). Without PPD on the session bus, syncing is disabled (it shows up in the log). Only a simulated daemon has the `Simulation` interface behind `acerctl simulate` (`docs/api-dbus.md` §11); `--watch-turbo-key` needs no root and no daemon (`docs/firmware-wmi.md` §14).
 
 ## Known models
 
