@@ -23,6 +23,8 @@ export function settings(): Page {
       <div class="setting" data-overdrive-row><div class="label"><b>${t('set.overdrive')}</b><span>${t('set.overdrive_hint')}</span></div>${Switch('data-overdrive')}</div>
       <div class="setting" data-key-row><div class="label"><b>${t('set.key')}</b><span>${t('set.key_hint')}</span></div>
         ${SegmentedControl('data-key', [{ value: 'app', label: t('set.key_app') }, { value: 'cycle', label: t('set.key_cycle') }])}</div>
+      <div class="setting" data-turbo-key-row><div class="label"><b>${t('set.turbo_key')}</b><span>${t('set.turbo_key_hint')}</span></div>
+        ${SegmentedControl('data-turbo-key', [{ value: 'turbo', label: t('set.turbo_key_turbo') }, { value: 'cycle', label: t('set.turbo_key_cycle') }])}</div>
       <div class="setting"><div class="label"><b>${t('set.reload')}</b><span>${t('set.reload_hint')}</span></div><button class="btn" data-reload>${t('set.reload')}</button></div>
       <div class="setting hidden" data-setup-row><div class="label"><b>${t('set.setup')}</b><span data-setup-hint></span></div><button class="btn" data-setup>${t('set.setup_open')}</button></div>
     </div>
@@ -66,6 +68,7 @@ export function settings(): Page {
   const overdriveCheckbox = find<HTMLInputElement>(root, '[data-overdrive]')
   bindSwitch(overdriveCheckbox, isOn => runAction(App.SetLcdOverdrive(isOn)))
   const senseKey = bindSegmentedControl(find(root, '[data-key]'), value => runAction(App.SetSenseKey(value)))
+  const turboKey = bindSegmentedControl(find(root, '[data-turbo-key]'), value => runAction(App.SetTurboKey(value)))
   find(root, '[data-reload]').onclick = () => runAction(App.Reload(), t('done'))
   find(root, '[data-setup]').onclick = () => openSetup()
 
@@ -204,6 +207,10 @@ export function settings(): Page {
       // without thermal profiles the key can only open the app
       senseKey.setOptionHidden('cycle', !capabilities().profiles?.length)
       senseKey.select(current.system?.SenseKey)
+
+      // shown once acerd has seen the key; without Turbo in the firmware it can only cycle
+      setHidden(root, '[data-turbo-key-row]', !capabilities().turbo_key || !capabilities().profiles?.includes('performance'))
+      turboKey.select(current.system?.TurboKey)
 
       renderAbout(current)
     },

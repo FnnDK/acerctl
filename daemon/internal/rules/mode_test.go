@@ -78,3 +78,32 @@ func TestPPD(t *testing.T) {
 		t.Errorf("FromExternal low-power on ac = %s", got)
 	}
 }
+
+func TestToggleTurbo(t *testing.T) {
+	onAC := hw.Power{Source: "ac", Percent: 90}
+	acAllowed, _ := Allowed(withTurbo, onAC)
+	lowCharge := hw.Power{Source: "ac", Percent: 39}
+	lowAllowed, _ := Allowed(withTurbo, lowCharge)
+	onBattery := hw.Power{Source: "battery", Percent: 80}
+	batteryAllowed, _ := Allowed(withTurbo, onBattery)
+	cases := []struct {
+		name, current, back string
+		power               hw.Power
+		allowed             []string
+		target, refusal     string
+	}{
+		{"on", "quiet", "quiet", onAC, acAllowed, "performance", ""},
+		{"off goes back", "performance", "quiet", onAC, acAllowed, "quiet", ""},
+		{"off without a mode before", "performance", "", onAC, acAllowed, "balanced", ""},
+		{"off never back to Turbo", "performance", "performance", onAC, acAllowed, "balanced", ""},
+		{"low charge stays", "balanced-performance", "quiet", lowCharge, lowAllowed, "balanced-performance", RefusedLowCharge},
+		{"battery stays", "low-power", "quiet", onBattery, batteryAllowed, "low-power", RefusedOnBattery},
+		{"battery, current not allowed", "quiet", "quiet", onBattery, batteryAllowed, "balanced", RefusedOnBattery},
+	}
+	for _, testCase := range cases {
+		target, refusal := ToggleTurbo(testCase.current, testCase.back, testCase.power, testCase.allowed)
+		if target != testCase.target || refusal != testCase.refusal {
+			t.Errorf("%s: got %q %q, want %q %q", testCase.name, target, refusal, testCase.target, testCase.refusal)
+		}
+	}
+}

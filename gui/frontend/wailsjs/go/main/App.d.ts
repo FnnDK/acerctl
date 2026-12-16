@@ -65,6 +65,8 @@ export function SetSenseKey(arg1:string):Promise<void>;
 
 export function SetTrayShown(arg1:boolean):Promise<void>;
 
+export function SetTurboKey(arg1:string):Promise<void>;
+
 export function SetUpdateAutoCheck(arg1:boolean):Promise<void>;
 
 export function SetUsbCharging(arg1:number):Promise<void>;

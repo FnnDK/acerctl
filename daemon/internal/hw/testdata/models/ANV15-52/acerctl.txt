@@ -127,6 +127,7 @@
     },
     "SenseKey": "cycle",
     "Setup": [],
+    "TurboKey": "cycle",
     "Version": "VERSION"
   }
 }
@@ -287,6 +288,7 @@ $ acerctl battery calibrate start
     },
     "SenseKey": "cycle",
     "Setup": [],
+    "TurboKey": "cycle",
     "Version": "VERSION"
   }
 }

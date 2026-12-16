@@ -1,6 +1,7 @@
 package hw
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -22,7 +23,10 @@ type simModel struct {
 }
 
 var (
-	predatorProfiles = []string{"low-power", "quiet", "balanced", "balanced-performance", "performance"}
+	// acerWMIChoices are the platform_profile choices mainline acer_wmi
+	// registers, whatever the firmware offers (docs/firmware-wmi.md §8).
+	acerWMIChoices   = []string{"low-power", "quiet", "balanced", "balanced-performance", "performance"}
+	predatorProfiles = acerWMIChoices // the simulated Predators' firmware offers every mode
 	ecEffects        = []string{"static", "breathing", "neon", "wave", "shifting", "zoom", "meteor", "twinkling"}
 	lightbarEffects  = []string{"static", "breathing", "neon", "wave", "twinkling"}
 	leftRight        = []string{"left", "right"}
@@ -121,6 +125,7 @@ func Simulate(model string) (*Hardware, error) {
 		power:  Power{Source: "ac", Percent: 80},
 		health: spec.health,
 		lights: map[string]LightState{},
+		events: make(chan struct{}, 1),
 	}
 	for id, state := range spec.initial {
 		simulated.lights[id] = state
@@ -128,10 +133,11 @@ func Simulate(model string) (*Hardware, error) {
 	hardware := &Hardware{
 		Model: map[string]interface{}{"vendor": "Acer", "product": spec.product + " (simulated)", "bios": spec.bios,
 			"kernel": "simulated", "modules": map[string]string{"acer_wmi": "sim", "acer_wmi_extras": "sim", "acer_wmi_battery": "sim"}},
-		Thermal: simulated, BatteryCtl: simulated, Battery: simulated, SenseKey: true,
+		Thermal: simulated, BatteryCtl: simulated, Battery: simulated, SenseKey: true, Simulator: simulated,
 	}
 	if len(spec.profiles) > 0 {
 		hardware.Profiles = simulated
+		hardware.WMIEvents = simWMIEvents{simulated}
 	}
 	if spec.hasFans {
 		hardware.Fans = simulated
@@ -169,7 +175,52 @@ type sim struct {
 	power          Power
 	health         Health
 	lights         map[string]LightState
+	events         chan struct{} // WMI events
 }
+
+// Simulator does on a simulated machine what its hardware and kernel would
+// do on their own, so clients can be checked without the hardware (the
+// Simulation interface, docs/api-dbus.md §11).
+type Simulator interface {
+	// PressTurboKey does what acer_wmi does on a Turbo (mode) key press: the
+	// next platform_profile choice, then the WMI event.
+	PressTurboKey() error
+	// SetPower plugs or unplugs the charger and sets the charge.
+	SetPower(power Power)
+}
+
+func (s *sim) PressTurboKey() error {
+	if len(s.profiles) == 0 {
+		return fmt.Errorf("no thermal profiles: acer_wmi has no Turbo key handling here")
+	}
+	s.mu.Lock()
+	// platform_profile_cycle(): the next of the driver's choices, wrapping
+	next := acerWMIChoices[0]
+	for i, choice := range acerWMIChoices {
+		if choice == s.profile && i+1 < len(acerWMIChoices) {
+			next = acerWMIChoices[i+1]
+		}
+	}
+	s.profile = next
+	s.mu.Unlock()
+	select {
+	case s.events <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (s *sim) SetPower(power Power) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.power = power
+}
+
+// simWMIEvents is the WMIEvents of a simulated machine. Its own type: a
+// Watch method on sim would make the profiles a ProfileWatcher too.
+type simWMIEvents struct{ *sim }
+
+func (e simWMIEvents) Watch(context.Context) <-chan struct{} { return e.events }
 
 func (s *sim) Supported() []string { return s.profiles }
 func (s *sim) FromFirmware() bool  { return true }
@@ -268,8 +319,12 @@ func (s *sim) SetChargeLimit(isOn bool) error {
 func (s *sim) Calibrating() (bool, error)     { return s.isCalibrating, nil }
 func (s *sim) SetCalibrating(isOn bool) error { s.isCalibrating = isOn; return nil }
 func (s *sim) HasSensors() bool               { return true }
-func (s *sim) Power() (Power, error)          { return s.power, nil }
-func (s *sim) Health() (Health, error)        { return s.health, nil }
+func (s *sim) Power() (Power, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.power, nil
+}
+func (s *sim) Health() (Health, error) { return s.health, nil }
 func (s *sim) Sample() (GPUSample, error) {
 	return GPUSample{Temp: 41, Usage: 3, Clock: 210, MemClock: 405, Power: 7.5}, nil
 }

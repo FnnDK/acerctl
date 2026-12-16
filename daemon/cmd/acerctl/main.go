@@ -33,6 +33,9 @@ Thermal profile
   mode <profile>                  set: low-power|eco, quiet, balanced,
                                   balanced-performance, performance|turbo
   mode cycle                      next allowed profile (what the Sense key does)
+  turbo-key [turbo|cycle]         what the Turbo key does: Turbo on, then back to the
+                                  mode before, or the next allowed profile (shown
+                                  once acerd has seen the key pressed)
 
 Fans
   fan                             rpm, mode and speed of each fan
@@ -72,6 +75,10 @@ Other
   update list                     the last 10 releases, pre-releases included
   update auto on|off              the daily check
   version
+
+Development (a daemon started with --simulate)
+  simulate turbo-key              press the Turbo key, as acer_wmi sees it
+  simulate power ac|battery [PCT] plug or unplug the charger and set the charge
 `
 
 // Acer names of the platform_profile values.
@@ -116,6 +123,7 @@ func main() {
 		"battery": runBatteryCommand, "usb-charging": runUSBChargingCommand, "lcd-overdrive": runLCDOverdriveCommand,
 		"scenario": runScenarioCommand, "scenarios": runScenarioCommand, "appsync": runAppSyncCommand,
 		"setup": runSetupCommand, "reload": runReloadCommand, "version": runVersionCommand, "update": runUpdateCommand,
+		"turbo-key": runTurboKeyCommand, "simulate": runSimulateCommand,
 	}
 	runCommand, ok := commands[args[0]]
 	if !ok {
@@ -177,6 +185,9 @@ func runStatusCommand(args []string) error {
 		if _, ok := mode["PPD"]; ok { // absent on older daemons
 			printRow("PPD sync", ppdLine(mode))
 		}
+	}
+	if _, ok := capabilities["turbo_key"]; ok {
+		printRow("Turbo key", turboKeyText[asString(system["TurboKey"].Value())])
 	}
 	if _, ok := capabilities["fans"]; ok {
 		printRow("Fans", fanLine(plainMap(fans["State"])))
@@ -320,6 +331,66 @@ func runVersionCommand(args []string) error {
 
 func runReloadCommand(args []string) error {
 	return daemonClient.Call(client.IfSystem, "Reload", nil)
+}
+
+// ---- Turbo key -------------------------------------------------------------
+
+var turboKeyText = map[string]string{
+	"turbo": "Turbo on, then back to the mode before", "cycle": "next allowed profile",
+}
+
+func runTurboKeyCommand(args []string) error {
+	if len(args) > 1 {
+		return newUsageError("turbo-key [turbo|cycle]")
+	}
+	if len(args) == 1 {
+		return daemonClient.Call(client.IfSystem, "SetTurboKey", nil, args[0])
+	}
+	if hasTurboKey, err := hasCapability("turbo_key"); err != nil {
+		return err
+	} else if !hasTurboKey {
+		return fmt.Errorf("no Turbo key seen on this laptop yet: acerd recognises it at its first press")
+	}
+	action, err := daemonClient.Property(client.IfSystem, "TurboKey")
+	if err != nil {
+		return err
+	}
+	if isJSONOutput {
+		return printJSON(action.Value())
+	}
+	fmt.Printf("%s (%s)\n", asString(action.Value()), turboKeyText[asString(action.Value())])
+	return nil
+}
+
+// ---- simulation ------------------------------------------------------------
+
+func runSimulateCommand(args []string) error {
+	if len(args) == 0 {
+		return newUsageError("simulate turbo-key | power ac|battery [percent]")
+	}
+	var err error
+	switch args[0] {
+	case "turbo-key":
+		err = daemonClient.Call(client.IfSimulation, "PressTurboKey", nil)
+	case "power":
+		if len(args) < 2 || len(args) > 3 {
+			return newUsageError("simulate power ac|battery [percent]")
+		}
+		percent := uint64(80)
+		if len(args) == 3 {
+			if percent, err = strconv.ParseUint(strings.TrimSuffix(args[2], "%"), 10, 32); err != nil {
+				return newUsageError("simulate power takes a percentage, not %q", args[2])
+			}
+		}
+		err = daemonClient.Call(client.IfSimulation, "SetPower", nil, args[1], uint32(percent))
+	default:
+		return newUsageError("unknown simulation %q", args[0])
+	}
+	var clientError *client.Error
+	if errors.As(err, &clientError) && clientError.Kind == "org.freedesktop.DBus.Error.UnknownInterface" {
+		return fmt.Errorf("this acerd is not simulating a laptop (start it with --simulate)")
+	}
+	return err
 }
 
 // ---- setup -----------------------------------------------------------------

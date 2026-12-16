@@ -56,6 +56,9 @@ func Probe() *Hardware {
 		}
 	}
 	hardware.SenseKey = probeSenseKey()
+	if hardware.Profiles != nil { // acer_wmi acts on the Turbo key only with its platform profile
+		hardware.WMIEvents = probeWMIEvents()
+	}
 	hardware.Setup = realSetup{}
 	slog.Info("probe done", "caps", hardware.Capabilities())
 	return hardware

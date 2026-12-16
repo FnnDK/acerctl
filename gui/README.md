@@ -7,7 +7,7 @@ acerctl GUI in Go + Wails v2, in three flavors from the same build (see **Flavor
 ```
 main.go             window options, single instance, icon; --session, --minimized
 flavor.go           flavor of this run (daemon/flavor), page marking, app icon generation
-agent.go            session agent (daemon/cmd/acer-tray): "Tray icon" and "Sense key"
+agent.go            session agent (daemon/cmd/acer-tray): "Tray icon", "Sense key" and "Turbo key"
                     options, agent Reload or starting it when it becomes needed
 titlebar.go         window decoration per desktop; frameless: button order (GNOME
                     button-layout, via the settings portal or gsettings) and the theme's
