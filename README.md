@@ -270,6 +270,7 @@ Models acerctl knows without running on them: `acerd --simulate MODEL` runs the 
 | Model | Simulated | Package tests | Based on | What it has |
 |---|:-:|:-:|---|---|
 | **Aspire&nbsp;AG15&#8209;71P** | <img src="assets/readme/yes.svg" width="16" height="16" alt="yes"> | <img src="assets/readme/yes.svg" width="16" height="16" alt="yes"> | the real machine | 80 % limit, calibration, battery sensors |
+| **Aspire&nbsp;AV15&#8209;51** | <img src="assets/readme/no.svg" width="16" height="16" alt="no"> | <img src="assets/readme/yes.svg" width="16" height="16" alt="yes"> | a user's hardware report | 80 % limit, calibration, battery sensors; no modes, fans or keyboard backlight control (the keyboard is backlit but the firmware does not expose it; USB charging answers, not confirmed) |
 | **Nitro&nbsp;ANV15&#8209;52** | <img src="assets/readme/yes.svg" width="16" height="16" alt="yes"> | <img src="assets/readme/yes.svg" width="16" height="16" alt="yes"> | the real machine, the reference | 4 modes, fans, keyboard timeout, USB charging off, discrete GPU |
 | **Nitro&nbsp;AN515&#8209;58** | <img src="assets/readme/no.svg" width="16" height="16" alt="no"> | <img src="assets/readme/yes.svg" width="16" height="16" alt="yes"> | a user's hardware report | 3 modes, fans, keyboard timeout, USB charging off |
 | **Predator&nbsp;PHN16&#8209;72** | <img src="assets/readme/yes.svg" width="16" height="16" alt="yes"> | <img src="assets/readme/no.svg" width="16" height="16" alt="no"> | public reports | 5 modes, fans, 4-zone RGB keyboard, RGB logo, LCD overdrive, boot sound |
