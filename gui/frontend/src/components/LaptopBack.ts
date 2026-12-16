@@ -8,7 +8,7 @@
 // model has them, and light from their RGB device's state as the keys of the
 // Keyboard do.
 import type { Dict } from '../core'
-import { colorAt, setEffectPreview, type LightDevice } from '../lightDevice'
+import { colorAt, litPartAttributes, setEffectPreview, type LightDevice } from '../lightDevice'
 import './LaptopBack.css'
 
 type Point = [number, number]
@@ -83,6 +83,16 @@ const STRIP_DEPTH = length(DEPTH) * HINGE_SETBACK // the strip behind the lid, i
 
 export type LaptopPart = 'logo' | 'lightbar' // the ids of the lighting devices drawn
 
+// How the lights glow: each of the logo's bars round itself (in the logo's
+// units, drawn at LOGO_SCALE; on each bar, as WebKitGTK repaints a changed
+// part only within its own filter region), the light bar's blurred copy beyond
+// its edges. SVG filters, as WebKitGTK does not apply CSS filter functions
+// (drop-shadow(), blur()) to SVG elements.
+const GLOW_FILTERS = '<filter id="laptop-back-glow" x="-150%" y="-15%" width="400%" height="130%" color-interpolation-filters="sRGB">'
+  + '<feGaussianBlur in="SourceGraphic" stdDeviation="3.5"/>'
+  + '<feComponentTransfer><feFuncA type="linear" slope="0.7"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>'
+  + '<filter id="laptop-back-blur" x="-10%" y="-50%" width="120%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="2.5"/></filter>'
+
 /** A transform that lays shapes drawn flat (x along xAxis, y along yAxis, in units of scale) on a plane through origin. */
 function onPlane(origin: Point, xAxis: Point, yAxis: Point, scale = 1): string {
   const [a, b] = scaled(unit(xAxis), scale), [c, d] = scaled(unit(yAxis), scale)
@@ -126,13 +136,18 @@ function lightBarOutline(): Point[] {
   return insetOnScreen([[0, CORNER], [CORNER, 0], [width - CORNER, 0], [width, CORNER], [width, STRIP_DEPTH], [0, STRIP_DEPTH]], LIGHT_BAR_MARGIN)
 }
 
+// A lit part of a strip at across (0-1): the light bar and the logo light
+// in one row, so their parts have no height and lie as far from the middle
+// as they are across from it.
+const stripPart = (across: number) => litPartAttributes({ x: across, y: 0.5, distance: Math.abs(across - 0.5) * 2 })
+
 // The light bar's slices across it, to be cut to its outline.
 function lightBarSlices(): string {
   const width = length(WIDTH), xs = lightBarOutline().map(([x]) => x), left = Math.min(...xs)
   const sliceWidth = (Math.max(...xs) - left) / LIGHT_BAR_SEGMENTS
   return Array.from({ length: LIGHT_BAR_SEGMENTS }, (_, i) => {
     const x = left + i * sliceWidth
-    return `<rect class="light" data-x="${((x + sliceWidth / 2) / width).toFixed(3)}" x="${x.toFixed(2)}" y="0" `
+    return `<rect class="light" ${stripPart((x + sliceWidth / 2) / width)} x="${x.toFixed(2)}" y="0" `
       + `width="${(sliceWidth + 0.3).toFixed(2)}" height="${STRIP_DEPTH}"/>` // a little overlap hides the seams
   }).join('')
 }
@@ -150,13 +165,13 @@ function logo(): string {
   const bars = Array.from({ length: BAR_COUNT }, (_, i) => {
     const offset = i - (BAR_COUNT - 1) / 2
     const left = LOGO_CENTER + offset * BAR_PITCH - BAR_WIDTH / 2, top = BAR_TOPS[Math.floor(Math.abs(offset))]
-    return `<rect class="light" data-x="${((i + 0.5) / BAR_COUNT).toFixed(3)}" x="${left}" y="${top}" width="${BAR_WIDTH}" height="${BAR_LENGTH}" rx="${BAR_WIDTH / 2}"/>`
+    return `<rect class="light" ${stripPart((i + 0.5) / BAR_COUNT)} x="${left}" y="${top}" width="${BAR_WIDTH}" height="${BAR_LENGTH}" rx="${BAR_WIDTH / 2}"/>`
   })
   // the logo's x runs along the hinge and its y down the lid, centred on its spot
   const down = scaled(LID_RISE, -1)
   const center = add(HINGE_LEFT, scaled(WIDTH, 0.5), scaled(LID_RISE, LOGO_HEIGHT))
   const origin = add(center, scaled(unit(WIDTH), -LOGO_CENTER * LOGO_SCALE), scaled(unit(down), -LOGO_CENTER * LOGO_SCALE))
-  return `<g data-part="logo" transform="${onPlane(origin, WIDTH, down, LOGO_SCALE)}">${bars.join('')}</g>`
+  return `<g class="logo" data-part="logo" transform="${onPlane(origin, WIDTH, down, LOGO_SCALE)}">${bars.join('')}</g>`
 }
 
 // A row of count vent slots from left, VENT_PADDING down, each as tall as
@@ -255,7 +270,7 @@ export function LaptopBack(attr: string, parts: { hasLogo: boolean, hasLightBar:
     + shade('laptop-back-lid', 'lid', add(HINGE_LEFT, scaled(WIDTH, 0.5)), add(lidTopLeft, scaled(WIDTH, 0.5)))
     + `<clipPath id="laptop-back-deck"><path d="${path([sideCornerLeft, HINGE_LEFT, crossing, FRONT_LEFT])}"/></clipPath>`
     + `<clipPath id="laptop-back-base-outline"><path d="${baseOutline}"/></clipPath>`
-    + `<clipPath id="laptop-back-lid-outline"><path d="${lidOutline}"/></clipPath></defs>`
+    + `<clipPath id="laptop-back-lid-outline"><path d="${lidOutline}"/></clipPath>${GLOW_FILTERS}</defs>`
     + `<g clip-path="url(#laptop-back-base-outline)"><path class="base" d="${side}" fill="url(#laptop-back-side)"/><path class="base corner" d="${leftCorner}"/>`
     + `<path class="base corner" d="${rightCorner}"/><path class="base rear" d="${rear}"/>${ventsAndPorts()}`
     + `<path class="base" d="${top}" fill="url(#laptop-back-top)"/>${deck()}</g><path class="outline" d="${baseOutline}"/>${strip(parts.hasLightBar)}`
@@ -271,10 +286,10 @@ export function paintLaptopBack(back: SVGElement, part: LaptopPart, lightState: 
   setEffectPreview(group, lightState, device)
   group.querySelectorAll<SVGElement>('.light').forEach(light => {
     const color = colorAt(Number(light.dataset.x), lightState)
-    // a lit LED: the colour itself, dimmed towards the unlit part, with a glow
+    // a lit LED: the colour itself, dimmed towards the unlit part (its glow
+    // follows: GLOW_FILTERS)
     const fill = color ? `color-mix(in srgb, ${color} ${Math.round(40 + 60 * brightness)}%, #26212b)` : ''
     light.style.fill = fill
     light.style.stroke = fill
-    light.style.filter = color ? `drop-shadow(0 0 3px color-mix(in srgb, ${color} ${Math.round(70 * brightness)}%, transparent))` : ''
   })
 }

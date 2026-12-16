@@ -2,7 +2,7 @@
 // keypad. Lit as one colour on single-colour backlights, or key by key from
 // an RGB device's state.
 import type { Dict } from '../core'
-import { colorAt, setEffectPreview, type LightDevice } from '../lightDevice'
+import { colorAt, litPartAttributes, setEffectPreview, type LightDevice } from '../lightDevice'
 import './Keyboard.css'
 
 // The main block under the function row, as rows of key widths in key units;
@@ -31,11 +31,23 @@ const FRAME_STROKE = 3, FRAME_PADDING = 12, FRAME_RADIUS = KEY_RADIUS + FRAME_PA
 const KEYS_ORIGIN = FRAME_STROKE / 2 + FRAME_PADDING
 const KEYS_HEIGHT = FUNCTION_KEY_HEIGHT + FUNCTION_ROW_GAP + ROWS.length * KEY_PITCH - KEY_GAP
 const PIXELS_PER_UNIT = 560 / 538 // keys keep one on-screen size in both layouts
+// The glow round each lit key, under it: its own colours spread a pixel and
+// blurred, within a region big enough for the smallest key. An SVG filter, as
+// WebKitGTK does not apply CSS filter functions (drop-shadow()) to SVG
+// elements; on each key, not on the group, as WebKitGTK repaints a changed key
+// only within its own filter region and would leave the group's glow stale.
+const GLOW_FILTER = '<filter id="keyboard-glow" x="-30%" y="-60%" width="160%" height="220%" color-interpolation-filters="sRGB">'
+  + '<feMorphology in="SourceGraphic" operator="dilate" radius="1"/>'
+  + '<feGaussianBlur stdDeviation="1.5"/><feComponentTransfer><feFuncA type="linear" slope="0.55"/></feComponentTransfer>'
+  + '<feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>'
 
 // Each key carries its horizontal position (0-1) in data-x: zones are
 // vertical slices of the keyboard, and colourless effects paint a rainbow.
 // With the keypad, the main block takes the first three quarters and the
 // keypad the last one, so on a 4-zone keyboard the keypad is the fourth zone.
+// For the effect previews it also carries its height, its distance from the
+// middle of the keys and its place on a route along the rows in turn, left
+// to right and back (litPartAttributes).
 export function Keyboard(hasNumpad: boolean): string {
   const width = hasNumpad ? MAIN_WIDTH + KEY_GAP + NUMPAD_WIDTH : MAIN_WIDTH
   const mainShare = hasNumpad ? 0.75 : 1
@@ -47,15 +59,25 @@ export function Keyboard(hasNumpad: boolean): string {
       : mainShare + (1 - mainShare) * (offset - MAIN_WIDTH) / (width - MAIN_WIDTH)
   }
   const fixed = (value: number) => value.toFixed(1)
+  const rowCount = ROWS.length + 1, middleX = KEYS_ORIGIN + width / 2, middleY = KEYS_ORIGIN + KEYS_HEIGHT / 2
+  const attributesOf = (x: number, y: number, keyWidth: number, keyHeight: number) => {
+    const centerX = x + keyWidth / 2, centerY = y + keyHeight / 2, across = positionOf(centerX)
+    const row = y < rowTop(1) ? 0 : 1 + Math.floor((y - rowTop(1)) / KEY_PITCH) // the halves of up/down share one row
+    return litPartAttributes({
+      x: across, y: (centerY - KEYS_ORIGIN) / KEYS_HEIGHT,
+      distance: Math.hypot(centerX - middleX, centerY - middleY) / Math.hypot(width / 2, KEYS_HEIGHT / 2),
+      path: (row + (row % 2 === 0 ? across : 1 - across)) / rowCount,
+    })
+  }
   // a key; corners: radius of its top and bottom corners
   const addKey = (x: number, y: number, keyWidth: number, keyHeight: number, corners: [number, number] = [KEY_RADIUS, KEY_RADIUS]) => {
-    const position = `data-x="${positionOf(x + keyWidth / 2).toFixed(3)}"`
+    const attributes = attributesOf(x, y, keyWidth, keyHeight)
     const [top, bottom] = corners
     if (top === bottom) {
-      keys.push(`<rect class="key" ${position} x="${fixed(x)}" y="${y}" width="${fixed(keyWidth)}" height="${keyHeight}" rx="${top}"/>`)
+      keys.push(`<rect class="key" ${attributes} x="${fixed(x)}" y="${y}" width="${fixed(keyWidth)}" height="${keyHeight}" rx="${top}"/>`)
       return
     }
-    keys.push(`<path class="key" ${position} d="M${fixed(x + top)} ${y}H${fixed(x + keyWidth - top)}A${top} ${top} 0 0 1 ${fixed(x + keyWidth)} ${y + top}V${y + keyHeight - bottom}A${bottom} ${bottom} 0 0 1 ${fixed(x + keyWidth - bottom)} ${y + keyHeight}H${fixed(x + bottom)}A${bottom} ${bottom} 0 0 1 ${fixed(x)} ${y + keyHeight - bottom}V${y + top}A${top} ${top} 0 0 1 ${fixed(x + top)} ${y}Z"/>`)
+    keys.push(`<path class="key" ${attributes} d="M${fixed(x + top)} ${y}H${fixed(x + keyWidth - top)}A${top} ${top} 0 0 1 ${fixed(x + keyWidth)} ${y + top}V${y + keyHeight - bottom}A${bottom} ${bottom} 0 0 1 ${fixed(x + keyWidth - bottom)} ${y + keyHeight}H${fixed(x + bottom)}A${bottom} ${bottom} 0 0 1 ${fixed(x)} ${y + keyHeight - bottom}V${y + top}A${top} ${top} 0 0 1 ${fixed(x + top)} ${y}Z"/>`)
   }
   // count equal function keys over [left, left + rowWidth]
   const addFunctionKeys = (left: number, rowWidth: number, count: number) => {
@@ -89,7 +111,7 @@ export function Keyboard(hasNumpad: boolean): string {
   const frameWidth = width + 2 * FRAME_PADDING, frameHeight = KEYS_HEIGHT + 2 * FRAME_PADDING
   const viewWidth = frameWidth + FRAME_STROKE, viewHeight = frameHeight + FRAME_STROKE
   return `<svg class="keyboard" viewBox="0 0 ${viewWidth} ${viewHeight}" style="max-width:${Math.round(viewWidth * PIXELS_PER_UNIT)}px">`
-    + `<rect class="body" x="${FRAME_STROKE / 2}" y="${FRAME_STROKE / 2}" width="${frameWidth}" height="${frameHeight}" rx="${FRAME_RADIUS}" stroke-width="${FRAME_STROKE}"/>`
+    + `<defs>${GLOW_FILTER}</defs><rect class="body" x="${FRAME_STROKE / 2}" y="${FRAME_STROKE / 2}" width="${frameWidth}" height="${frameHeight}" rx="${FRAME_RADIUS}" stroke-width="${FRAME_STROKE}"/>`
     + `<g class="keys">${keys.join('')}</g></svg>`
 }
 
@@ -102,13 +124,13 @@ export function setKeyboardLit(keyboard: SVGElement, isLit: boolean) {
 export function paintKeyboard(keyboard: SVGElement, lightState: Dict | undefined, device: LightDevice) {
   const brightness = (lightState?.brightness ?? 0) / 100
   keyboard.classList.add('rgb')
-  setEffectPreview(keyboard, lightState, device)
+  setKeyboardLit(keyboard, brightness > 0) // the glow; the keys' own colours override the single colour
+  setEffectPreview(keyboard.querySelector<SVGGElement>('.keys')!, lightState, device) // the keys, not the frame
   keyboard.querySelectorAll<SVGElement>('.key').forEach(key => {
     const color = colorAt(Number(key.dataset.x), lightState)
-    // as the single-colour backlight (.lit): the colour on the border with a
-    // glow, a faint tint inside; brightness dims the border and the glow
+    // as the single-colour backlight (.lit): the colour on the border, which
+    // glows, a faint tint inside; brightness dims the border and so the glow
     key.style.fill = color ? `color-mix(in srgb, ${color} ${Math.round(4 + 4 * brightness)}%, #26212b)` : ''
     key.style.stroke = color ? `color-mix(in srgb, ${color} ${Math.round(35 + 65 * brightness)}%, #26212b)` : ''
-    key.style.filter = color ? `drop-shadow(0 0 3px color-mix(in srgb, ${color} ${Math.round(55 * brightness)}%, transparent))` : ''
   })
 }

@@ -20,7 +20,8 @@
 .laptop-back .hinge { fill: #221e27; stroke: var(--border); stroke-width: .8; }
 /* the light bar's band, and the light it spills around it */
 .laptop-back .channel { fill: #0b090d; stroke: #2c2732; stroke-width: .6; stroke-linejoin: round; }
-.laptop-back .glow { filter: blur(2.5px); opacity: .6; }
-.laptop-back .light { fill: #26212b; stroke: #26212b; stroke-width: .5; transition: fill .3s, stroke .3s, filter .3s; }
+.laptop-back .glow { filter: url(#laptop-back-blur); opacity: .6; }
+.laptop-back .logo .light { filter: url(#laptop-back-glow); } /* unlit, its grey glow does not show on the lid */
+.laptop-back .light { fill: #26212b; stroke: #26212b; stroke-width: .5; transition: fill .3s, stroke .3s; }
 .laptop-back .glow .light { fill: transparent; stroke: transparent; } /* no glow while unlit */
 }
