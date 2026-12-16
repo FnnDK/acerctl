@@ -14,6 +14,7 @@ for hwmon_dir in /sys/class/hwmon/hwmon*; do
   esac
 done
 [ -d "$EXTRAS_DIR" ] && echo "extras: timeout=$(cat "$EXTRAS_DIR/kbd_backlight_timeout") kbd_on=$(cat "$EXTRAS_DIR/kbd_backlight_state") usb=$(cat "$EXTRAS_DIR/usb_charging") profiles=[$(cat "$EXTRAS_DIR/supported_profiles")]"
+[ -e "$EXTRAS_DIR/boot_sound" ] && echo "extras: boot_sound=$(cat "$EXTRAS_DIR/boot_sound")"
 BATTERY_DIR=/sys/bus/wmi/drivers/acer-wmi-battery
 [ -d "$BATTERY_DIR" ] && echo "battery: health_mode=$(cat "$BATTERY_DIR/health_mode") calibration=$(cat "$BATTERY_DIR/calibration_mode") temp=$(cat "$BATTERY_DIR/temperature")"
 command -v systemctl >/dev/null && systemctl is-enabled acer-wmi-modules.service 2>/dev/null | sed 's/^/unit acer-wmi-modules: /'

@@ -177,6 +177,11 @@ func exercise(hardware *Hardware) map[string]interface{} {
 		read["usb_charging"], _ = hardware.USB.Get()
 		record("usb charging 20%", hardware.USB.Set(20))
 	}
+	if hardware.BootSound != nil {
+		isOn, _ := hardware.BootSound.IsOn()
+		read["boot_sound"] = isOn
+		record(fmt.Sprintf("boot sound %v", !isOn), hardware.BootSound.SetOn(!isOn))
+	}
 	if hardware.BatteryCtl != nil {
 		isLimited, _ := hardware.BatteryCtl.ChargeLimit()
 		isCalibrating, _ := hardware.BatteryCtl.Calibrating()

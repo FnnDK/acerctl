@@ -83,6 +83,13 @@ type USBCharging interface {
 	Set(percent uint32) error
 }
 
+// BootSound is the firmware's boot animation and sound switch
+// (acer-wmi-extras).
+type BootSound interface {
+	IsOn() (bool, error)
+	SetOn(isOn bool) error
+}
+
 // BatteryControl is the charge limit and calibration (acer-wmi-battery).
 type BatteryControl interface {
 	HasChargeLimit() bool
@@ -123,6 +130,7 @@ type Hardware struct {
 	Keyboard   Keyboard
 	Lights     Lighting
 	USB        USBCharging
+	BootSound  BootSound
 	BatteryCtl BatteryControl
 	Battery    BatteryInfo
 	GPU        GPU
@@ -170,6 +178,9 @@ func (h *Hardware) Capabilities() map[string]interface{} {
 	}
 	if h.USB != nil {
 		capabilities["usb_charging"] = h.USB.Values()
+	}
+	if h.BootSound != nil {
+		capabilities["boot_sound"] = true
 	}
 	if h.BatteryCtl != nil || (h.Battery != nil && h.Battery.HasSensors()) {
 		batteryCapabilities := map[string]interface{}{

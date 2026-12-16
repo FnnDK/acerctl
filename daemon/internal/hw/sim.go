@@ -15,6 +15,7 @@ type simModel struct {
 	hasGPU             bool     // NVIDIA dGPU read through NVML
 	hasUSBCharging     bool     // USB charging while off (acer-wmi-extras)
 	hasKeyboardTimeout bool     // single-colour backlight timeout (acer-wmi-extras)
+	hasBootSound       bool     // boot animation and sound switch (acer-wmi-extras)
 	lights             []LightDevice
 	initial            map[string]LightState // what the readable devices report at start
 	health             Health                // battery readings
@@ -39,7 +40,8 @@ var (
 // Predators follow what public sources report (docs/firmware-wmi.md §11),
 // not a machine we could test, with the ANV15-52's battery:
 //   - PHN16-72: 4-zone keyboard (methods 6/20, target 1) and logo (method 20,
-//     target 2, the light bar channel of other models);
+//     target 2, the light bar channel of other models); boot animation and
+//     sound (misc setting 6), which Linuwu-Sense offers on this model;
 //   - PH16-71: USB keyboard that cannot be read back, and a light bar
 //     (method 20, target 2); no single-colour backlight timeout;
 //   - PH16-72: product photos show a light bar behind the lid and a lit lid
@@ -59,7 +61,7 @@ var simModels = map[string]simModel{
 	"PHN16-72": {
 		product: "Predator PHN16-72", bios: "V1.31",
 		profiles: predatorProfiles,
-		hasFans:  true, hasGPU: true, hasUSBCharging: true, hasKeyboardTimeout: true,
+		hasFans:  true, hasGPU: true, hasUSBCharging: true, hasKeyboardTimeout: true, hasBootSound: true,
 		health: nitroHealth,
 		lights: []LightDevice{
 			{ID: "keyboard", Effects: ecEffects, Zones: 4, Speed: Range{1, 9}, Directions: leftRight, Readback: true},
@@ -115,7 +117,7 @@ func Simulate(model string) (*Hardware, error) {
 		profile:  "balanced",
 		hasFans:  spec.hasFans,
 		fans:     map[string]FanState{"cpu": {RPM: 2100, Mode: "auto"}, "gpu": {RPM: 0, Mode: "auto"}},
-		timeout:  30, usb: 30, hasChargeLimit: true,
+		timeout:  30, usb: 30, hasChargeLimit: true, isBootSoundOn: true,
 		power:  Power{Source: "ac", Percent: 80},
 		health: spec.health,
 		lights: map[string]LightState{},
@@ -143,6 +145,9 @@ func Simulate(model string) (*Hardware, error) {
 	if spec.hasKeyboardTimeout {
 		hardware.Keyboard = simulated
 	}
+	if spec.hasBootSound {
+		hardware.BootSound = simBootSound{simulated}
+	}
 	if len(spec.lights) > 0 {
 		hardware.Lights = simLights{simulated, spec.lights}
 	}
@@ -160,6 +165,7 @@ type sim struct {
 	usb            uint32
 	hasChargeLimit bool
 	isCalibrating  bool
+	isBootSoundOn  bool
 	power          Power
 	health         Health
 	lights         map[string]LightState
@@ -274,6 +280,22 @@ func (u simUSB) Set(percent uint32) error { return u.SetUSB(percent) }
 func (u simUSB) Values() []uint32         { return u.sim.Values() }
 func (u simUSB) Get() (uint32, error) {
 	return u.sim.Get()
+}
+
+// simBootSound is the boot animation and sound switch of a simulated model,
+// on as the firmware ships it.
+type simBootSound struct{ *sim }
+
+func (b simBootSound) IsOn() (bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.isBootSoundOn, nil
+}
+func (b simBootSound) SetOn(isOn bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.isBootSoundOn = isOn
+	return nil
 }
 
 // simLights is the Lighting of a simulated model: it keeps what was set and

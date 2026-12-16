@@ -346,6 +346,8 @@ func (a *App) SetUsbCharging(percent uint32) error {
 	return a.call(client.IfBattery, "SetUsbCharging", percent)
 }
 
+func (a *App) SetBootSound(on bool) error { return a.call(client.IfSystem, "SetBootSound", on) }
+
 func (a *App) ApplyScenario(name string) error { return a.call(client.IfScenarios, "Apply", name) }
 
 func (a *App) DeleteScenario(name string) error { return a.call(client.IfScenarios, "Delete", name) }

@@ -20,6 +20,7 @@ export function settings(): Page {
     <div class="card" data-machine>
       <h2>${t('set.machine')}</h2>
       <div class="setting" data-usb-row><div class="label"><b>${t('set.usb')}</b><span>${t('set.usb_hint')}</span></div>${SegmentedControl('data-usb')}</div>
+      <div class="setting" data-boot-row><div class="label"><b>${t('set.boot')}</b><span>${t('set.boot_hint')}</span></div>${Switch('data-boot')}</div>
       <div class="setting" data-key-row><div class="label"><b>${t('set.key')}</b><span>${t('set.key_hint')}</span></div>
         ${SegmentedControl('data-key', [{ value: 'app', label: t('set.key_app') }, { value: 'cycle', label: t('set.key_cycle') }])}</div>
       <div class="setting"><div class="label"><b>${t('set.reload')}</b><span>${t('set.reload_hint')}</span></div><button class="btn" data-reload>${t('set.reload')}</button></div>
@@ -62,6 +63,8 @@ export function settings(): Page {
   // ---- this machine ----
   const usbCharging = bindSegmentedControl(find(root, '[data-usb]'), value => runAction(App.SetUsbCharging(Number(value))))
   let builtUsbLevels = ''
+  const bootSoundCheckbox = find<HTMLInputElement>(root, '[data-boot]')
+  bindSwitch(bootSoundCheckbox, isOn => runAction(App.SetBootSound(isOn)))
   const senseKey = bindSegmentedControl(find(root, '[data-key]'), value => runAction(App.SetSenseKey(value)))
   find(root, '[data-reload]').onclick = () => runAction(App.Reload(), t('done'))
   find(root, '[data-setup]').onclick = () => openSetup()
@@ -190,6 +193,9 @@ export function settings(): Page {
         usbCharging.setOptions(usbLevels.map(level => ({ value: level, label: level === 0 ? t('set.usb_off') : t('set.usb_until', level) })))
       }
       usbCharging.select(current.battery?.UsbCharging)
+
+      setHidden(root, '[data-boot-row]', !capabilities().boot_sound)
+      bootSoundCheckbox.checked = !!current.system?.BootSound
 
       setHidden(root, '[data-setup-row]', !setupItems().length)
       setText(root, '[data-setup-hint]', isSetupPending() ? t('set.setup_pending') : t('set.setup_reboot'))

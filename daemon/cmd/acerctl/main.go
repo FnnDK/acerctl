@@ -50,6 +50,7 @@ Keyboard, lighting, battery, USB
   battery limit on|off            stop charging at 80 %
   battery calibrate start|stop    calibration (needs AC)
   usb-charging <percent>          charge USB devices while off (0 = off)
+  boot-sound [on|off]             the firmware's animation and sound at power-on
 
 Scenarios
   scenario [list]                 saved scenarios; * marks the active one
@@ -112,7 +113,7 @@ func main() {
 	commands := map[string]func([]string) error{
 		"status": runStatusCommand, "caps": runCapabilitiesCommand, "monitor": runMonitorCommand,
 		"mode": runModeCommand, "fan": runFanCommand, "fans": runFanCommand, "kbd": runKeyboardCommand, "light": runLightCommand,
-		"battery": runBatteryCommand, "usb-charging": runUSBChargingCommand,
+		"battery": runBatteryCommand, "usb-charging": runUSBChargingCommand, "boot-sound": runBootSoundCommand,
 		"scenario": runScenarioCommand, "scenarios": runScenarioCommand, "appsync": runAppSyncCommand,
 		"setup": runSetupCommand, "reload": runReloadCommand, "version": runVersionCommand, "update": runUpdateCommand,
 	}
@@ -195,6 +196,9 @@ func runStatusCommand(args []string) error {
 		}
 	}
 	printRow("Battery", batteryLine(capabilities, battery))
+	if _, ok := capabilities["boot_sound"]; ok {
+		printRow("Boot", "animation and sound "+onOff(system["BootSound"].Value()))
+	}
 	// a scenario combines mode, fans and keyboard: nothing to show without them
 	_, hasProfiles := capabilities["profiles"]
 	_, hasFans := capabilities["fans"]
@@ -770,6 +774,29 @@ func runUSBChargingCommand(args []string) error {
 		return newUsageError("usb-charging takes a percentage or off, not %q", args[0])
 	}
 	return daemonClient.Call(client.IfBattery, "SetUsbCharging", nil, uint32(percent))
+}
+
+func runBootSoundCommand(args []string) error {
+	if len(args) == 0 {
+		hasBootSound, err := hasCapability("boot_sound")
+		if err != nil {
+			return err
+		}
+		if !hasBootSound {
+			fmt.Println("the firmware has no boot animation and sound setting")
+			return nil
+		}
+		property, err := daemonClient.Property(client.IfSystem, "BootSound")
+		if err != nil {
+			return err
+		}
+		fmt.Println("boot animation and sound", onOff(property.Value()))
+		return nil
+	}
+	if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
+		return newUsageError("boot-sound [on|off]")
+	}
+	return daemonClient.Call(client.IfSystem, "SetBootSound", nil, args[0] == "on")
 }
 
 // ---- scenarios -------------------------------------------------------------

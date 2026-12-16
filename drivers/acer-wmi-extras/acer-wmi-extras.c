@@ -6,6 +6,7 @@
  *   - keyboard backlight auto-off timeout            (APGeAction WMI, fn 1/2)
  *   - power-off USB charging threshold               (APGeAction WMI, fn 4)
  *   - thermal profiles the firmware really supports  (gaming WMI, misc 0x0A)
+ *   - boot animation and sound on/off                (gaming WMI, misc 0x06)
  *   - battery voltage / current / temperature hwmon  (battery WMI, SBS commands)
  *
  * It uses only the legacy GUID-based WMI API, binds to no WMI device and
@@ -43,8 +44,11 @@
 #define BATTERY_GUID	"79772EC5-04B1-4BFD-843C-61E7F77B6CC9"
 
 /* AcerGamingFunction */
+#define GAMING_SET_MISC_SETTING		22
 #define GAMING_GET_MISC_SETTING		23
+#define MISC_BOOT_SOUND			0x06
 #define MISC_SUPPORTED_PROFILES		0x0A
+#define MISC_VALUE_SHIFT		8		/* byte 1, in and out */
 
 /* APGeAction */
 #define APGE_SET_FUNCTION		1
@@ -89,6 +93,7 @@ struct extras_data {
 	bool has_usb_charging;
 	bool has_gaming;
 	bool has_battery;
+	bool has_boot_sound;
 	int profiles_err;	/* of the read at probe, for the log only */
 	u8 profiles_mask;
 };
@@ -395,6 +400,111 @@ static ssize_t supported_profiles_show(struct device *dev,
 static DEVICE_ATTR_RO(supported_profiles);
 
 /* ------------------------------------------------------------------ */
+/* Boot animation and sound                                             */
+
+/*
+ * Misc setting 6, in the format Linuwu-Sense uses: byte 1 is 1 when the
+ * firmware plays its boot animation and sound, 0 when it does not. Firmware
+ * without the feature answers status 1 (Nitro ANV15-52); any value other
+ * than 0 or 1 is not taken as the feature either.
+ */
+static int boot_sound_get(bool *on)
+{
+	u64 out;
+	u8 value;
+	int ret;
+
+	ret = extras_call_u32(GAMING_GUID, GAMING_GET_MISC_SETTING,
+			      MISC_BOOT_SOUND, &out);
+	if (ret)
+		return ret;
+	ret = extras_status(out);
+	if (ret)
+		return ret;
+	value = (out >> MISC_VALUE_SHIFT) & 0xff;
+	if (value > 1)
+		return -EPROTO;
+	*on = value;
+	return 0;
+}
+
+/*
+ * The write format has not been tried on hardware by this project, so every
+ * write is read back: a firmware that answers status 0 but keeps the old
+ * value gives -EIO. Writing the previous value undoes it.
+ */
+static int boot_sound_set(bool on)
+{
+	u64 in = MISC_BOOT_SOUND | ((u64)on << MISC_VALUE_SHIFT);
+	u64 out;
+	bool now;
+	int ret;
+
+	ret = extras_call_u64(GAMING_GUID, GAMING_SET_MISC_SETTING, in, &out);
+	if (ret)
+		return ret;
+	ret = extras_status(out);
+	if (ret)
+		return ret;
+	ret = boot_sound_get(&now);
+	if (ret)
+		return ret;
+	return now == on ? 0 : -EIO;
+}
+
+/*
+ * Two equal answers in a row: a call that races another module's can come
+ * back with another method's answer (docs/firmware-wmi.md §9), and a stray
+ * status 0 must not show the switch where the firmware has no such setting.
+ */
+static bool boot_sound_probe(void)
+{
+	bool on, last = false;
+	int i, ret, equal = 0;
+
+	for (i = 0; i < 4 && equal < 2; i++) {
+		ret = boot_sound_get(&on);
+		if (ret == -EOPNOTSUPP)
+			return false;
+		if (ret) {
+			equal = 0;
+			continue;
+		}
+		equal = (equal && on == last) ? equal + 1 : 1;
+		last = on;
+	}
+	return equal >= 2;
+}
+
+static ssize_t boot_sound_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	bool on;
+	int ret = boot_sound_get(&on);
+
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "%u\n", on);
+}
+
+static ssize_t boot_sound_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	unsigned int value;
+	int ret;
+
+	ret = kstrtouint(buf, 0, &value);
+	if (ret)
+		return ret;
+	if (value > 1)
+		return -EINVAL;
+	ret = boot_sound_set(value);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(boot_sound);
+
+/* ------------------------------------------------------------------ */
 /* Battery (Smart Battery commands through the battery WMI interface)   */
 
 static int battery_info(u32 sbs_cmd, u32 *value)
@@ -510,6 +620,8 @@ static umode_t extras_attr_is_visible(struct kobject *kobj,
 	if (attr == &dev_attr_supported_profiles.attr ||
 	    attr == &dev_attr_supported_profiles_mask.attr)
 		return d->has_gaming ? attr->mode : 0;
+	if (attr == &dev_attr_boot_sound.attr)
+		return d->has_boot_sound ? attr->mode : 0;
 	return attr->mode;
 }
 
@@ -519,6 +631,7 @@ static struct attribute *extras_attrs[] = {
 	&dev_attr_usb_charging.attr,
 	&dev_attr_supported_profiles.attr,
 	&dev_attr_supported_profiles_mask.attr,
+	&dev_attr_boot_sound.attr,
 	NULL
 };
 
@@ -545,6 +658,7 @@ static int extras_probe(struct platform_device *pdev)
 	}
 	d->has_gaming = wmi_has_guid(GAMING_GUID);
 	d->profiles_err = d->has_gaming ? profiles_get(&d->profiles_mask) : -ENODEV;
+	d->has_boot_sound = d->has_gaming && boot_sound_probe();
 	if (wmi_has_guid(BATTERY_GUID) && battery_info(SBS_TEMPERATURE, &v) == 0 &&
 	    v >= 2000 && v <= U16_MAX)
 		d->has_battery = true;
@@ -561,15 +675,16 @@ static int extras_probe(struct platform_device *pdev)
 
 	if (d->profiles_err)
 		dev_info(&pdev->dev,
-			 "kbd timeout: %s, usb charging: %s, profiles: not read (%d)%s, battery: %s\n",
+			 "kbd timeout: %s, usb charging: %s, profiles: not read (%d)%s, battery: %s, boot sound: %s\n",
 			 d->has_kbd_timeout ? "yes" : "no", d->has_usb_charging ? "yes" : "no",
 			 d->profiles_err, d->has_gaming ? ", asked again on each read" : "",
-			 d->has_battery ? "yes" : "no");
+			 d->has_battery ? "yes" : "no", d->has_boot_sound ? "yes" : "no");
 	else
 		dev_info(&pdev->dev,
-			 "kbd timeout: %s, usb charging: %s, profiles: mask 0x%02x, battery: %s\n",
+			 "kbd timeout: %s, usb charging: %s, profiles: mask 0x%02x, battery: %s, boot sound: %s\n",
 			 d->has_kbd_timeout ? "yes" : "no", d->has_usb_charging ? "yes" : "no",
-			 d->profiles_mask, d->has_battery ? "yes" : "no");
+			 d->profiles_mask, d->has_battery ? "yes" : "no",
+			 d->has_boot_sound ? "yes" : "no");
 	return 0;
 }
 

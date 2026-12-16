@@ -30,6 +30,7 @@ Revised on 2026-10-12 from v0, against `docs/firmware-wmi.md` (§1, §4–§8) a
 | Fan mode and speed | hwmon `acer` `pwmN_enable` (0 max, 1 manual, 2 auto) and `pwmN` (0–255) | only exist with the `.pwm` quirk or `force_caps` |
 | Backlight timeout and state | `acer-wmi-extras/kbd_backlight_timeout` (RW, only 0 or 30), `kbd_backlight_state` (RO) | on/off is via the Fn key (`acer_wmi`); there is no state Set |
 | USB charging | `acer-wmi-extras/usb_charging` (0/10/20/30) | — |
+| Boot animation and sound | `acer-wmi-extras/boot_sound` (0/1) | only where the firmware answers misc setting 6 (firmware-wmi §4.1); the module reads every write back |
 | 80 % limit, calibration | `/sys/bus/wmi/drivers/acer-wmi-battery/{health_mode,calibration_mode}` | driver attributes, not device ones; if `BAT1/charge_control_end_threshold` ever exists (upstream patch), prefer it |
 | Battery temperature, voltage, current | hwmon `acer_battery` (`temp1`, `in0`, `curr1`) | — |
 | Charge, status, cycles, capacity | `/sys/class/power_supply/BAT1` (`capacity`, `status`, `cycle_count`, `energy_full`, `energy_full_design`) | source of `health` |
@@ -47,6 +48,8 @@ Revised on 2026-10-12 from v0, against `docs/firmware-wmi.md` (§1, §4–§8) a
 | prop `Capabilities` | `a{sv}` | see §3; changes only on a module reload (`PropertiesChanged` signal) |
 | prop `Model` | `a{sv}` | `vendor`, `product`, `bios` (DMI), `kernel`, `modules: a{ss}` (name → version/“absent”), `acer_wmi_caps: u` (effective `force_caps`, if readable) |
 | prop `SenseKey` | `s` | Sense key action: `app` (the session agent opens the app, as in the original) or `cycle` (the daemon cycles the profile); persisted in `state.json`, default from the `--sense-key` option (a `nitro_key` saved before the rename is moved over) |
+| prop `BootSound` | `b` | the firmware plays its boot animation and sound; `false` without `capabilities.boot_sound`. Kept by the firmware, not in `state.json`; reread every 30 s and after each write |
+| method `SetBootSound(b)` | | takes effect at the next boot; `NotSupported` without `capabilities.boot_sound`, `Hardware` when the firmware refuses it or does not keep it; polkit `settings` |
 | method `SetSenseKey(s action)` | | `app` or `cycle`; `NotSupported` without `capabilities.sense_key`, and for `cycle` on models without thermal profiles (there the effective action is always `app`); polkit `control` |
 | signal `SenseKeyPressed` | `s` | on every press, with the action in effect; the session agent (`acer-tray`) opens the app when it is `app` and only accepts the signal from the owner of the name `io.github.fnndk.Acerd1` |
 | method `Reload()` | | reprobe of modules and capabilities (after `insmod`/update); polkit `control` |
@@ -66,6 +69,7 @@ Each key appears only when the backend was detected. Detection is by **presence 
 | `kbd_backlight` | `a{sv}` | `acer-wmi-extras/kbd_backlight_timeout`; `timeouts: au` (`0 30`), `rgb: b` and `zones: u` (copied from `lighting.keyboard` when there is one) | timeout, `rgb=false` |
 | `lighting` | `a{sa{sv}}` | RGB lighting devices (`keyboard`, `lightbar`, `logo`), each with `effects: as` (display order), `with_color`/`with_speed`/`with_direction: as` (effects that use each field), `zones: u` (colours `static` takes; 0 = one), `speed: (uu)` (firmware steps), `directions: as`, `readback: b`. Today only the simulated Predators have it (§7, firmware-wmi §11) | absent |
 | `usb_charging` | `au` | `acer-wmi-extras/usb_charging`; accepted values | `0 10 20 30` |
+| `boot_sound` | `b` | `acer-wmi-extras/boot_sound`, which the module shows only when misc setting 6 answers (firmware-wmi §4.1); always `true` when present | absent (status 1) |
 | `battery` | `a{sv}` | `charge_limit: b` (`health_mode` ≥ 0), `calibration: b` (`calibration_mode` ≥ 0), `sensors: b` (hwmon `acer_battery`) | all `true` |
 | `gpu` | `a{sv}` | `nvml: b` (NVML initialized), `oc: b` (always `false` in v1) | `nvml=true` |
 | `cpu_power_limit` | `b` | writable RAPL; `false` in v1 | `false` |
@@ -201,10 +205,10 @@ Four actions, in `/usr/share/polkit-1/actions/io.github.fnndk.acerd.policy`:
 |---|---|---|
 | `io.github.fnndk.acerd.control` | `Mode.Set/Cycle`, `Fans.*`, `Lighting.*`, `Scenarios.*`, `System.Reload` | `allow_active=yes`, `allow_inactive=no`, `allow_any=auth_admin` |
 | `io.github.fnndk.acerd.setup` | `System.ApplySetup` | `auth_admin` everywhere (never kept) |
-| `io.github.fnndk.acerd.settings` | `Battery.SetChargeLimit`, `Start/StopCalibration`, `SetUsbCharging`, `Update.SetAutoCheck` | `allow_active=auth_admin_keep`, others `auth_admin` |
+| `io.github.fnndk.acerd.settings` | `Battery.SetChargeLimit`, `Start/StopCalibration`, `SetUsbCharging`, `System.SetBootSound`, `Update.SetAutoCheck` | `allow_active=auth_admin_keep`, others `auth_admin` |
 | `io.github.fnndk.acerd.update` | `Update.Apply`, `Update.ApplyVersion` (install software for the whole system) | `auth_admin` everywhere (never kept) |
 
-Reason for the split: switching mode and fan is an everyday action (the Sense key does it without a password); charge limit, calibration and USB charging persist in the EC and affect the machine while it is off. Reads and `Monitor.Subscribe` do not go through polkit. D-Bus policy in `/usr/share/dbus-1/system.d/io.github.fnndk.Acerd1.conf`: only root owns the name; any user can send.
+Reason for the split: switching mode and fan is an everyday action (the Sense key does it without a password); charge limit, calibration, USB charging and the boot sound persist in the firmware and affect the machine while it is off or starting. Reads and `Monitor.Subscribe` do not go through polkit. D-Bus policy in `/usr/share/dbus-1/system.d/io.github.fnndk.Acerd1.conf`: only root owns the name; any user can send.
 
 ## 11. Daemon behavior
 
@@ -241,7 +245,7 @@ Reason for the split: switching mode and fan is an everyday action (the Sense ke
 
   **Caveat to validate:** when PPD `performance` is requested on a model without Turbo, tuned writes `performance` (5) to the firmware before the daemon corrects it; check whether the firmware rejects it (status 1/2, `acer_wmi` returns an error and tuned only logs) or accepts a transient Turbo. If it accepts it, the outgoing sync for `balanced-performance` switches to writing sysfs first and PPD afterwards.
 
-- **Read cadence (measured 2026-10-12).** Each WMI read costs 5–10 ms of CPU (`pwm1` 11 ms, `pwm1_enable` 8 ms, `usb_charging` 8 ms, `kbd_backlight_*` 6 ms, `platform_profile` 6 ms); `fan*_input`, `temp*_input`, `power_supply` cost ~0, and each `acer-wmi-battery` mode read ~10 ms (one WMI call, since 2026-10-19). Hence: AC/charge via uevent (2 s only without netlink); `Fans.State` every 5 s; keyboard, USB, limit, calibration and health every 30 s (and right after each write); `platform_profile` via `poll()` (sysfs_notify) on both files (class and `/sys/firmware/acpi`) with a safety reread every 10 s; AC/charge via uevent with a reread every 30 s. Result: ~1.7 % CPU idle, versus 6 % reading everything every 2 s.
+- **Read cadence (measured 2026-10-12).** Each WMI read costs 5–10 ms of CPU (`pwm1` 11 ms, `pwm1_enable` 8 ms, `usb_charging` 8 ms, `kbd_backlight_*` 6 ms, `platform_profile` 6 ms); `fan*_input`, `temp*_input`, `power_supply` cost ~0, and each `acer-wmi-battery` mode read ~10 ms (one WMI call, since 2026-10-19). Hence: AC/charge via uevent (2 s only without netlink); `Fans.State` every 5 s; keyboard, USB, boot sound, limit, calibration and health every 30 s (and right after each write); `platform_profile` via `poll()` (sysfs_notify) on both files (class and `/sys/firmware/acpi`) with a safety reread every 10 s; AC/charge via uevent with a reread every 30 s. Result: ~1.7 % CPU idle, versus 6 % reading everything every 2 s.
 - **Corrupted reads.** Concurrent WMI calls from different processes corrupt responses (see `firmware-wmi.md` §9). The daemon serializes its own with a mutex and, on an external profile change, only acts if the value is a known name and repeats in a second read 150 ms later.
 - **External changes** to the fans (another program on hwmon) show up in `Fans.State` within 5 s.
 - **Logging** to journald; `--dry-run` (does not write) and `--simulate <model>` (fake backends with fixed capabilities, for developing the GUI without hardware).

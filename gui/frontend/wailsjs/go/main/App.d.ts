@@ -45,6 +45,8 @@ export function SetAppSync(arg1:boolean):Promise<void>;
 
 export function SetAutostart(arg1:boolean):Promise<void>;
 
+export function SetBootSound(arg1:boolean):Promise<void>;
+
 export function SetChargeLimit(arg1:boolean):Promise<void>;
 
 export function SetFanMode(arg1:string,arg2:string):Promise<void>;

@@ -41,6 +41,9 @@ func Probe() *Hardware {
 	if exists(filepath.Join(extrasDir, "usb_charging")) {
 		hardware.USB = &extrasUSB{}
 	}
+	if exists(filepath.Join(extrasDir, "boot_sound")) {
+		hardware.BootSound = &extrasBootSound{}
+	}
 	if batteryControl := probeBatteryControl(); batteryControl != nil {
 		hardware.BatteryCtl = batteryControl
 	}
@@ -380,7 +383,7 @@ func (ct *cpuThermal) Temps() (map[string]float64, error) {
 	return map[string]float64{"cpu": float64(milliCelsius) / 1000}, nil
 }
 
-// ---- acer-wmi-extras: keyboard timeout, USB charging -----------------------
+// ---- acer-wmi-extras: keyboard timeout, USB charging, boot sound -----------
 
 type extrasKeyboard struct{}
 
@@ -406,6 +409,22 @@ func (extrasUSB) Get() (uint32, error) {
 }
 func (extrasUSB) Set(percent uint32) error {
 	return writeStr(filepath.Join(extrasDir, "usb_charging"), strconv.FormatUint(uint64(percent), 10))
+}
+
+// extrasBootSound exists only where the module found misc setting 6 in the
+// firmware; the module reads every write back.
+type extrasBootSound struct{}
+
+func (extrasBootSound) IsOn() (bool, error) {
+	value, err := readUint(filepath.Join(extrasDir, "boot_sound"))
+	return value == 1, err
+}
+func (extrasBootSound) SetOn(isOn bool) error {
+	value := "0"
+	if isOn {
+		value = "1"
+	}
+	return writeStr(filepath.Join(extrasDir, "boot_sound"), value)
 }
 
 // ---- acer-wmi-battery: charge limit, calibration ---------------------------

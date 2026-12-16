@@ -86,6 +86,10 @@ export function SetAutostart(arg1) {
   return window['go']['main']['App']['SetAutostart'](arg1);
 }
 
+export function SetBootSound(arg1) {
+  return window['go']['main']['App']['SetBootSound'](arg1);
+}
+
 export function SetChargeLimit(arg1) {
   return window['go']['main']['App']['SetChargeLimit'](arg1);
 }

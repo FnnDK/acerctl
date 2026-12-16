@@ -190,6 +190,7 @@ func (d *Daemon) export() error {
 			"Capabilities": {Value: toVariants(d.hw.Capabilities()), Emit: prop.EmitTrue},
 			"Model":        {Value: toVariants(d.hw.Model), Emit: prop.EmitTrue},
 			"SenseKey":     {Value: d.senseKey(), Emit: prop.EmitTrue},
+			"BootSound":    {Value: d.isBootSoundOn(), Emit: prop.EmitTrue},
 			"Setup":        {Value: d.setupItems(), Emit: prop.EmitTrue},
 		},
 		ifMode: {
@@ -319,6 +320,7 @@ func (d *Daemon) refreshLoop(ctx context.Context) {
 
 // refreshSlow re-reads the EC-backed settings; also called after a resume.
 func (d *Daemon) refreshSlow() {
+	d.setProp(ifSystem, "BootSound", d.isBootSoundOn())
 	d.setProp(ifLighting, "Keyboard", d.keyboardState())
 	d.refreshLights()
 	d.setProp(ifBattery, "ChargeLimit", d.isChargeLimitOn())
@@ -741,6 +743,14 @@ func (d *Daemon) isCalibrating() bool {
 	}
 	isCalibrating, _ := d.hw.BatteryCtl.Calibrating()
 	return isCalibrating
+}
+
+func (d *Daemon) isBootSoundOn() bool {
+	if d.hw.BootSound == nil {
+		return false
+	}
+	isOn, _ := d.hw.BootSound.IsOn()
+	return isOn
 }
 
 func (d *Daemon) usbCharging() uint32 {
