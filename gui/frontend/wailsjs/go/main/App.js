@@ -86,6 +86,10 @@ export function SetAutostart(arg1) {
   return window['go']['main']['App']['SetAutostart'](arg1);
 }
 
+export function SetBootSound(arg1) {
+  return window['go']['main']['App']['SetBootSound'](arg1);
+}
+
 export function SetChargeLimit(arg1) {
   return window['go']['main']['App']['SetChargeLimit'](arg1);
 }
@@ -106,6 +110,10 @@ export function SetLang(arg1) {
   return window['go']['main']['App']['SetLang'](arg1);
 }
 
+export function SetLcdOverdrive(arg1) {
+  return window['go']['main']['App']['SetLcdOverdrive'](arg1);
+}
+
 export function SetLight(arg1, arg2) {
   return window['go']['main']['App']['SetLight'](arg1, arg2);
 }
@@ -120,6 +128,10 @@ export function SetSenseKey(arg1) {
 
 export function SetTrayShown(arg1) {
   return window['go']['main']['App']['SetTrayShown'](arg1);
+}
+
+export function SetTurboKey(arg1) {
+  return window['go']['main']['App']['SetTurboKey'](arg1);
 }
 
 export function SetUpdateAutoCheck(arg1) {

@@ -23,10 +23,12 @@ func (s *systemIface) Reload(sender dbus.Sender) *dbus.Error {
 		return nil
 	}
 	daemon.hw = daemon.config.Reprobe()
-	daemon.setProp(ifSystem, "Capabilities", toVariants(daemon.hw.Capabilities()))
+	daemon.setProp(ifSystem, "Capabilities", toVariants(daemon.capabilities()))
+	daemon.setProp(ifSystem, "TurboKey", daemon.turboKey())
 	daemon.setProp(ifSystem, "Model", toVariants(daemon.hw.Model))
 	daemon.readInitial()
 	daemon.setProp(ifMode, "Current", daemon.current)
+	daemon.refreshSwitches()
 	daemon.refreshLights()
 	daemon.refreshSetup()
 	return nil

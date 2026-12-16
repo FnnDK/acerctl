@@ -6,6 +6,8 @@
  *   - keyboard backlight auto-off timeout            (APGeAction WMI, fn 1/2)
  *   - power-off USB charging threshold               (APGeAction WMI, fn 4)
  *   - thermal profiles the firmware really supports  (gaming WMI, misc 0x0A)
+ *   - LCD panel overdrive                            (gaming WMI, methods 1/3)
+ *   - boot animation and sound on/off                (gaming WMI, misc 0x06)
  *   - battery voltage / current / temperature hwmon  (battery WMI, SBS commands)
  *   - RGB lighting: keyboard, its four zones, light bar and lid logo
  *     (gaming WMI, methods 20/21, 6/7 and 12/13)
@@ -31,6 +33,7 @@
 #include <linux/dmi.h>
 #include <linux/wmi.h>
 #include <linux/platform_device.h>
+#include <linux/delay.h>
 #include <linux/hwmon.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
@@ -50,14 +53,33 @@
 #define BATTERY_GUID	"79772EC5-04B1-4BFD-843C-61E7F77B6CC9"
 
 /* AcerGamingFunction */
+#define GAMING_SET_PROFILE		1
+#define GAMING_GET_PROFILE		3
 #define GAMING_SET_RGB_ZONE		6
 #define GAMING_GET_RGB_ZONE		7
 #define GAMING_SET_LED_COLOR		12
 #define GAMING_GET_LED_COLOR		13
 #define GAMING_SET_KB_BACKLIGHT		20
 #define GAMING_GET_KB_BACKLIGHT		21
+#define GAMING_SET_MISC_SETTING		22
 #define GAMING_GET_MISC_SETTING		23
+#define MISC_BOOT_SOUND			0x06
 #define MISC_SUPPORTED_PROFILES		0x0A
+#define MISC_VALUE_SHIFT		8		/* byte 1, in and out */
+#define BOOT_SOUND_PROBE_TRIES		4
+
+/*
+ * LCD overdrive, as Linuwu-Sense drives it: GetGamingProfile(0) answers
+ * exactly LCD_OD_GET_OFF or LCD_OD_GET_ON (byte 3 = 1, byte 6 = state);
+ * SetGamingProfile takes selector 0x10 in byte 0 and the state in byte 6.
+ * Any other answer (byte 6 = 0xFF on the ANV15-52, status 1 on the Aspire
+ * AG15-71P, a garbled read) means no overdrive.
+ */
+#define LCD_OD_GET_OFF			0x0000000001000000ULL
+#define LCD_OD_GET_ON			0x0001000001000000ULL
+#define LCD_OD_SET			0x10ULL
+#define LCD_OD_STATE_SHIFT		48		/* byte 6 */
+#define LCD_OD_PROBE_TRIES		3
 
 /*
  * Lighting (docs/firmware-wmi.md section 11, after Linuwu-Sense, predator-sense
@@ -119,6 +141,8 @@ struct extras_data {
 	bool has_kbd_timeout;
 	bool has_usb_charging;
 	bool has_gaming;
+	bool has_lcd_overdrive;
+	bool has_boot_sound;
 	bool has_battery;
 	bool has_kbd_rgb;
 	bool has_kbd_zones;
@@ -458,6 +482,195 @@ static ssize_t supported_profiles_show(struct device *dev,
 	return n;
 }
 static DEVICE_ATTR_RO(supported_profiles);
+
+/* ------------------------------------------------------------------ */
+/* LCD overdrive                                                        */
+
+/* 0 with the state in *on; -EOPNOTSUPP when the answer is not a known one */
+static int lcd_overdrive_get(u8 *on)
+{
+	u64 out;
+	int ret;
+
+	ret = extras_call_u32(GAMING_GUID, GAMING_GET_PROFILE, 0, &out);
+	if (ret)
+		return ret;
+	if (out != LCD_OD_GET_OFF && out != LCD_OD_GET_ON)
+		return -EOPNOTSUPP;
+	*on = out == LCD_OD_GET_ON;
+	return 0;
+}
+
+/*
+ * The format comes from Linuwu-Sense, not from a test on hardware here, so
+ * the firmware's own readback decides: a write counts only when the state
+ * read afterwards is the one written.
+ */
+static int lcd_overdrive_set(struct device *dev, u8 on)
+{
+	u64 in = LCD_OD_SET | ((u64)on << LCD_OD_STATE_SHIFT);
+	u64 out;
+	u8 now = 0;
+	int ret;
+
+	ret = extras_call_u64(GAMING_GUID, GAMING_SET_PROFILE, in, &out);
+	if (ret)
+		return ret;
+	ret = lcd_overdrive_get(&now);
+	if (!ret && now == on)
+		return 0;
+	dev_warn(dev, "lcd overdrive %u not taken: set answered 0x%llx, readback %d/%u\n",
+		 on, out, ret, now);
+	if (extras_status(out))
+		return extras_status(out);
+	return ret ? ret : -EIO;
+}
+
+/* Retries only a failed call: any answer from the firmware is final. */
+static bool lcd_overdrive_probe(void)
+{
+	int i, ret = -EIO;
+	u8 tmp;
+
+	for (i = 0; i < LCD_OD_PROBE_TRIES; i++) {
+		if (i)
+			msleep(100);
+		ret = lcd_overdrive_get(&tmp);
+		if (ret == 0 || ret == -EOPNOTSUPP)
+			break;
+	}
+	return ret == 0;
+}
+
+static ssize_t lcd_overdrive_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	u8 on;
+	int ret = lcd_overdrive_get(&on);
+
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "%u\n", on);
+}
+
+static ssize_t lcd_overdrive_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	bool on;
+	int ret;
+
+	ret = kstrtobool(buf, &on);
+	if (ret)
+		return ret;
+	ret = lcd_overdrive_set(dev, on);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(lcd_overdrive);
+
+/* ------------------------------------------------------------------ */
+/* Boot animation and sound                                             */
+
+/*
+ * Misc setting 6, as Linuwu-Sense drives it: byte 1 of the answer is 1 when
+ * the firmware plays its boot animation and sound, 0 when it does not; the
+ * Set takes the same value in byte 1. Firmware without the feature answers
+ * status 1 (Nitro ANV15-52); any value other than 0 or 1 is not taken as
+ * the feature either.
+ */
+static int boot_sound_get(u8 *on)
+{
+	u64 out;
+	u8 value;
+	int ret;
+
+	ret = extras_call_u32(GAMING_GUID, GAMING_GET_MISC_SETTING,
+			      MISC_BOOT_SOUND, &out);
+	if (ret)
+		return ret;
+	ret = extras_status(out);
+	if (ret)
+		return ret;
+	value = (out >> MISC_VALUE_SHIFT) & 0xff;
+	if (value > 1)
+		return -EPROTO;
+	*on = value;
+	return 0;
+}
+
+/* Not tried on hardware here either: the readback decides, as for overdrive. */
+static int boot_sound_set(struct device *dev, u8 on)
+{
+	u64 in = MISC_BOOT_SOUND | ((u64)on << MISC_VALUE_SHIFT);
+	u64 out;
+	u8 now = 0;
+	int ret;
+
+	ret = extras_call_u64(GAMING_GUID, GAMING_SET_MISC_SETTING, in, &out);
+	if (ret)
+		return ret;
+	ret = extras_status(out);
+	if (ret)
+		return ret;
+	ret = boot_sound_get(&now);
+	if (!ret && now == on)
+		return 0;
+	dev_warn(dev, "boot sound %u not taken: readback %d/%u\n", on, ret, now);
+	return ret ? ret : -EIO;
+}
+
+/*
+ * Two equal answers in a row. Unlike the overdrive's 8-byte answer, a 0 or
+ * 1 in byte 1 is easy to get by accident from a call racing another
+ * module's (docs/firmware-wmi.md §9), and a stray status 0 must not show
+ * the switch where the firmware has no such setting. Status 1 is final.
+ */
+static bool boot_sound_probe(void)
+{
+	u8 on, last = 0;
+	int i, ret, equal = 0;
+
+	for (i = 0; i < BOOT_SOUND_PROBE_TRIES && equal < 2; i++) {
+		if (i)
+			msleep(100);
+		ret = boot_sound_get(&on);
+		if (ret == -EOPNOTSUPP)
+			return false;
+		if (ret) {
+			equal = 0;
+			continue;
+		}
+		equal = (equal && on == last) ? equal + 1 : 1;
+		last = on;
+	}
+	return equal >= 2;
+}
+
+static ssize_t boot_sound_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	u8 on;
+	int ret = boot_sound_get(&on);
+
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "%u\n", on);
+}
+
+static ssize_t boot_sound_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	bool on;
+	int ret;
+
+	ret = kstrtobool(buf, &on);
+	if (ret)
+		return ret;
+	ret = boot_sound_set(dev, on);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(boot_sound);
 
 /* ------------------------------------------------------------------ */
 /* RGB lighting                                                         */
@@ -831,6 +1044,10 @@ static umode_t extras_attr_is_visible(struct kobject *kobj,
 	if (attr == &dev_attr_supported_profiles.attr ||
 	    attr == &dev_attr_supported_profiles_mask.attr)
 		return d->has_gaming ? attr->mode : 0;
+	if (attr == &dev_attr_lcd_overdrive.attr)
+		return d->has_lcd_overdrive ? attr->mode : 0;
+	if (attr == &dev_attr_boot_sound.attr)
+		return d->has_boot_sound ? attr->mode : 0;
 	if (attr == &dev_attr_kbd_rgb.attr)
 		return d->has_kbd_rgb ? lighting_mode(attr) : 0;
 	if (attr == &dev_attr_kbd_rgb_zones.attr)
@@ -848,6 +1065,8 @@ static struct attribute *extras_attrs[] = {
 	&dev_attr_usb_charging.attr,
 	&dev_attr_supported_profiles.attr,
 	&dev_attr_supported_profiles_mask.attr,
+	&dev_attr_lcd_overdrive.attr,
+	&dev_attr_boot_sound.attr,
 	&dev_attr_kbd_rgb.attr,
 	&dev_attr_kbd_rgb_zones.attr,
 	&dev_attr_lightbar_rgb.attr,
@@ -878,6 +1097,8 @@ static int extras_probe(struct platform_device *pdev)
 	}
 	d->has_gaming = wmi_has_guid(GAMING_GUID);
 	d->profiles_err = d->has_gaming ? profiles_get(&d->profiles_mask) : -ENODEV;
+	d->has_lcd_overdrive = d->has_gaming && lcd_overdrive_probe();
+	d->has_boot_sound = d->has_gaming && boot_sound_probe();
 	if (d->has_gaming) {
 		d->has_kbd_rgb = kbbl_get(KBBL_TARGET_KBD, NULL) == 0;
 		d->has_kbd_zones = d->has_kbd_rgb &&
@@ -901,15 +1122,17 @@ static int extras_probe(struct platform_device *pdev)
 
 	if (d->profiles_err)
 		dev_info(&pdev->dev,
-			 "kbd timeout: %s, usb charging: %s, profiles: not read (%d)%s, battery: %s\n",
+			 "kbd timeout: %s, usb charging: %s, profiles: not read (%d)%s, lcd overdrive: %s, boot sound: %s, battery: %s\n",
 			 d->has_kbd_timeout ? "yes" : "no", d->has_usb_charging ? "yes" : "no",
 			 d->profiles_err, d->has_gaming ? ", asked again on each read" : "",
+			 d->has_lcd_overdrive ? "yes" : "no", d->has_boot_sound ? "yes" : "no",
 			 d->has_battery ? "yes" : "no");
 	else
 		dev_info(&pdev->dev,
-			 "kbd timeout: %s, usb charging: %s, profiles: mask 0x%02x, battery: %s\n",
+			 "kbd timeout: %s, usb charging: %s, profiles: mask 0x%02x, lcd overdrive: %s, boot sound: %s, battery: %s\n",
 			 d->has_kbd_timeout ? "yes" : "no", d->has_usb_charging ? "yes" : "no",
-			 d->profiles_mask, d->has_battery ? "yes" : "no");
+			 d->profiles_mask, d->has_lcd_overdrive ? "yes" : "no",
+			 d->has_boot_sound ? "yes" : "no", d->has_battery ? "yes" : "no");
 	if (d->has_kbd_rgb || d->has_lightbar || d->has_logo)
 		dev_info(&pdev->dev,
 			 "lighting: keyboard: %s, zones: %s, light bar: %s, logo: %s, set calls: %s\n",

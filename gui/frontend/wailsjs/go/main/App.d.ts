@@ -45,6 +45,8 @@ export function SetAppSync(arg1:boolean):Promise<void>;
 
 export function SetAutostart(arg1:boolean):Promise<void>;
 
+export function SetBootSound(arg1:boolean):Promise<void>;
+
 export function SetChargeLimit(arg1:boolean):Promise<void>;
 
 export function SetFanMode(arg1:string,arg2:string):Promise<void>;
@@ -55,6 +57,8 @@ export function SetKeyboardTimeout(arg1:number):Promise<void>;
 
 export function SetLang(arg1:string):Promise<void>;
 
+export function SetLcdOverdrive(arg1:boolean):Promise<void>;
+
 export function SetLight(arg1:string,arg2:Record<string, any>):Promise<void>;
 
 export function SetMode(arg1:string):Promise<void>;
@@ -62,6 +66,8 @@ export function SetMode(arg1:string):Promise<void>;
 export function SetSenseKey(arg1:string):Promise<void>;
 
 export function SetTrayShown(arg1:boolean):Promise<void>;
+
+export function SetTurboKey(arg1:string):Promise<void>;
 
 export function SetUpdateAutoCheck(arg1:boolean):Promise<void>;
 

@@ -14,14 +14,24 @@ import type { Page } from './page'
 
 const appIcon = { nitro: iconNitro, predator: iconPredator, acer: iconAcer }[flavor]
 
+// Settings the firmware only turns on or off (System.LcdOverdrive, System.BootSound):
+// a switch row each, hidden where the firmware has none.
+const FIRMWARE_SWITCHES = [
+  { attr: 'data-overdrive', capability: 'lcd_overdrive', property: 'LcdOverdrive', text: 'set.overdrive', set: App.SetLcdOverdrive },
+  { attr: 'data-boot', capability: 'boot_sound', property: 'BootSound', text: 'set.boot', set: App.SetBootSound },
+]
+
 export function settings(): Page {
   const root = elementFrom(`<section>
     <div class="page-head"><div><h1>${t('set.title')}</h1><p>${t('set.sub')}</p></div></div>
     <div class="card" data-machine>
       <h2>${t('set.machine')}</h2>
       <div class="setting" data-usb-row><div class="label"><b>${t('set.usb')}</b><span>${t('set.usb_hint')}</span></div>${SegmentedControl('data-usb')}</div>
+      ${FIRMWARE_SWITCHES.map(setting => `<div class="setting" ${setting.attr}-row><div class="label"><b>${t(setting.text)}</b><span>${t(setting.text + '_hint')}</span></div>${Switch(setting.attr)}</div>`).join('')}
       <div class="setting" data-key-row><div class="label"><b>${t('set.key')}</b><span>${t('set.key_hint')}</span></div>
         ${SegmentedControl('data-key', [{ value: 'app', label: t('set.key_app') }, { value: 'cycle', label: t('set.key_cycle') }])}</div>
+      <div class="setting" data-turbo-key-row><div class="label"><b>${t('set.turbo_key')}</b><span>${t('set.turbo_key_hint')}</span></div>
+        ${SegmentedControl('data-turbo-key', [{ value: 'turbo', label: t('set.turbo_key_turbo') }, { value: 'cycle', label: t('set.turbo_key_cycle') }])}</div>
       <div class="setting"><div class="label"><b>${t('set.reload')}</b><span>${t('set.reload_hint')}</span></div><button class="btn" data-reload>${t('set.reload')}</button></div>
       <div class="setting hidden" data-setup-row><div class="label"><b>${t('set.setup')}</b><span data-setup-hint></span></div><button class="btn" data-setup>${t('set.setup_open')}</button></div>
     </div>
@@ -62,7 +72,13 @@ export function settings(): Page {
   // ---- this machine ----
   const usbCharging = bindSegmentedControl(find(root, '[data-usb]'), value => runAction(App.SetUsbCharging(Number(value))))
   let builtUsbLevels = ''
+  const firmwareSwitches = FIRMWARE_SWITCHES.map(setting => {
+    const checkbox = find<HTMLInputElement>(root, `[${setting.attr}]`)
+    bindSwitch(checkbox, isOn => runAction(setting.set(isOn)))
+    return { ...setting, checkbox }
+  })
   const senseKey = bindSegmentedControl(find(root, '[data-key]'), value => runAction(App.SetSenseKey(value)))
+  const turboKey = bindSegmentedControl(find(root, '[data-turbo-key]'), value => runAction(App.SetTurboKey(value)))
   find(root, '[data-reload]').onclick = () => runAction(App.Reload(), t('done'))
   find(root, '[data-setup]').onclick = () => openSetup()
 
@@ -191,6 +207,11 @@ export function settings(): Page {
       }
       usbCharging.select(current.battery?.UsbCharging)
 
+      for (const setting of firmwareSwitches) {
+        setHidden(root, `[${setting.attr}-row]`, !capabilities()[setting.capability])
+        setting.checkbox.checked = !!current.system?.[setting.property]
+      }
+
       setHidden(root, '[data-setup-row]', !setupItems().length)
       setText(root, '[data-setup-hint]', isSetupPending() ? t('set.setup_pending') : t('set.setup_reboot'))
 
@@ -198,6 +219,10 @@ export function settings(): Page {
       // without thermal profiles the key can only open the app
       senseKey.setOptionHidden('cycle', !capabilities().profiles?.length)
       senseKey.select(current.system?.SenseKey)
+
+      // shown once acerd has seen the key; without Turbo in the firmware it can only cycle
+      setHidden(root, '[data-turbo-key-row]', !capabilities().turbo_key || !capabilities().profiles?.includes('performance'))
+      turboKey.select(current.system?.TurboKey)
 
       renderAbout(current)
     },

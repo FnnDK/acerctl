@@ -10,9 +10,10 @@ import (
 	"acerctl/daemon/usercfg"
 )
 
-// The session agent (acer-tray) shows the tray icon and opens this app on
-// the Sense key. It starts at login (XDG autostart) and exits when neither
-// is wanted; the GUI tells it about changes and starts it when needed.
+// The session agent (acer-tray) shows the tray icon, opens this app on the
+// Sense key and announces the Turbo key. It starts at login (XDG autostart)
+// and exits when none is wanted; the GUI tells it about changes and starts
+// it when needed.
 
 const (
 	agentName   = "io.github.fnndk.AcerTray"
@@ -60,6 +61,11 @@ func (a *App) SetSenseKey(action string) error {
 	return nil
 }
 
+// SetTurboKey chooses what the Turbo key does: "turbo" or "cycle" (daemon).
+func (a *App) SetTurboKey(action string) error {
+	return a.call(client.IfSystem, "SetTurboKey", action)
+}
+
 // ensureAgent reloads a running agent or starts one when it has a job.
 func (a *App) ensureAgent() {
 	conn := a.sessionBus // opened for the title bar; not on desktops with a system frame
@@ -79,6 +85,9 @@ func (a *App) ensureAgent() {
 	if daemonClient, err := a.client(); err == nil {
 		if senseKey, err := daemonClient.Property(client.IfSystem, "SenseKey"); err == nil && senseKey.Value() == "app" {
 			isNeeded = true
+		}
+		if capabilities, err := daemonClient.Property(client.IfSystem, "Capabilities"); err == nil && client.PlainMap(capabilities)["turbo_key"] == true {
+			isNeeded = true // it announces the Turbo key's presses
 		}
 	}
 	if !isNeeded {

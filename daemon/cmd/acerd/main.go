@@ -32,11 +32,21 @@ func main() {
 		statePath           = flag.String("state", state.DefaultPath, "state file")
 		senseKey            = flag.String("sense-key", "cycle", "default action of the Sense key until one is chosen over D-Bus: cycle (thermal profile) or app (the session agent opens the app; 'none' is an alias)")
 		isDebug             = flag.Bool("debug", false, "debug logging")
+		shouldWatchTurboKey = flag.Bool("watch-turbo-key", false, "print each Acer WMI event and what the thermal profile did with it, to tell how the Turbo key arrives (needs no root), then exit on Ctrl-C")
 		showVersion         = flag.Bool("version", false, "print the version and exit")
 	)
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(Version)
+		return
+	}
+	if *shouldWatchTurboKey {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := hw.WatchTurboKey(ctx, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "acerd:", err)
+			os.Exit(1)
+		}
 		return
 	}
 	level := slog.LevelInfo

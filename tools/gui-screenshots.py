@@ -17,8 +17,9 @@ machine in use: Performance mode, fans at max and three scenarios with App
 Sync on (the AG15-71P has no modes, fans or keyboard for a scenario), and
 the Predator's lights on. The Monitor page collects --monitor-wait seconds of
 history and is shown on its 2 min window. Pages in EXTRA_SHOTS get more
-captures: further down a long page, an open colour picker. `wails dev` also
-opens its own window on the desktop meanwhile.
+captures: further down a long page, an open colour picker, the app picker
+of a scenario. `wails dev` also opens its own window on the desktop
+meanwhile.
 
 Needs: daemon/acerd and daemon/acerctl built (sh packaging/install-daemon.sh
 build), wails, google-chrome (or chromium) and python3-websocket.
@@ -82,6 +83,12 @@ EXTRA_SHOTS = {
         ('-color', "(() => { const main = document.querySelector('main'); main.scrollTop = main.scrollHeight;"
                    " return !!main.querySelector('.color-picker') })()",
                    "[...document.querySelectorAll('main .color-picker')].pop().click()"),
+    ],
+    'scenarios': [
+        # the app picker, from the first scenario's editor: the apps installed where the tool runs
+        ('-apps', "(() => { const edit = document.querySelector('main [data-action=edit]');"
+                  " if (!edit) return false; edit.click(); return true })()",
+         "document.querySelector('.dialog [data-pick]').click()"),
     ],
 }
 

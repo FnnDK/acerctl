@@ -1,6 +1,7 @@
 // Package rules holds the pure policy of the daemon: which thermal profiles
-// are allowed on which power source, how the Sense key cycles, and how the
-// five Acer modes map onto the three power-profiles-daemon profiles.
+// are allowed on which power source, how the Sense and Turbo keys move
+// between them, and how the five Acer modes map onto the three
+// power-profiles-daemon profiles.
 // See docs/api-dbus.md §4 and §11.
 package rules
 
@@ -62,6 +63,36 @@ func Next(allowed []string, current string) string {
 		}
 	}
 	return allowed[0]
+}
+
+// Why the Turbo key could not turn Turbo on (System.TurboKeyPressed).
+const (
+	RefusedOnBattery = "battery" // Turbo needs AC
+	RefusedLowCharge = "charge"  // Turbo needs TurboMinPercent of charge
+)
+
+// ToggleTurbo is the Turbo key's "turbo" action from the current profile:
+// Turbo (performance) off, back to the mode before it (back, when still
+// allowed), or on when allowed. When Turbo cannot go on now the profile
+// stays (moved into allowed if needed) and refusal says why.
+func ToggleTurbo(current, back string, power hw.Power, allowed []string) (target, refusal string) {
+	if back == "performance" {
+		back = ""
+	}
+	if current == "performance" {
+		return Fallback(allowed, back), ""
+	}
+	if Contains(allowed, "performance") {
+		return "performance", ""
+	}
+	refusal = RefusedLowCharge
+	if power.Source != "ac" {
+		refusal = RefusedOnBattery
+	}
+	if Contains(allowed, current) {
+		return current, refusal
+	}
+	return Fallback(allowed, back), refusal
 }
 
 // Fallback is the profile to apply when the current one became forbidden:

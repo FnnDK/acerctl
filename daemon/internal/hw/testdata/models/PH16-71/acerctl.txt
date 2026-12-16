@@ -53,6 +53,7 @@
     "List": []
   },
   "System": {
+    "BootSound": false,
     "Capabilities": {
       "battery": {
         "calibration": true,
@@ -103,6 +104,7 @@
         30
       ]
     },
+    "LcdOverdrive": false,
     "Model": {
       "bios": "V1.31",
       "kernel": "7.2.10-200.fc44.x86_64",
@@ -116,6 +118,7 @@
     },
     "SenseKey": "cycle",
     "Setup": [],
+    "TurboKey": "turbo",
     "Version": "VERSION"
   }
 }
@@ -138,6 +141,12 @@ acerctl: not supported: keyboard backlight timeout is not available on this hard
 [exit 1]
 $ acerctl usb-charging 20
 [exit 0]
+$ acerctl lcd-overdrive on
+acerctl: not supported: LCD overdrive is not available on this hardware
+[exit 1]
+$ acerctl boot-sound off
+acerctl: not supported: boot animation and sound is not available on this hardware
+[exit 1]
 $ acerctl battery limit off
 [exit 0]
 $ acerctl battery limit on
@@ -199,6 +208,7 @@ $ acerctl battery calibrate start
     "List": []
   },
   "System": {
+    "BootSound": false,
     "Capabilities": {
       "battery": {
         "calibration": true,
@@ -249,6 +259,7 @@ $ acerctl battery calibrate start
         30
       ]
     },
+    "LcdOverdrive": false,
     "Model": {
       "bios": "V1.31",
       "kernel": "7.2.10-200.fc44.x86_64",
@@ -262,6 +273,7 @@ $ acerctl battery calibrate start
     },
     "SenseKey": "cycle",
     "Setup": [],
+    "TurboKey": "turbo",
     "Version": "VERSION"
   }
 }
