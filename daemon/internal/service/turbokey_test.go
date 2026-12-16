@@ -64,7 +64,7 @@ func hasTurboKeyCapability(conn *dbus.Conn) bool {
 
 func TestTurboKeyTogglesTurbo(t *testing.T) {
 	startPrivateBus(t)
-	_, conn := startModelDaemon(t, "PH16-71")
+	_, conn := startSimulatedDaemon(t, "PH16-71")
 	presses := watchTurboKey(t, conn)
 	if hasTurboKeyCapability(conn) {
 		t.Fatal("turbo_key before any press")
@@ -119,7 +119,7 @@ func TestTurboKeyTogglesTurbo(t *testing.T) {
 
 func TestTurboKeyWithoutTurboCycles(t *testing.T) {
 	startPrivateBus(t)
-	_, conn := startModelDaemon(t, "ANV15-52")
+	_, conn := startSimulatedDaemon(t, "ANV15-52")
 	presses := watchTurboKey(t, conn)
 	if err := callDaemon(conn, ifSystem+".SetTurboKey", "cycle"); err == nil {
 		t.Error("SetTurboKey accepted before the first press")
@@ -135,7 +135,7 @@ func TestTurboKeyWithoutTurboCycles(t *testing.T) {
 // A profile change without a WMI event is someone else's write, not a press.
 func TestProfileWriteIsNotTurboKey(t *testing.T) {
 	startPrivateBus(t)
-	daemon, conn := startModelDaemon(t, "PH16-71")
+	daemon, conn := startSimulatedDaemon(t, "PH16-71")
 	presses := watchTurboKey(t, conn)
 	if err := daemon.hw.Profiles.Set("performance"); err != nil {
 		t.Fatal(err)

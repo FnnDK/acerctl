@@ -11,7 +11,7 @@ Technical reference for what the BIOS of an Acer Nitro/Predator exposes to the o
 | Manual/max fan | hwmon `acer` `pwm1`/`pwm2` + `pwm*_enable` (0 max, 1 manual, 2 auto) | Only with the `.pwm` quirk or `force_caps=0x1C26` (bits wireless, bluetooth, function-mode, profile, hwmon, pwm). The model is not in the driver's DMI table. |
 | Airplane mode key | `acer_wireless` (ACPI `10251229`) + `acer_wmi` rfkill | — |
 | Sense key (NitroSense button) | PS/2 keyboard, scancode `0xF5` → `KEY_PROG1` (148) via systemd hwdb | **Not** a WMI event on this model; up to user space. |
-| Turbo / mode key | none on this model | On the Predators it is a WMI event that `acer_wmi` acts on (§13). |
+| Turbo / mode key | none on this model | On the Predators it is a WMI event that `acer_wmi` acts on (§14). |
 | Fn hotkeys | EC `_Qxx` → `HKEV` → WMI event `676AA15E…` handled by `acer_wmi` (0x84 = keyboard backlight toggle, 0x61/0x62/0x63 brightness) | — |
 | 80 % charge limit, calibration, battery temperature | `acer-wmi-battery` (battery GUID, methods 19/20/21) | Out-of-tree module, coexists with `acer_wmi`. |
 | Audio, Wi-Fi, GPU | `sof-hda-dsp` + Realtek, `mt7921`, `nvidia`/`i915` | — |
@@ -47,7 +47,7 @@ Technical reference for what the BIOS of an Acer Nitro/Predator exposes to the o
 | 14 SetGamingFanBehavior | u16 bitmap + 2-bit mode at `16 + 2·i` (1 auto, 2 max, 3 manual) | e.g. `0x410009` both auto, `0x820009` both max, `0xC30009` both manual |
 | 17 GetGamingFanSpeed / 16 Set | byte 0 = fan id (1 CPU, 4 GPU), byte 1 = speed (`pct·256/100`) | only ids 1 and 4 respond |
 | 19 GetGamingFanTable | — | not supported on this model (status 1) |
-| 3 GetGamingProfile(0) | — | `00 00 00 01 00 00 ff 00`; in Linuwu byte 6 = 1 means LCD overdrive on → here 0xFF (not available) |
+| 3 GetGamingProfile(0) | — | `00 00 00 01 00 00 ff 00`: byte 6 is the LCD overdrive state, 0xFF here = not available (§13) |
 | 21 GetGamingKBBacklight, 7 GetGamingRgbKb | — | status 1 for any input: no RGB/zone keyboard API (single-color backlight) |
 | 4/11/13 LEDs | — | status 1/2: no Turbo key LED, light bar or logo |
 | 25 GetCPUOverclockingProfile | — | ReturnCode 1: no CPU OC |
@@ -80,7 +80,7 @@ Bit 0x08 of the keyboard response is the same one `WMID.GOTS(0x84)` returns when
 - Keyboard: single color; configurable 30 s timeout (APGe). Whether it has a numeric keypad (it does) is not reported anywhere: no WMI method answers it, no DMI type 170 code describes the layout (§5), and `atkbd` advertises every keypad key on any keyboard. `acerd` takes it from the screen size in the model name (`numpad`, api-dbus §3).
 - Off-state USB charging: 0/10/20/30 %.
 - Battery: 80 % limit, calibration, voltage/current/temperature; no adaptive charging.
-- None: RGB/zones, extra LEDs, CPU OC, fan table; boot sound and LCD overdrive have no known path.
+- None: RGB/zones, extra LEDs, CPU OC, fan table, LCD overdrive (method 3 answers 0xFF, §13); boot sound has no known path.
 
 ### Validation of the `acer-wmi-extras` module (ANV15-52, 2026-10-12)
 
@@ -130,7 +130,7 @@ No Predator has been tested by this project. The simulated Predators (`acerd --s
 - **Light bar, PH16-71** (PS §4, §10): speed 1–5, brightness 0–100; effect 0 is a solid colour, not off. After boot or after being dark it stays off until **one breathing frame** is sent, although the readback already shows the new state. The bar has three physical zones but no per-zone path is known (PS §9, §11).
 - **USB keyboard, PH16-71** (Chicony `04F2:0117`, PS §7): SET_REPORT session `B1 00 00 00 00 00 00 4E`, `14 00 00 RR GG BB 00 00`, `08 02 <effect> <speed 1-9> <brightness 0-0x32> 01 <dir> <checksum>`; 13 effects plus off (predator-sense `keyboard_rgb.rs`: only wave and rainbow ignore the colour, only wave takes a direction, static has no speed); **no readback**; its own ~30 s idle timer (PS §24), which the keyboard timeout of §5 does not reach.
 - **Boot and resume** (PS §20, §22): the PH16-71 loses its lighting; `acerd` reapplies the last effect it set (`state.json`).
-- **Keys** (PS §14, §15, §25): the mode key is WMI event 0x7 / key 5, cycled by `acer_wmi` with `predator_v4` (the profile indices are those of §4: 0, 1, 4, 5, 6); how `acerd` handles it is §13. The PredatorSense key arrives as HID usage `0xFF81` on the keyboard's interface 2, with no evdev key: `acerd`'s Sense key detection (`KEY_PROG1`) does not see it yet.
+- **Keys** (PS §14, §15, §25): the mode key is WMI event 0x7 / key 5, cycled by `acer_wmi` with `predator_v4` (the profile indices are those of §4: 0, 1, 4, 5, 6); how `acerd` handles it is §14. The PredatorSense key arrives as HID usage `0xFF81` on the keyboard's interface 2, with no evdev key: `acerd`'s Sense key detection (`KEY_PROG1`) does not see it yet.
 
 How `acerd` maps this (`daemon/internal/hw/light.go`): devices `keyboard`, `lightbar`, `logo`; effect names as above, plus the USB keyboard's (`snake`, `ripple`, `rainbow`, `rain`, `lightning`, `spot`, `stars`, `fireball`, `snow`, `heartbeat`); brightness always in percent (scaling to 0–0x32 is a backend's job); direction `left` = 1, `right` = 2. There is no real backend yet: one needs a module or hidraw path tested on the hardware.
 
@@ -161,7 +161,37 @@ Source: a user's survey v3 report ([issue #2](https://github.com/FnnDK/acerctl/i
 - **Leftovers of another tool:** `/etc/modprobe.d/blacklist-acer_wmi.conf` and the `damx-daemon`/`linuwu_sense` units (Div-Acer-Manager-Max), as on the Aspire (issue #1); `acer_wmi` had been loaded by hand. `acerd`'s setup reports and offers to remove it (item `blacklist`, `docs/api-dbus.md` §2).
 - **Open:** probes (`tools/survey.sh --probes` with `acerd` stopped) for the SMM paths (method 3, misc settings 2/6/8/9, fan behaviour); what `FTBL` and `FMKY` mean.
 
-## 13. The Turbo key (mode key)
+## 13. LCD overdrive
+
+Source: [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense)'s `lcd_override` attribute (`predator_lcd_override_show`/`_store`), which it creates on its Predator and `nitro_v4` models from its DMI quirk table, without asking the firmware; [Div-Acer-Manager-Max](https://github.com/PXDiv/Div-Acer-Manager-Max) shows its switch whenever that file exists. Not tried on hardware by this project: none of the laptops seen so far has it.
+
+| Call | Value | Meaning |
+|---|---|---|
+| 3 GetGamingProfile, u32 `0` | `00 00 00 01 00 00 00 00` (`0x01000000`) | off |
+| | `00 00 00 01 00 00 01 00` (`0x0001000001000000`) | on |
+| 1 SetGamingProfile, u64 | `0x10` | off: selector 0x10 in byte 0, state in byte 6 |
+| | `0x0001000000000010` | on |
+
+Byte 0 of the answer is the status (§3); byte 3 is 1 in every answer seen, meaning unknown. Linuwu matches the two whole values and reads -1 for anything else. Answers on the laptops this project has data for:
+
+- **ANV15-52**: `00 00 00 01 00 00 ff 00`: status 0, byte 6 = 0xFF, so no overdrive.
+- **AG15-71P** (issue #1 probes): `01 00 00 00 00 00 00 00`: status 1, method not supported.
+- **AN515-58**: method 3 goes to SMM (§12) and the report has no probes.
+
+How acerctl uses it:
+
+- **Detection** (`acer-wmi-extras`, at probe): `lcd_overdrive` exists only when GetGamingProfile(0) answers exactly one of the two values above. Any other answer (0xFF, status 1, another layout, a reply garbled by a concurrent call, §9) leaves it out. A call that fails outright is tried up to three times, 100 ms apart; if it still fails, the attribute stays hidden until the module is reloaded. A miss only costs the feature, never a write the firmware did not announce.
+- **Write**: Linuwu's values, then a read. The write counts only when the state read back is the one written; otherwise the attribute returns the Set's status (or `-EIO`) and logs both answers (`lcd overdrive N not taken: …`).
+- **`acerd`**: capability `lcd_overdrive`, `System.LcdOverdrive` and `System.SetLcdOverdrive` (polkit `settings`), read every 30 s and after each write (`docs/api-dbus.md` §2). It is assumed that the firmware keeps the setting, as it keeps USB charging, so `acerd` neither restores it at boot nor puts it in scenarios.
+
+**Before the write is trusted**, someone with a laptop whose `acer-wmi-extras` probe line says `lcd overdrive: yes` should:
+
+1. Send a hardware report with the probes (`tools/survey.sh`, full mode; it already calls GetGamingProfile 0 and 1).
+2. As root, read `/sys/devices/platform/acer-wmi-extras/lcd_overdrive`, write the other value, read it back while watching fast motion on the panel, then write the first value back (`drivers/acer-wmi-extras/test.sh` does the toggle and the restore). `dmesg | grep 'lcd overdrive'` must print nothing but the probe line.
+3. Reboot and read it again. The same value confirms the assumption above; a reset means `acerd` has to restore it at boot.
+4. Say whether the panel changed at once or only after a reboot.
+
+## 14. The Turbo key (mode key)
 
 No laptop with the key has been tested by this project: the ANV15-52 has neither the key nor Turbo. Sources: the kernel's `acer-wmi.c` (`acer_wmi_notify`, `acer_thermal_profile_change`, `acer_toggle_turbo`, master of 2026-12) and `drivers/platform/wmi/core.c` (`wmi_notify_device`); [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense) (`turbo_sense/turbo_state`, `osd/linuwu_turbo_osd.py`); [wobqqq/predator-sense](https://github.com/wobqqq/predator-sense) (`config/linuwu_sense-options.conf`, `bin/turbo`); [cleyton1986/predator-sense](https://github.com/cleyton1986/predator-sense) `PH16-71-FINDINGS.md` §14 and §25 (PS §n, measured on a PH16-71).
 
@@ -182,4 +212,3 @@ Linuwu-Sense handles the same events; its `turbo_sense/turbo_state` (read-only, 
 A `platform_profile` change that `acerd` did not make and that follows a WMI event within a second is therefore the key: in mainline nothing else changes the profile inside the event handler (`acer_wmi` ignores the AC event), and changes made through the PPD or during a resume are already told apart (`docs/api-dbus.md` §11). The key-4 Turbo LED path changes no profile, so `acerd` does not see it and leaves it to `acer_wmi`; the fans going to maximum show in `Fans.State` within 60 s. How `acerd` acts on a press is `docs/api-dbus.md` §2 and §11.
 
 **Open, for a Predator owner** (`STATUS.md` lists the commands): which key number the key sends on each model (4 or 5), whether the ACPI netlink event arrives with each press, and whether the firmware itself changes the profile on AC events (which `acerd` guards against by ignoring presses within 2 s of a power source change).
-

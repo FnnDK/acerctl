@@ -83,6 +83,12 @@ type USBCharging interface {
 	Set(percent uint32) error
 }
 
+// LCDOverdrive is the panel's overdrive switch (acer-wmi-extras).
+type LCDOverdrive interface {
+	IsOn() (bool, error)
+	SetOn(isOn bool) error
+}
+
 // BatteryControl is the charge limit and calibration (acer-wmi-battery).
 type BatteryControl interface {
 	HasChargeLimit() bool
@@ -123,6 +129,7 @@ type Hardware struct {
 	Keyboard   Keyboard
 	Lights     Lighting
 	USB        USBCharging
+	Overdrive  LCDOverdrive
 	BatteryCtl BatteryControl
 	Battery    BatteryInfo
 	GPU        GPU
@@ -172,6 +179,9 @@ func (h *Hardware) Capabilities() map[string]interface{} {
 	}
 	if h.USB != nil {
 		capabilities["usb_charging"] = h.USB.Values()
+	}
+	if h.Overdrive != nil {
+		capabilities["lcd_overdrive"] = true
 	}
 	if h.BatteryCtl != nil || (h.Battery != nil && h.Battery.HasSensors()) {
 		batteryCapabilities := map[string]interface{}{

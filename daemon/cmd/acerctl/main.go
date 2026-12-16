@@ -42,7 +42,7 @@ Fans
   fan <cpu|gpu|all> auto|max      firmware curve / full speed
   fan <cpu|gpu|all> <percent>     manual speed
 
-Keyboard, lighting, battery, USB
+Keyboard, lighting, battery, USB, display
   kbd timeout <seconds>           backlight timeout (values in caps)
   light                           effect of each RGB lighting device
   light <device> [effect] [--color C[,C...]] [--speed N] [--brightness PCT]
@@ -53,6 +53,7 @@ Keyboard, lighting, battery, USB
   battery limit on|off            stop charging at 80 %
   battery calibrate start|stop    calibration (needs AC)
   usb-charging <percent>          charge USB devices while off (0 = off)
+  lcd-overdrive [on|off]          faster panel response, where the firmware has it
 
 Scenarios
   scenario [list]                 saved scenarios; * marks the active one
@@ -119,7 +120,7 @@ func main() {
 	commands := map[string]func([]string) error{
 		"status": runStatusCommand, "caps": runCapabilitiesCommand, "monitor": runMonitorCommand,
 		"mode": runModeCommand, "fan": runFanCommand, "fans": runFanCommand, "kbd": runKeyboardCommand, "light": runLightCommand,
-		"battery": runBatteryCommand, "usb-charging": runUSBChargingCommand,
+		"battery": runBatteryCommand, "usb-charging": runUSBChargingCommand, "lcd-overdrive": runLCDOverdriveCommand,
 		"scenario": runScenarioCommand, "scenarios": runScenarioCommand, "appsync": runAppSyncCommand,
 		"setup": runSetupCommand, "reload": runReloadCommand, "version": runVersionCommand, "update": runUpdateCommand,
 		"turbo-key": runTurboKeyCommand, "simulate": runSimulateCommand,
@@ -206,6 +207,9 @@ func runStatusCommand(args []string) error {
 		}
 	}
 	printRow("Battery", batteryLine(capabilities, battery))
+	if _, ok := capabilities["lcd_overdrive"]; ok {
+		printRow("Display", "LCD overdrive "+onOff(system["LcdOverdrive"].Value()))
+	}
 	// a scenario combines mode, fans and keyboard: nothing to show without them
 	_, hasProfiles := capabilities["profiles"]
 	_, hasFans := capabilities["fans"]
@@ -841,6 +845,30 @@ func runUSBChargingCommand(args []string) error {
 		return newUsageError("usb-charging takes a percentage or off, not %q", args[0])
 	}
 	return daemonClient.Call(client.IfBattery, "SetUsbCharging", nil, uint32(percent))
+}
+
+func runLCDOverdriveCommand(args []string) error {
+	if len(args) == 0 {
+		property, err := daemonClient.Property(client.IfSystem, "LcdOverdrive")
+		if err != nil {
+			return err
+		}
+		if isJSONOutput {
+			return printJSON(plain(property))
+		}
+		if ok, err := hasCapability("lcd_overdrive"); err != nil {
+			return err
+		} else if !ok {
+			fmt.Println("no LCD overdrive control: the firmware exposes none on this machine")
+			return nil
+		}
+		fmt.Println("LCD overdrive " + onOff(property.Value()))
+		return nil
+	}
+	if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
+		return newUsageError("lcd-overdrive [on|off]")
+	}
+	return daemonClient.Call(client.IfSystem, "SetLcdOverdrive", nil, args[0] == "on")
 }
 
 // ---- scenarios -------------------------------------------------------------

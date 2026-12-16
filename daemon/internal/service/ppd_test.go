@@ -101,13 +101,13 @@ func (f *fakePPD) written() []string {
 // startDaemon runs a simulated ANV15-52 on the private bus until the test ends.
 func startDaemon(t *testing.T) *dbus.Conn {
 	t.Helper()
-	_, conn := startModelDaemon(t, "ANV15-52")
+	_, conn := startSimulatedDaemon(t, "ANV15-52")
 	return conn
 }
 
-// startModelDaemon runs a simulated model (hw.SimModels) on the private bus
-// until the test ends.
-func startModelDaemon(t *testing.T, model string) (*Daemon, *dbus.Conn) {
+// startSimulatedDaemon runs acerd on a simulated model (one with thermal
+// profiles) on the session bus and waits for its export.
+func startSimulatedDaemon(t *testing.T, model string) (*Daemon, *dbus.Conn) {
 	t.Helper()
 	hardware, err := hw.Simulate(model)
 	if err != nil {

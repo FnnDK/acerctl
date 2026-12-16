@@ -14,7 +14,7 @@ import (
 func startScenarioDaemon(t *testing.T) (*Daemon, *dbus.Conn) {
 	t.Helper()
 	startPrivateBus(t)
-	return startModelDaemon(t, "ANV15-52")
+	return startSimulatedDaemon(t, "ANV15-52")
 }
 
 func call(t *testing.T, conn *dbus.Conn, method string, args ...interface{}) {

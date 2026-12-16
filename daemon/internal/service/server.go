@@ -45,7 +45,7 @@ const (
 	powerFallback = 30 * time.Second // with uevents
 	fansEvery     = 5 * time.Second  // RPM only (EC read, ~0.2 ms)
 	fansFullEvery = 60 * time.Second // mode and speed too (WMI, ~23 ms per fan): catches other writers
-	slowEvery     = 30 * time.Second // keyboard, USB charging, charge limit, calibration, health
+	slowEvery     = 30 * time.Second // keyboard, USB charging, LCD overdrive, charge limit, calibration, health
 	modeFallback  = 10 * time.Second // re-read platform_profile even without a poll() event
 	modeDebounce  = 150 * time.Millisecond
 	settleTimeout = 2 * time.Second // how long tuned gets to write platform_profile
@@ -205,6 +205,7 @@ func (d *Daemon) export() error {
 			"Model":        {Value: toVariants(d.hw.Model), Emit: prop.EmitTrue},
 			"SenseKey":     {Value: d.senseKey(), Emit: prop.EmitTrue},
 			"TurboKey":     {Value: d.turboKey(), Emit: prop.EmitTrue},
+			"LcdOverdrive": {Value: d.isLCDOverdriveOn(), Emit: prop.EmitTrue},
 			"Setup":        {Value: d.setupItems(), Emit: prop.EmitTrue},
 		},
 		ifMode: {
@@ -343,6 +344,7 @@ func (d *Daemon) refreshSlow() {
 	d.setProp(ifBattery, "ChargeLimit", d.isChargeLimitOn())
 	d.updateCalibrating()
 	d.setProp(ifBattery, "UsbCharging", d.usbCharging())
+	d.setProp(ifSystem, "LcdOverdrive", d.isLCDOverdriveOn())
 	d.setProp(ifBattery, "Health", d.health())
 }
 
@@ -780,6 +782,14 @@ func (d *Daemon) usbCharging() uint32 {
 	}
 	percent, _ := d.hw.USB.Get()
 	return percent
+}
+
+func (d *Daemon) isLCDOverdriveOn() bool {
+	if d.hw.Overdrive == nil {
+		return false
+	}
+	isOn, _ := d.hw.Overdrive.IsOn()
+	return isOn
 }
 
 func (d *Daemon) health() map[string]dbus.Variant {

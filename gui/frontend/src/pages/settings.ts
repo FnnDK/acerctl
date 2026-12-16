@@ -20,6 +20,7 @@ export function settings(): Page {
     <div class="card" data-machine>
       <h2>${t('set.machine')}</h2>
       <div class="setting" data-usb-row><div class="label"><b>${t('set.usb')}</b><span>${t('set.usb_hint')}</span></div>${SegmentedControl('data-usb')}</div>
+      <div class="setting" data-overdrive-row><div class="label"><b>${t('set.overdrive')}</b><span>${t('set.overdrive_hint')}</span></div>${Switch('data-overdrive')}</div>
       <div class="setting" data-key-row><div class="label"><b>${t('set.key')}</b><span>${t('set.key_hint')}</span></div>
         ${SegmentedControl('data-key', [{ value: 'app', label: t('set.key_app') }, { value: 'cycle', label: t('set.key_cycle') }])}</div>
       <div class="setting" data-turbo-key-row><div class="label"><b>${t('set.turbo_key')}</b><span>${t('set.turbo_key_hint')}</span></div>
@@ -64,6 +65,8 @@ export function settings(): Page {
   // ---- this machine ----
   const usbCharging = bindSegmentedControl(find(root, '[data-usb]'), value => runAction(App.SetUsbCharging(Number(value))))
   let builtUsbLevels = ''
+  const overdriveCheckbox = find<HTMLInputElement>(root, '[data-overdrive]')
+  bindSwitch(overdriveCheckbox, isOn => runAction(App.SetLcdOverdrive(isOn)))
   const senseKey = bindSegmentedControl(find(root, '[data-key]'), value => runAction(App.SetSenseKey(value)))
   const turboKey = bindSegmentedControl(find(root, '[data-turbo-key]'), value => runAction(App.SetTurboKey(value)))
   find(root, '[data-reload]').onclick = () => runAction(App.Reload(), t('done'))
@@ -193,6 +196,9 @@ export function settings(): Page {
         usbCharging.setOptions(usbLevels.map(level => ({ value: level, label: level === 0 ? t('set.usb_off') : t('set.usb_until', level) })))
       }
       usbCharging.select(current.battery?.UsbCharging)
+
+      setHidden(root, '[data-overdrive-row]', !capabilities().lcd_overdrive)
+      overdriveCheckbox.checked = !!current.system?.LcdOverdrive
 
       setHidden(root, '[data-setup-row]', !setupItems().length)
       setText(root, '[data-setup-hint]', isSetupPending() ? t('set.setup_pending') : t('set.setup_reboot'))

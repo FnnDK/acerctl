@@ -13,7 +13,7 @@ import (
 
 // The Turbo key (the mode key of PredatorSense laptops) never reaches user
 // space as a key: the firmware sends a WMI event that acer_wmi consumes,
-// moving platform_profile itself (docs/firmware-wmi.md §13). acerd sees the
+// moving platform_profile itself (docs/firmware-wmi.md §14). acerd sees the
 // WMI event through the WMI core's netlink copy and the profile change
 // through poll(); a change that comes with an event is a press, and acerd
 // puts its own choice on top of acer_wmi's.

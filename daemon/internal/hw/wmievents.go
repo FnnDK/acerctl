@@ -17,7 +17,7 @@ import (
 
 // acerEventGUID is the WMI event of Acer laptops: the Fn hotkeys, AC changes
 // and the gaming keys (the Turbo / mode key) all arrive there, and acer_wmi
-// holds its handler (docs/firmware-wmi.md §13).
+// holds its handler (docs/firmware-wmi.md §14).
 const acerEventGUID = "676AA15E-6A47-4D9F-A2CC-1E6D18D14026"
 
 // WMIEvents tells when the firmware sent an event on acerEventGUID. What
@@ -262,7 +262,7 @@ func cString(field []byte) string {
 // WatchTurboKey prints each event of acerEventGUID with the thermal profile
 // before it, right after it (acer_wmi's change) and a second later (what a
 // running acerd made of it), until ctx is done: how a Predator owner tells
-// how the Turbo key arrives (docs/firmware-wmi.md §13). It needs no root.
+// how the Turbo key arrives (docs/firmware-wmi.md §14). It needs no root.
 func WatchTurboKey(ctx context.Context, output io.Writer) error {
 	events := probeWMIEvents()
 	if events == nil {
