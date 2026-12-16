@@ -46,7 +46,7 @@ Technical reference for what the BIOS of an Acer Nitro/Predator exposes to the o
 | 14 SetGamingFanBehavior | u16 bitmap + 2-bit mode at `16 + 2·i` (1 auto, 2 max, 3 manual) | e.g. `0x410009` both auto, `0x820009` both max, `0xC30009` both manual |
 | 17 GetGamingFanSpeed / 16 Set | byte 0 = fan id (1 CPU, 4 GPU), byte 1 = speed (`pct·256/100`) | only ids 1 and 4 respond |
 | 19 GetGamingFanTable | — | not supported on this model (status 1) |
-| 3 GetGamingProfile(0) | — | `00 00 00 01 00 00 ff 00`; in Linuwu byte 6 = 1 means LCD overdrive on → here 0xFF (not available) |
+| 3 GetGamingProfile(0) | — | `00 00 00 01 00 00 ff 00`: byte 6 is the LCD overdrive state, 0xFF here = not available (§13) |
 | 21 GetGamingKBBacklight, 7 GetGamingRgbKb | — | status 1 for any input: no RGB/zone keyboard API (single-color backlight) |
 | 4/11/13 LEDs | — | status 1/2: no Turbo key LED, light bar or logo |
 | 25 GetCPUOverclockingProfile | — | ReturnCode 1: no CPU OC |
@@ -79,7 +79,7 @@ Bit 0x08 of the keyboard response is the same one `WMID.GOTS(0x84)` returns when
 - Keyboard: single color; configurable 30 s timeout (APGe). Whether it has a numeric keypad (it does) is not reported anywhere: no WMI method answers it, no DMI type 170 code describes the layout (§5), and `atkbd` advertises every keypad key on any keyboard. `acerd` takes it from the screen size in the model name (`numpad`, api-dbus §3).
 - Off-state USB charging: 0/10/20/30 %.
 - Battery: 80 % limit, calibration, voltage/current/temperature; no adaptive charging.
-- None: RGB/zones, extra LEDs, CPU OC, fan table; boot sound and LCD overdrive have no known path.
+- None: RGB/zones, extra LEDs, CPU OC, fan table, LCD overdrive (method 3 answers 0xFF, §13); boot sound has no known path.
 
 ### Validation of the `acer-wmi-extras` module (ANV15-52, 2026-10-12)
 
@@ -159,3 +159,33 @@ Source: a user's survey v3 report ([issue #2](https://github.com/FnnDK/acerctl/i
 - **Keyboard and keys:** internal i8042 keyboard; the reporter says the Sense key works (`KEY_PROG1`). The SinoWealth USB keyboard and mouse in the report are external. No EC HID device (`1025:174B`).
 - **Leftovers of another tool:** `/etc/modprobe.d/blacklist-acer_wmi.conf` and the `damx-daemon`/`linuwu_sense` units (Div-Acer-Manager-Max), as on the Aspire (issue #1); `acer_wmi` had been loaded by hand. `acerd`'s setup reports and offers to remove it (item `blacklist`, `docs/api-dbus.md` §2).
 - **Open:** probes (`tools/survey.sh --probes` with `acerd` stopped) for the SMM paths (method 3, misc settings 2/6/8/9, fan behaviour); what `FTBL` and `FMKY` mean.
+
+## 13. LCD overdrive
+
+Source: [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense)'s `lcd_override` attribute (`predator_lcd_override_show`/`_store`), which it creates on its Predator and `nitro_v4` models from its DMI quirk table, without asking the firmware; [Div-Acer-Manager-Max](https://github.com/PXDiv/Div-Acer-Manager-Max) shows its switch whenever that file exists. Not tried on hardware by this project: none of the laptops seen so far has it.
+
+| Call | Value | Meaning |
+|---|---|---|
+| 3 GetGamingProfile, u32 `0` | `00 00 00 01 00 00 00 00` (`0x01000000`) | off |
+| | `00 00 00 01 00 00 01 00` (`0x0001000001000000`) | on |
+| 1 SetGamingProfile, u64 | `0x10` | off: selector 0x10 in byte 0, state in byte 6 |
+| | `0x0001000000000010` | on |
+
+Byte 0 of the answer is the status (§3); byte 3 is 1 in every answer seen, meaning unknown. Linuwu matches the two whole values and reads -1 for anything else. Answers on the laptops this project has data for:
+
+- **ANV15-52**: `00 00 00 01 00 00 ff 00`: status 0, byte 6 = 0xFF, so no overdrive.
+- **AG15-71P** (issue #1 probes): `01 00 00 00 00 00 00 00`: status 1, method not supported.
+- **AN515-58**: method 3 goes to SMM (§12) and the report has no probes.
+
+How acerctl uses it:
+
+- **Detection** (`acer-wmi-extras`, at probe): `lcd_overdrive` exists only when GetGamingProfile(0) answers exactly one of the two values above. Any other answer (0xFF, status 1, another layout, a reply garbled by a concurrent call, §9) leaves it out. A call that fails outright is tried up to three times, 100 ms apart; if it still fails, the attribute stays hidden until the module is reloaded. A miss only costs the feature, never a write the firmware did not announce.
+- **Write**: Linuwu's values, then a read. The write counts only when the state read back is the one written; otherwise the attribute returns the Set's status (or `-EIO`) and logs both answers (`lcd overdrive N not taken: …`).
+- **`acerd`**: capability `lcd_overdrive`, `System.LcdOverdrive` and `System.SetLcdOverdrive` (polkit `settings`), read every 30 s and after each write (`docs/api-dbus.md` §2). It is assumed that the firmware keeps the setting, as it keeps USB charging, so `acerd` neither restores it at boot nor puts it in scenarios.
+
+**Before the write is trusted**, someone with a laptop whose `acer-wmi-extras` probe line says `lcd overdrive: yes` should:
+
+1. Send a hardware report with the probes (`tools/survey.sh`, full mode; it already calls GetGamingProfile 0 and 1).
+2. As root, read `/sys/devices/platform/acer-wmi-extras/lcd_overdrive`, write the other value, read it back while watching fast motion on the panel, then write the first value back (`drivers/acer-wmi-extras/test.sh` does the toggle and the restore). `dmesg | grep 'lcd overdrive'` must print nothing but the probe line.
+3. Reboot and read it again. The same value confirms the assumption above; a reset means `acerd` has to restore it at boot.
+4. Say whether the panel changed at once or only after a reboot.

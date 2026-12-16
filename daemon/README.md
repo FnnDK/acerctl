@@ -7,7 +7,7 @@ Go daemon that exposes `io.github.fnndk.Acerd1` on the system bus and applies th
 ```
 cmd/acerd/      main: flags, probe or simulation, stop signal
 cmd/acerctl/   CLI: status, caps, monitor, mode, fan, kbd, battery, usb-charging,
-                      scenario, appsync, setup, reload (--json on every read)
+                      lcd-overdrive, scenario, appsync, setup, reload (--json on every read)
 client/               public D-Bus client (CLI now, GUI/tray later): constants,
                       typed errors (NotAllowed etc.), Monitor Subscribe
 internal/hw/          sysfs read/write backends (real.go) and simulated (sim.go);

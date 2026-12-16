@@ -41,6 +41,9 @@ func Probe() *Hardware {
 	if exists(filepath.Join(extrasDir, "usb_charging")) {
 		hardware.USB = &extrasUSB{}
 	}
+	if exists(filepath.Join(extrasDir, "lcd_overdrive")) {
+		hardware.Overdrive = extrasOverdrive{}
+	}
 	if batteryControl := probeBatteryControl(); batteryControl != nil {
 		hardware.BatteryCtl = batteryControl
 	}
@@ -380,7 +383,7 @@ func (ct *cpuThermal) Temps() (map[string]float64, error) {
 	return map[string]float64{"cpu": float64(milliCelsius) / 1000}, nil
 }
 
-// ---- acer-wmi-extras: keyboard timeout, USB charging -----------------------
+// ---- acer-wmi-extras: keyboard timeout, USB charging, LCD overdrive --------
 
 type extrasKeyboard struct{}
 
@@ -406,6 +409,22 @@ func (extrasUSB) Get() (uint32, error) {
 }
 func (extrasUSB) Set(percent uint32) error {
 	return writeStr(filepath.Join(extrasDir, "usb_charging"), strconv.FormatUint(uint64(percent), 10))
+}
+
+// extrasOverdrive exists only where the firmware answered the module's
+// probe with a known state; the module checks each write by reading back.
+type extrasOverdrive struct{}
+
+func (extrasOverdrive) IsOn() (bool, error) {
+	state, err := readInt(filepath.Join(extrasDir, "lcd_overdrive"))
+	return state == 1, err
+}
+func (extrasOverdrive) SetOn(isOn bool) error {
+	value := "0"
+	if isOn {
+		value = "1"
+	}
+	return writeStr(filepath.Join(extrasDir, "lcd_overdrive"), value)
 }
 
 // ---- acer-wmi-battery: charge limit, calibration ---------------------------

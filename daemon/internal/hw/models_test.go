@@ -177,6 +177,11 @@ func exercise(hardware *Hardware) map[string]interface{} {
 		read["usb_charging"], _ = hardware.USB.Get()
 		record("usb charging 20%", hardware.USB.Set(20))
 	}
+	if hardware.Overdrive != nil {
+		isOn, _ := hardware.Overdrive.IsOn()
+		read["lcd_overdrive"] = isOn
+		record(fmt.Sprintf("lcd overdrive %v", !isOn), hardware.Overdrive.SetOn(!isOn))
+	}
 	if hardware.BatteryCtl != nil {
 		isLimited, _ := hardware.BatteryCtl.ChargeLimit()
 		isCalibrating, _ := hardware.BatteryCtl.Calibrating()
