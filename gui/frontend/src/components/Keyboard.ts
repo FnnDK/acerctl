@@ -5,37 +5,51 @@ import type { Dict } from '../core'
 import { setEffectPreview, type LightDevice } from '../lightDevice'
 import './Keyboard.css'
 
-// The function row, then the main block as rows of key widths (in key units).
+// The main block under the function row, as rows of key widths in key units;
+// every row adds up to MAIN_UNITS.
 const ROWS = [
   [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2],
   [1.5, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.5],
   [1.8, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.2],
   [2.3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.7],
-  [1.2, 1.2, 1.2, 1.2, 6, 1.2, 1.2, 1, 1, 1], // ends with the arrows: left, up over down, right
+  [1.25, 1.25, 1.25, 1.25, 4.5, 1.25, 1.25, 1, 1, 1], // ends with the arrows: left, up over down, right
 ]
-// The numeric keypad beside the main block: [column, row, width, height] in
-// key units, rows counted as in ROWS; + and Enter take two rows.
-const NUMPAD = [
-  [0, 0], [1, 0], [2, 0], [3, 0],
-  [0, 1], [1, 1], [2, 1], [3, 1, 1, 2],
-  [0, 2], [1, 2], [2, 2],
-  [0, 3], [1, 3], [2, 3], [3, 3, 1, 2],
-  [0, 4, 2], [2, 4],
-]
-const KEY_UNIT = 34, KEY_GAP = 4, MAIN_WIDTH = 15 * KEY_UNIT, NUMPAD_GAP = 14, MARGIN = 14
+const MAIN_UNITS = 15
+// The numeric keypad beside the main block, as on the ANV15-52: one key per
+// row and column, three columns (0 is split like the keys above it).
+const NUMPAD_COLUMNS = 3
+// A 1-unit key is square; a key of n units spans n key pitches less one gap,
+// so every row ends on the same edge.
+const KEY_SIZE = 30, KEY_GAP = 4, KEY_PITCH = KEY_SIZE + KEY_GAP, KEY_RADIUS = 5
+const MAIN_WIDTH = MAIN_UNITS * KEY_PITCH - KEY_GAP
+const FUNCTION_KEY_HEIGHT = KEY_SIZE / 2, FUNCTION_ROW_GAP = 6 // function keys are half height
+const NUMPAD_KEY_WIDTH = 24 // keypad keys are narrower than the main ones
+const NUMPAD_WIDTH = NUMPAD_COLUMNS * (NUMPAD_KEY_WIDTH + KEY_GAP) - KEY_GAP
+// The frame is concentric with the keys: the same padding on every side, and
+// its corners round with the keys' radius plus that padding.
+const FRAME_STROKE = 3, FRAME_PADDING = 12, FRAME_RADIUS = KEY_RADIUS + FRAME_PADDING
+const KEYS_ORIGIN = FRAME_STROKE / 2 + FRAME_PADDING
+const KEYS_HEIGHT = FUNCTION_KEY_HEIGHT + FUNCTION_ROW_GAP + ROWS.length * KEY_PITCH - KEY_GAP
+const PIXELS_PER_UNIT = 560 / 538 // keys keep one on-screen size in both layouts
 
 // Each key carries its horizontal position (0-1) in data-x: zones are
 // vertical slices of the keyboard, and colourless effects paint a rainbow.
-// With the keypad it takes about the last quarter of the width, so on a
-// 4-zone keyboard it is the fourth zone.
+// With the keypad, the main block takes the first three quarters and the
+// keypad the last one, so on a 4-zone keyboard the keypad is the fourth zone.
 export function Keyboard(hasNumpad: boolean): string {
-  const width = hasNumpad ? MAIN_WIDTH + NUMPAD_GAP + 4 * KEY_UNIT + 3 * KEY_GAP : MAIN_WIDTH
+  const width = hasNumpad ? MAIN_WIDTH + KEY_GAP + NUMPAD_WIDTH : MAIN_WIDTH
+  const mainShare = hasNumpad ? 0.75 : 1
   const keys: string[] = []
-  const rowTop = (row: number) => MARGIN + row * (KEY_UNIT + KEY_GAP) - (row === 0 ? 0 : 8) // row 0 is the function row
+  const rowTop = (row: number) => KEYS_ORIGIN + (row === 0 ? 0 : FUNCTION_KEY_HEIGHT + FUNCTION_ROW_GAP + (row - 1) * KEY_PITCH) // row 0 is the function row
+  const positionOf = (centerX: number) => {
+    const offset = centerX - KEYS_ORIGIN
+    return offset <= MAIN_WIDTH ? mainShare * offset / MAIN_WIDTH
+      : mainShare + (1 - mainShare) * (offset - MAIN_WIDTH) / (width - MAIN_WIDTH)
+  }
   const fixed = (value: number) => value.toFixed(1)
   // a key; corners: radius of its top and bottom corners
-  const addKey = (x: number, y: number, keyWidth: number, keyHeight: number, corners: [number, number] = [5, 5]) => {
-    const position = `data-x="${((x - MARGIN + keyWidth / 2) / width).toFixed(3)}"`
+  const addKey = (x: number, y: number, keyWidth: number, keyHeight: number, corners: [number, number] = [KEY_RADIUS, KEY_RADIUS]) => {
+    const position = `data-x="${positionOf(x + keyWidth / 2).toFixed(3)}"`
     const [top, bottom] = corners
     if (top === bottom) {
       keys.push(`<rect class="key" ${position} x="${fixed(x)}" y="${y}" width="${fixed(keyWidth)}" height="${keyHeight}" rx="${top}"/>`)
@@ -43,31 +57,40 @@ export function Keyboard(hasNumpad: boolean): string {
     }
     keys.push(`<path class="key" ${position} d="M${fixed(x + top)} ${y}H${fixed(x + keyWidth - top)}A${top} ${top} 0 0 1 ${fixed(x + keyWidth)} ${y + top}V${y + keyHeight - bottom}A${bottom} ${bottom} 0 0 1 ${fixed(x + keyWidth - bottom)} ${y + keyHeight}H${fixed(x + bottom)}A${bottom} ${bottom} 0 0 1 ${fixed(x)} ${y + keyHeight - bottom}V${y + top}A${top} ${top} 0 0 1 ${fixed(x + top)} ${y}Z"/>`)
   }
-  // the function row spans the whole width, over the keypad too
-  const functionKeys = hasNumpad ? 19 : 15, functionKeyWidth = (width - KEY_GAP * (functionKeys - 1)) / functionKeys
-  for (let i = 0; i < functionKeys; i++) addKey(MARGIN + i * (functionKeyWidth + KEY_GAP), rowTop(0), functionKeyWidth, KEY_UNIT - 10)
+  // count equal function keys over [left, left + rowWidth]
+  const addFunctionKeys = (left: number, rowWidth: number, count: number) => {
+    const keyWidth = (rowWidth - KEY_GAP * (count - 1)) / count
+    for (let i = 0; i < count; i++) addKey(left + i * (keyWidth + KEY_GAP), rowTop(0), keyWidth, FUNCTION_KEY_HEIGHT)
+  }
+  const numpadLeft = KEYS_ORIGIN + MAIN_WIDTH + KEY_GAP
+  // the function row: 17 keys over the main block and one per keypad column
+  // (20 on the ANV15-52), or 15 without a keypad
+  addFunctionKeys(KEYS_ORIGIN, MAIN_WIDTH, hasNumpad ? 17 : 15)
+  if (hasNumpad) addFunctionKeys(numpadLeft, NUMPAD_WIDTH, NUMPAD_COLUMNS)
   ROWS.forEach((row, rowIndex) => {
-    const units = row.reduce((sum, keyUnits) => sum + keyUnits, 0)
-    const scale = (MAIN_WIDTH - KEY_GAP * (row.length - 1)) / (units * KEY_UNIT)
-    let x = MARGIN
+    let x = KEYS_ORIGIN
     row.forEach((keyUnits, keyIndex) => {
-      const keyWidth = keyUnits * KEY_UNIT * scale, y = rowTop(rowIndex + 1)
+      const keyWidth = keyUnits * KEY_PITCH - KEY_GAP, y = rowTop(rowIndex + 1)
       if (rowIndex === ROWS.length - 1 && keyIndex === row.length - 2) { // up and down share one key's place
-        const halfHeight = (KEY_UNIT - KEY_GAP / 2) / 2
-        addKey(x, y, keyWidth, halfHeight, [5, 0]) // square where the halves meet
-        addKey(x, y + halfHeight + KEY_GAP / 2, keyWidth, halfHeight, [0, 5])
-      } else addKey(x, y, keyWidth, KEY_UNIT)
+        const halfHeight = (KEY_SIZE - KEY_GAP / 2) / 2
+        addKey(x, y, keyWidth, halfHeight, [KEY_RADIUS, 0]) // square where the halves meet
+        addKey(x, y + halfHeight + KEY_GAP / 2, keyWidth, halfHeight, [0, KEY_RADIUS])
+      } else addKey(x, y, keyWidth, KEY_SIZE)
       x += keyWidth + KEY_GAP
     })
   })
   if (hasNumpad) {
-    for (const [column, row, keyUnits = 1, rowSpan = 1] of NUMPAD) {
-      addKey(MARGIN + MAIN_WIDTH + NUMPAD_GAP + column * (KEY_UNIT + KEY_GAP), rowTop(row + 1), keyUnits * KEY_UNIT + (keyUnits - 1) * KEY_GAP, rowSpan * KEY_UNIT + (rowSpan - 1) * KEY_GAP)
+    for (let row = 1; row <= ROWS.length; row++) {
+      for (let column = 0; column < NUMPAD_COLUMNS; column++) {
+        addKey(numpadLeft + column * (NUMPAD_KEY_WIDTH + KEY_GAP), rowTop(row), NUMPAD_KEY_WIDTH, KEY_SIZE)
+      }
     }
   }
-  const viewWidth = width + 2 * MARGIN, viewHeight = 6 * (KEY_UNIT + KEY_GAP) + 12
-  // keys keep one size in both layouts: 560 px for the 538-unit art without a keypad
-  return `<svg class="keyboard" viewBox="0 0 ${viewWidth} ${viewHeight}" style="max-width:${Math.round(viewWidth * 560 / 538)}px"><rect class="body" x="1" y="1" width="${width + 26}" height="${viewHeight - 2}" rx="14"/><g class="keys">${keys.join('')}</g></svg>`
+  const frameWidth = width + 2 * FRAME_PADDING, frameHeight = KEYS_HEIGHT + 2 * FRAME_PADDING
+  const viewWidth = frameWidth + FRAME_STROKE, viewHeight = frameHeight + FRAME_STROKE
+  return `<svg class="keyboard" viewBox="0 0 ${viewWidth} ${viewHeight}" style="max-width:${Math.round(viewWidth * PIXELS_PER_UNIT)}px">`
+    + `<rect class="body" x="${FRAME_STROKE / 2}" y="${FRAME_STROKE / 2}" width="${frameWidth}" height="${frameHeight}" rx="${FRAME_RADIUS}" stroke-width="${FRAME_STROKE}"/>`
+    + `<g class="keys">${keys.join('')}</g></svg>`
 }
 
 /** Single-colour backlight: the keys glow in the flavor's colour while it is on. */
