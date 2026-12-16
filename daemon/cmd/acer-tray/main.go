@@ -10,6 +10,7 @@ import (
 	_ "embed"
 	"flag"
 	"fmt"
+	"image/color"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -103,7 +104,8 @@ type agent struct {
 
 	mu           sync.Mutex
 	daemonClient *client.Client
-	keyMode      string // System.SenseKey of the daemon, "" until known
+	keyMode      string         // System.SenseKey of the daemon, "" until known
+	iconColors   modeIconColors // of the mode icons, from the desktop's appearance
 
 	menu    *menu // nil without the tray icon
 	refresh chan struct{}
@@ -334,7 +336,9 @@ func (a *agent) probeLayout() layout {
 type menu struct {
 	layout                                                     layout
 	status, open, update, fansMax, scenarioItem, appSync, quit *systray.MenuItem
+	activeScenario, leaveScenario                              *systray.MenuItem // shown while a scenario is active
 	modes                                                      map[string]*systray.MenuItem
+	modeIconPaints                                             map[string]color.NRGBA // the colour each mode icon has
 
 	scenarioNames []string
 	scenarioItems map[string]*systray.MenuItem
@@ -343,9 +347,14 @@ type menu struct {
 func (a *agent) onReady() {
 	systray.SetIcon(trayIcon())
 	systray.SetTooltip(brand.Name)
-	trayMenu := &menu{layout: a.probeLayout(), modes: map[string]*systray.MenuItem{}, scenarioItems: map[string]*systray.MenuItem{}}
+	trayMenu := &menu{layout: a.probeLayout(), modes: map[string]*systray.MenuItem{}, modeIconPaints: map[string]color.NRGBA{}, scenarioItems: map[string]*systray.MenuItem{}}
 	trayMenu.status = systray.AddMenuItem(brand.Name, "")
 	trayMenu.status.Disable()
+	if trayMenu.layout.hasScenarios {
+		trayMenu.activeScenario = systray.AddMenuItem("", "")
+		trayMenu.activeScenario.Disable()
+		trayMenu.activeScenario.Hide()
+	}
 	trayMenu.open = systray.AddMenuItem(fmt.Sprintf(translate("open"), brand.Name), "")
 	trayMenu.update = systray.AddMenuItem("", "")
 	trayMenu.update.Hide()
@@ -357,6 +366,8 @@ func (a *agent) onReady() {
 			trayMenu.modes[profile] = item
 			go a.onClick(item, func() error { return a.call(client.IfMode, "Set", profile) })
 		}
+		a.followAppearance()
+		go watchAppearance(a.sessionBus, a.followAppearance)
 	}
 	if trayMenu.layout.hasFans || trayMenu.layout.hasScenarios {
 		systray.AddSeparator()
@@ -376,6 +387,9 @@ func (a *agent) onReady() {
 		trayMenu.appSync = trayMenu.scenarioItem.AddSubMenuItemCheckbox("App Sync", translate("appsync_hint"), false)
 		trayMenu.scenarioItem.AddSeparator()
 		go a.onClick(trayMenu.appSync, func() error { return a.call(client.IfScenarios, "SetAppSync", !trayMenu.appSync.Checked()) })
+		trayMenu.leaveScenario = systray.AddMenuItem(translate("leave_scenario"), translate("leave_scenario_hint"))
+		trayMenu.leaveScenario.Hide()
+		go a.onClick(trayMenu.leaveScenario, func() error { return a.call(client.IfScenarios, "Deactivate") })
 	}
 	systray.AddSeparator()
 	trayMenu.quit = systray.AddMenuItem(translate("quit"), "")
@@ -415,18 +429,21 @@ func (a *agent) menuLoop() {
 
 func (a *agent) redraw() {
 	menu := a.menu
+	iconColors := a.currentIconColors()
 	daemonClient := a.client()
 	if daemonClient == nil {
 		menu.status.SetTitle(translate("disconnected"))
 		systray.SetTooltip(brand.Name + " — " + translate("disconnected"))
-		for _, item := range menu.modes {
-			item.Disable()
+		for profile, item := range menu.modes {
+			menu.setModeState(profile, item.Checked(), false, iconColors)
 		}
 		if menu.fansMax != nil {
 			menu.fansMax.Disable()
 		}
 		if menu.scenarioItem != nil {
 			menu.scenarioItem.Disable()
+			menu.activeScenario.Hide() // unknown until acerd is back
+			menu.leaveScenario.Hide()
 		}
 		menu.update.Disable()
 		return
@@ -460,12 +477,7 @@ func (a *agent) redraw() {
 		}
 		item.SetTitle(title)
 		item.Show()
-		setChecked(item, profile == current)
-		if contains(allowed, profile) {
-			item.Enable()
-		} else {
-			item.Disable()
-		}
+		menu.setModeState(profile, profile == current, contains(allowed, profile), iconColors)
 	}
 
 	percentText := fmt.Sprint(plainMode["BatteryPercent"])
@@ -500,6 +512,16 @@ func (a *agent) redraw() {
 	scenarioVariants, _ := daemonClient.Properties(client.IfScenarios)
 	scenarioProperties := client.PlainMap(scenarioVariants)
 	active, _ := scenarioProperties["Active"].(string)
+	activeApp, _ := scenarioProperties["ActiveApp"].(string)
+	menu.scenarioItem.SetTitle(scenariosTitle(active))
+	if active == "" {
+		menu.activeScenario.Hide()
+		menu.leaveScenario.Hide()
+	} else {
+		menu.activeScenario.SetTitle(activeScenarioText(active, activeApp))
+		menu.activeScenario.Show()
+		menu.leaveScenario.Show()
+	}
 	setChecked(menu.appSync, scenarioProperties["AppSync"] == true)
 	var names []string
 	if scenarioEntries, ok := scenarioProperties["List"].([]interface{}); ok {
@@ -517,7 +539,7 @@ func (a *agent) redraw() {
 		}
 		menu.scenarioItems = map[string]*systray.MenuItem{}
 		for _, name := range names {
-			item := menu.scenarioItem.AddSubMenuItemCheckbox(name, "", false)
+			item := menu.scenarioItem.AddSubMenuItemCheckbox(menuLabel(name), "", false)
 			menu.scenarioItems[name] = item
 			go a.onClick(item, func() error { // the checked one: leave it
 				if item.Checked() {
@@ -664,6 +686,12 @@ var texts = map[string][2]string{ // en, pt
 	"battery":      {"on battery", "na bateria"},
 	"error":        {"Error", "Erro"},
 
+	"scenarios_active":    {"Scenarios: %s", "Cenários: %s"},
+	"scenario_by_hand":    {"Scenario: %s · applied by hand", "Cenário: %s · aplicado manualmente"},
+	"scenario_by_app":     {"Scenario: %s · App Sync, %s running", "Cenário: %s · App Sync, %s aberto"},
+	"leave_scenario":      {"Deactivate scenario", "Desativar cenário"},
+	"leave_scenario_hint": {"Go back to the settings from before the scenario", "Voltar às configurações de antes do cenário"},
+
 	"update_to":               {"Update to %s…", "Atualizar para %s…"},
 	"updating":                {"Updating to %s…", "Atualizando para %s…"},
 	"update_reboot":           {"Restart to use acerctl %s", "Reinicie para usar o acerctl %s"},
@@ -703,6 +731,29 @@ func profileName(profile string) string {
 		return translate(profile)
 	}
 	return profile
+}
+
+// scenariosTitle labels the scenarios submenu, naming the active one.
+func scenariosTitle(active string) string {
+	if active == "" {
+		return translate("scenarios")
+	}
+	return fmt.Sprintf(translate("scenarios_active"), menuLabel(active))
+}
+
+// activeScenarioText is the status line of the active scenario and what
+// applied it: App Sync, for the app that is running, or the user.
+func activeScenarioText(active, activeApp string) string {
+	if activeApp == "" {
+		return fmt.Sprintf(translate("scenario_by_hand"), menuLabel(active))
+	}
+	return fmt.Sprintf(translate("scenario_by_app"), menuLabel(active), menuLabel(activeApp))
+}
+
+// menuLabel escapes a name for a menu label: dbusmenu reads a single
+// underscore as an access key and "__" as the underscore itself.
+func menuLabel(text string) string {
+	return strings.ReplaceAll(text, "_", "__")
 }
 
 func errTitle(kind string) string {

@@ -208,7 +208,9 @@ The app uses its own dark theme, with an integrated title bar that follows GNOME
 | ![Battery](docs/screenshots/nitro/battery.png) | ![Scenarios](docs/screenshots/nitro/scenarios.png) |
 | ![Lighting](docs/screenshots/nitro/lighting.png) | ![Settings](docs/screenshots/nitro/settings.png) |
 
-<sub>Daemon in simulated mode (`acerd --simulate ANV15-52`).</sub>
+<img src="docs/screenshots/nitro/tray.png" width="315" alt="Tray menu: the active scenario under the status, and the modes with their icons">
+
+<sub>Daemon in simulated mode (`acerd --simulate ANV15-52`). The tray menu is on GNOME with the AppIndicator extension: the active scenario shows under the status, and the mode icons take the menu's text colour and the desktop's accent.</sub>
 
 </details>
 
