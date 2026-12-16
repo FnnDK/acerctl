@@ -111,6 +111,7 @@
         30
       ]
     },
+    "LcdOverdrive": false,
     "Model": {
       "bios": "V2.21",
       "kernel": "7.3.0-4-cachyos",
@@ -146,6 +147,9 @@ $ acerctl kbd timeout 0
 [exit 0]
 $ acerctl usb-charging 20
 [exit 0]
+$ acerctl lcd-overdrive on
+acerctl: not supported: LCD overdrive is not available on this hardware
+[exit 1]
 $ acerctl battery limit off
 [exit 0]
 $ acerctl battery limit on
@@ -265,6 +269,7 @@ $ acerctl battery calibrate start
         30
       ]
     },
+    "LcdOverdrive": false,
     "Model": {
       "bios": "V2.21",
       "kernel": "7.3.0-4-cachyos",

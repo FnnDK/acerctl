@@ -18,13 +18,13 @@
     </defaults>
   </action>
 
-  <!-- Settings that persist in the embedded controller and affect the machine
-       while off: charge limit, calibration, USB charging. -->
+  <!-- Settings the firmware keeps: charge limit, calibration and USB charging
+       (they affect the machine while off), LCD overdrive. -->
   <action id="io.github.fnndk.acerd.settings">
-    <description>Change battery charge limit, calibration and USB charging</description>
-    <description xml:lang="pt_BR">Alterar limite de carga, calibração e carregador USB</description>
-    <message>Authentication is required to change battery or USB charging settings</message>
-    <message xml:lang="pt_BR">É necessário autenticar para alterar configurações de bateria ou carregador USB</message>
+    <description>Change battery charge limit, calibration, USB charging and LCD overdrive</description>
+    <description xml:lang="pt_BR">Alterar limite de carga, calibração, carregador USB e overdrive do LCD</description>
+    <message>Authentication is required to change battery, USB charging or display settings</message>
+    <message xml:lang="pt_BR">É necessário autenticar para alterar configurações de bateria, carregador USB ou tela</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>

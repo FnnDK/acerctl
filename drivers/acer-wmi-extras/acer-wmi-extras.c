@@ -6,6 +6,7 @@
  *   - keyboard backlight auto-off timeout            (APGeAction WMI, fn 1/2)
  *   - power-off USB charging threshold               (APGeAction WMI, fn 4)
  *   - thermal profiles the firmware really supports  (gaming WMI, misc 0x0A)
+ *   - LCD panel overdrive                            (gaming WMI, methods 1/3)
  *   - battery voltage / current / temperature hwmon  (battery WMI, SBS commands)
  *
  * It uses only the legacy GUID-based WMI API, binds to no WMI device and
@@ -24,6 +25,7 @@
 #include <linux/dmi.h>
 #include <linux/wmi.h>
 #include <linux/platform_device.h>
+#include <linux/delay.h>
 #include <linux/hwmon.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
@@ -43,8 +45,23 @@
 #define BATTERY_GUID	"79772EC5-04B1-4BFD-843C-61E7F77B6CC9"
 
 /* AcerGamingFunction */
+#define GAMING_SET_PROFILE		1
+#define GAMING_GET_PROFILE		3
 #define GAMING_GET_MISC_SETTING		23
 #define MISC_SUPPORTED_PROFILES		0x0A
+
+/*
+ * LCD overdrive, as Linuwu-Sense drives it: GetGamingProfile(0) answers
+ * exactly LCD_OD_GET_OFF or LCD_OD_GET_ON (byte 3 = 1, byte 6 = state);
+ * SetGamingProfile takes selector 0x10 in byte 0 and the state in byte 6.
+ * Any other answer (byte 6 = 0xFF on the ANV15-52, status 1 on the Aspire
+ * AG15-71P, a garbled read) means no overdrive.
+ */
+#define LCD_OD_GET_OFF			0x0000000001000000ULL
+#define LCD_OD_GET_ON			0x0001000001000000ULL
+#define LCD_OD_SET			0x10ULL
+#define LCD_OD_STATE_SHIFT		48		/* byte 6 */
+#define LCD_OD_PROBE_TRIES		3
 
 /* APGeAction */
 #define APGE_SET_FUNCTION		1
@@ -88,6 +105,7 @@ struct extras_data {
 	bool has_kbd_timeout;
 	bool has_usb_charging;
 	bool has_gaming;
+	bool has_lcd_overdrive;
 	bool has_battery;
 	int profiles_err;	/* of the read at probe, for the log only */
 	u8 profiles_mask;
@@ -395,6 +413,91 @@ static ssize_t supported_profiles_show(struct device *dev,
 static DEVICE_ATTR_RO(supported_profiles);
 
 /* ------------------------------------------------------------------ */
+/* LCD overdrive                                                        */
+
+/* 0 with the state in *on; -EOPNOTSUPP when the answer is not a known one */
+static int lcd_overdrive_get(u8 *on)
+{
+	u64 out;
+	int ret;
+
+	ret = extras_call_u32(GAMING_GUID, GAMING_GET_PROFILE, 0, &out);
+	if (ret)
+		return ret;
+	if (out != LCD_OD_GET_OFF && out != LCD_OD_GET_ON)
+		return -EOPNOTSUPP;
+	*on = out == LCD_OD_GET_ON;
+	return 0;
+}
+
+/*
+ * The format comes from Linuwu-Sense, not from a test on hardware here, so
+ * the firmware's own readback decides: a write counts only when the state
+ * read afterwards is the one written.
+ */
+static int lcd_overdrive_set(struct device *dev, u8 on)
+{
+	u64 in = LCD_OD_SET | ((u64)on << LCD_OD_STATE_SHIFT);
+	u64 out;
+	u8 now = 0;
+	int ret;
+
+	ret = extras_call_u64(GAMING_GUID, GAMING_SET_PROFILE, in, &out);
+	if (ret)
+		return ret;
+	ret = lcd_overdrive_get(&now);
+	if (!ret && now == on)
+		return 0;
+	dev_warn(dev, "lcd overdrive %u not taken: set answered 0x%llx, readback %d/%u\n",
+		 on, out, ret, now);
+	if (extras_status(out))
+		return extras_status(out);
+	return ret ? ret : -EIO;
+}
+
+/* Retries only a failed call: any answer from the firmware is final. */
+static bool lcd_overdrive_probe(void)
+{
+	int i, ret = -EIO;
+	u8 tmp;
+
+	for (i = 0; i < LCD_OD_PROBE_TRIES; i++) {
+		if (i)
+			msleep(100);
+		ret = lcd_overdrive_get(&tmp);
+		if (ret == 0 || ret == -EOPNOTSUPP)
+			break;
+	}
+	return ret == 0;
+}
+
+static ssize_t lcd_overdrive_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	u8 on;
+	int ret = lcd_overdrive_get(&on);
+
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "%u\n", on);
+}
+
+static ssize_t lcd_overdrive_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	bool on;
+	int ret;
+
+	ret = kstrtobool(buf, &on);
+	if (ret)
+		return ret;
+	ret = lcd_overdrive_set(dev, on);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(lcd_overdrive);
+
+/* ------------------------------------------------------------------ */
 /* Battery (Smart Battery commands through the battery WMI interface)   */
 
 static int battery_info(u32 sbs_cmd, u32 *value)
@@ -510,6 +613,8 @@ static umode_t extras_attr_is_visible(struct kobject *kobj,
 	if (attr == &dev_attr_supported_profiles.attr ||
 	    attr == &dev_attr_supported_profiles_mask.attr)
 		return d->has_gaming ? attr->mode : 0;
+	if (attr == &dev_attr_lcd_overdrive.attr)
+		return d->has_lcd_overdrive ? attr->mode : 0;
 	return attr->mode;
 }
 
@@ -519,6 +624,7 @@ static struct attribute *extras_attrs[] = {
 	&dev_attr_usb_charging.attr,
 	&dev_attr_supported_profiles.attr,
 	&dev_attr_supported_profiles_mask.attr,
+	&dev_attr_lcd_overdrive.attr,
 	NULL
 };
 
@@ -545,6 +651,7 @@ static int extras_probe(struct platform_device *pdev)
 	}
 	d->has_gaming = wmi_has_guid(GAMING_GUID);
 	d->profiles_err = d->has_gaming ? profiles_get(&d->profiles_mask) : -ENODEV;
+	d->has_lcd_overdrive = d->has_gaming && lcd_overdrive_probe();
 	if (wmi_has_guid(BATTERY_GUID) && battery_info(SBS_TEMPERATURE, &v) == 0 &&
 	    v >= 2000 && v <= U16_MAX)
 		d->has_battery = true;
@@ -561,15 +668,16 @@ static int extras_probe(struct platform_device *pdev)
 
 	if (d->profiles_err)
 		dev_info(&pdev->dev,
-			 "kbd timeout: %s, usb charging: %s, profiles: not read (%d)%s, battery: %s\n",
+			 "kbd timeout: %s, usb charging: %s, profiles: not read (%d)%s, lcd overdrive: %s, battery: %s\n",
 			 d->has_kbd_timeout ? "yes" : "no", d->has_usb_charging ? "yes" : "no",
 			 d->profiles_err, d->has_gaming ? ", asked again on each read" : "",
-			 d->has_battery ? "yes" : "no");
+			 d->has_lcd_overdrive ? "yes" : "no", d->has_battery ? "yes" : "no");
 	else
 		dev_info(&pdev->dev,
-			 "kbd timeout: %s, usb charging: %s, profiles: mask 0x%02x, battery: %s\n",
+			 "kbd timeout: %s, usb charging: %s, profiles: mask 0x%02x, lcd overdrive: %s, battery: %s\n",
 			 d->has_kbd_timeout ? "yes" : "no", d->has_usb_charging ? "yes" : "no",
-			 d->profiles_mask, d->has_battery ? "yes" : "no");
+			 d->profiles_mask, d->has_lcd_overdrive ? "yes" : "no",
+			 d->has_battery ? "yes" : "no");
 	return 0;
 }
 

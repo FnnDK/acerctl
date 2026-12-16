@@ -27,6 +27,7 @@ func (s *systemIface) Reload(sender dbus.Sender) *dbus.Error {
 	daemon.setProp(ifSystem, "Model", toVariants(daemon.hw.Model))
 	daemon.readInitial()
 	daemon.setProp(ifMode, "Current", daemon.current)
+	daemon.setProp(ifSystem, "LcdOverdrive", daemon.isLCDOverdriveOn())
 	daemon.refreshLights()
 	daemon.refreshSetup()
 	return nil
@@ -50,6 +51,24 @@ func (s *systemIface) SetSenseKey(sender dbus.Sender, action string) *dbus.Error
 	}
 	daemon.stateStore.Update(func(data *state.Data) { data.SenseKey = action })
 	daemon.setProp(ifSystem, "SenseKey", action)
+	return nil
+}
+
+// SetLcdOverdrive turns the panel's overdrive on or off. The firmware keeps
+// the setting, as it does USB charging, so it is neither restored at boot
+// nor part of scenarios.
+func (s *systemIface) SetLcdOverdrive(sender dbus.Sender, isOn bool) *dbus.Error {
+	daemon := s.daemon
+	if daemon.hw.Overdrive == nil {
+		return newNotSupportedError("LCD overdrive")
+	}
+	if err := daemon.authorize(sender, actionSettings); err != nil {
+		return err
+	}
+	if err := daemon.hw.Overdrive.SetOn(isOn); err != nil {
+		return newHardwareError(err)
+	}
+	daemon.setProp(ifSystem, "LcdOverdrive", daemon.isLCDOverdriveOn())
 	return nil
 }
 

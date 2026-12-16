@@ -51,6 +51,7 @@
       "numpad": true,
       "sense_key": true
     },
+    "LcdOverdrive": false,
     "Model": {
       "bios": "V1.13",
       "kernel": "7.2.5-200.fc44.x86_64",
@@ -91,6 +92,9 @@ acerctl: not supported: keyboard backlight timeout is not available on this hard
 [exit 1]
 $ acerctl usb-charging 20
 acerctl: not supported: USB charging is not available on this hardware
+[exit 1]
+$ acerctl lcd-overdrive on
+acerctl: not supported: LCD overdrive is not available on this hardware
 [exit 1]
 $ acerctl battery limit off
 [exit 0]
@@ -151,6 +155,7 @@ $ acerctl battery calibrate start
       "numpad": true,
       "sense_key": true
     },
+    "LcdOverdrive": false,
     "Model": {
       "bios": "V1.13",
       "kernel": "7.2.5-200.fc44.x86_64",
