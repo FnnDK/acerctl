@@ -64,7 +64,7 @@ Each key appears only when the backend was detected. Detection is by **presence 
 | `profiles_from_firmware` | `b` | see above | `true` |
 | `fans` | `a{sv}` | hwmon `acer` with `pwmN_enable`; `ids: as` (`cpu`, `gpu`), `modes: as` (`auto max manual`), `range: a{s(uu)}` (min/max in % per fan; 0–100 when there is no per-model table), `curve: b` (always `false` until there is a module for `GetGamingFanTable`) | `cpu gpu`, `0–100`, no curve |
 | `kbd_backlight` | `a{sv}` | `acer-wmi-extras/kbd_backlight_timeout`; `timeouts: au` (`0 30`), `rgb: b` and `zones: u` (copied from `lighting.keyboard` when there is one) | timeout, `rgb=false` |
-| `lighting` | `a{sa{sv}}` | RGB lighting devices (`keyboard`, `lightbar`, `logo`), each with `effects: as` (display order), `with_color`/`with_speed`/`with_direction: as` (effects that use each field), `zones: u` (colours `static` takes; 0 = one), `speed: (uu)` (firmware steps), `directions: as`, `readback: b`. Today only the simulated Predators have it (§7, firmware-wmi §11) | absent |
+| `lighting` | `a{sa{sv}}` | RGB lighting devices (`keyboard`, `lightbar`, `logo`), each with `effects: as` (display order), `with_color`/`with_speed`/`with_direction: as` (effects that use each field), `zones: u` (colours `static` takes; 0 = one), `speed: (uu)` (steps, higher is faster), `directions: as`, `readback: b`. The simulated Predators, and machines where `acer-wmi-extras` or a known USB keyboard offers lighting **and** the module is loaded with `lighting_set=1` (§7, firmware-wmi §11) | absent |
 | `usb_charging` | `au` | `acer-wmi-extras/usb_charging`; accepted values | `0 10 20 30` |
 | `battery` | `a{sv}` | `charge_limit: b` (`health_mode` ≥ 0), `calibration: b` (`calibration_mode` ≥ 0), `sensors: b` (hwmon `acer_battery`) | all `true` |
 | `gpu` | `a{sv}` | `nvml: b` (NVML initialized), `oc: b` (always `false` in v1) | `nvml=true` |
@@ -142,7 +142,7 @@ With no subscribers the daemon does **not** sample (NVML and RAPL cost CPU).
 | prop `Devices` | `a{sa{sv}}` | RGB devices of `capabilities.lighting` whose state is known: `effect: s`, `brightness: u` (%), `speed: u` and `direction: s` (when the effect uses them), `colors: as` (`#rrggbb`; one per zone for `static` on a zoned device), `readback: b` (false: this is what the daemon last applied, the device cannot be read). A device that cannot be read and was never set is missing |
 | method `SetLight(s device, a{sv} fields)` | | changes only the given fields (`effect`, `speed`, `brightness`, `direction`, `colors`); the rest is kept and fitted to the effect: one colour is spread over the zones of a zoned `static`, other effects keep the first colour, unused fields are dropped. Unknown device/field or a value outside the capabilities ⇒ `InvalidArgument`; polkit `control` |
 
-`on` changes via the Fn key; the daemon rereads `kbd_backlight_state` every 2 s while the GUI is on the lighting screen (the client calls the Monitor's `Subscribe`) and emits `PropertiesChanged`. `Devices` is reread with the slow refresh (30 s) and after each `SetLight`. Every `SetLight` is remembered (`state.json`, `lights`) and reapplied at startup and after a resume, skipping readable devices that already show it: some firmware forgets the lighting (firmware-wmi §11).
+`on` changes via the Fn key; the daemon rereads `kbd_backlight_state` every 2 s while the GUI is on the lighting screen (the client calls the Monitor's `Subscribe`) and emits `PropertiesChanged`. `Devices` is reread with the slow refresh (30 s) and after each `SetLight`. Every `SetLight` is remembered (`state.json`, `lights`) and reapplied at startup and after a resume, skipping readable devices that already show it: some firmware forgets the lighting (firmware-wmi §11). The PH16-71's light bar is always reapplied, with a breathing frame first: it stays dark after boot, resume or brightness 0 while its readback already shows the state.
 
 ## 8. Interface `io.github.fnndk.Acerd1.Battery`
 
@@ -245,7 +245,7 @@ Reason for the split: switching mode and fan is an everyday action (the Sense ke
 - **Corrupted reads.** Concurrent WMI calls from different processes corrupt responses (see `firmware-wmi.md` §9). The daemon serializes its own with a mutex and, on an external profile change, only acts if the value is a known name and repeats in a second read 150 ms later.
 - **External changes** to the fans (another program on hwmon) show up in `Fans.State` within 5 s.
 - **Logging** to journald; `--dry-run` (does not write) and `--simulate <model>` (fake backends with fixed capabilities, for developing the GUI without hardware).
-- Unit `acerd.service`: `Type=dbus`, `BusName=io.github.fnndk.Acerd1`, `After=acer-wmi-modules.service`, `ProtectSystem=strict` with `ReadWritePaths=/sys /var/lib/acerd`, `DeviceAllow=/dev/input/event* r`, `CapabilityBoundingSet=CAP_NET_ADMIN` (connector) — to be refined once the skeleton exists.
+- Unit `acerd.service`: `Type=dbus`, `BusName=io.github.fnndk.Acerd1`, `After=acer-wmi-modules.service`, `ProtectSystem=strict` with `ReadWritePaths=/sys /var/lib/acerd`, `DeviceAllow=/dev/input/event* r` and `char-hidraw rw` (USB keyboard lighting), `CapabilityBoundingSet=CAP_NET_ADMIN` (connector) — to be refined once the skeleton exists.
 
 ## 12. Changes from v0
 

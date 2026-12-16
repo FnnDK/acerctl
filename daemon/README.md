@@ -10,7 +10,8 @@ cmd/acerctl/   CLI: status, caps, monitor, mode, fan, kbd, battery, usb-charging
                       scenario, appsync, setup, reload (--json on every read)
 client/               public D-Bus client (CLI now, GUI/tray later): constants,
                       typed errors (NotAllowed etc.), Monitor Subscribe
-internal/hw/          sysfs read/write backends (real.go) and simulated (sim.go);
+internal/hw/          sysfs read/write backends (real.go; lighting in light_*.go,
+                      also hidraw) and simulated (sim.go);
                       Capabilities() is built only from what was detected
 internal/rules/       pure, tested policy: Allowed/Extras, Cycle, PPD mapping
 internal/service/     D-Bus object: properties (godbus/prop), methods, polkit,

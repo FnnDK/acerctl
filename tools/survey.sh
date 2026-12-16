@@ -246,9 +246,15 @@ GAMING_GUID 17 01000000 GetGamingFanSpeed CPU
 GAMING_GUID 17 04000000 GetGamingFanSpeed GPU
 GAMING_GUID 19 - GetGamingFanTable
 GAMING_GUID 21 00000000 GetGamingKBBacklight 0
-GAMING_GUID 21 01000000 GetGamingKBBacklight 1
-GAMING_GUID 7 01000000 GetGamingRgbKb zone 1
+GAMING_GUID 21 0100000000000000 GetGamingKBBacklight 1 (keyboard)
+GAMING_GUID 21 0200000000000000 GetGamingKBBacklight 2 (light bar or logo)
+GAMING_GUID 21 0300000000000000 GetGamingKBBacklight 3
+GAMING_GUID 7 0100000000000000 GetGamingRgbKb zone 1
+GAMING_GUID 7 0200000000000000 GetGamingRgbKb zone 2
+GAMING_GUID 7 0400000000000000 GetGamingRgbKb zone 4
+GAMING_GUID 7 0800000000000000 GetGamingRgbKb zone 8
 GAMING_GUID 7 0f000000 GetGamingRgbKb all zones
+GAMING_GUID 13 01 GetGamingLEDColor 1 (lid logo)
 GAMING_GUID 25 00000000 GetCPUOverclockingProfile
 APGE_GUID 2 01840800 APGe GetFunction keyboard backlight timeout
 APGE_GUID 2 04000000 APGe GetFunction USB charging
@@ -454,6 +460,13 @@ get_guid_name() {
   echo "kbd LED:      ${keyboard_leds:-none}"
   hid=$(grep -lsh '^HID_ID=.*:00001025:' /sys/bus/hid/devices/*/uevent | xargs -r -n1 dirname | xargs -r -n1 basename | tr '\n' ' ')
   echo "Acer HID:     ${hid:-none}"
+  lighting=""; for lighting_file in kbd_rgb kbd_rgb_zones lightbar_rgb logo_rgb; do
+    [ -r "/sys/devices/platform/acer-wmi-extras/$lighting_file" ] && lighting="$lighting$lighting_file=$(read_value "/sys/devices/platform/acer-wmi-extras/$lighting_file"); "
+  done
+  [ -r /sys/module/acer_wmi_extras/parameters/lighting_set ] && lighting="${lighting}lighting_set=$(read_value /sys/module/acer_wmi_extras/parameters/lighting_set)"
+  echo "lighting:     ${lighting:-none in acer-wmi-extras}"
+  usb_keyboards=$(grep -lsiE '^HID_ID=0003:000004F2:00000117$' /sys/bus/hid/devices/*/uevent | xargs -r -n1 dirname | xargs -r -n1 basename | tr '\n' ' ')
+  echo "USB RGB kbd:  ${usb_keyboards:-none (04F2:0117)}"
   echo "DMI type 170: $(describe_dmi_type_170)"
   other_tools_found=$(other_tools)
   echo "other tools:  ${other_tools_found:-none found}"

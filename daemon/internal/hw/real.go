@@ -41,6 +41,9 @@ func Probe() *Hardware {
 	if exists(filepath.Join(extrasDir, "usb_charging")) {
 		hardware.USB = &extrasUSB{}
 	}
+	if lights := probeLighting(); lights != nil {
+		hardware.Lights = lights
+	}
 	if batteryControl := probeBatteryControl(); batteryControl != nil {
 		hardware.BatteryCtl = batteryControl
 	}
