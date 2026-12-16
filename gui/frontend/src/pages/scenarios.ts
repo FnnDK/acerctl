@@ -1,5 +1,5 @@
 import { main } from '../../wailsjs/go/models'
-import { App, capabilities, elementFrom, escapeHtml, fanIds, find, profileLabel, profiles, runAction, showToast, state, type Dict, type State } from '../core'
+import { App, capabilities, elementFrom, escapeHtml, fanIds, find, profileLabel, profiles, runAction, setHidden, showToast, state, type Dict, type State } from '../core'
 import { appSourceHtml, createAppsField, loadInstalledApps } from '../components/AppPicker'
 import { askConfirmation, openDialog } from '../components/Dialog'
 import { mountDropdowns } from '../components/Dropdown'
@@ -63,11 +63,17 @@ function openEditor(scenario: Dict | null, title: string) {
       </div>`).join('')}</div>` : ''}
     ${timeouts.length ? `<label class="field"><span>${t('scn.kbd_timeout')}</span><select data-field="kbd">${optionsHtml(timeouts.map(String), scenario?.kbd_timeout_s != null ? String(scenario.kbd_timeout_s) : undefined, seconds => timeoutText(Number(seconds)))}</select></label>` : ''}
     <div data-apps></div>
+    ${state.scenarios?.AppSync ? '' : `<div class="note warn hidden" data-appsync-off>${icon('info')}<span>${t('scn.appsync_off')}</span><button class="btn sm" type="button" data-appsync-on>${t('scn.appsync_turn_on')}</button></div>`}
     <div class="foot"><button class="btn" data-cancel>${t('scn.cancel')}</button><button class="btn primary" data-save>${icon('save')}${t('scn.save')}</button></div>`,
   })
   mountDropdowns(dialog.panel)
-  const appsField = createAppsField(scenario?.apps ?? [])
+  // App Sync off: apps chosen here would never apply the scenario
+  const appsField = createAppsField(scenario?.apps ?? [], names => setHidden(dialog.panel, '[data-appsync-off]', !names.length))
   dialog.find('[data-apps]').replaceWith(appsField.element)
+  const appSyncOffNote = dialog.panel.querySelector<HTMLElement>('[data-appsync-off]')
+  if (appSyncOffNote) find(appSyncOffNote, '[data-appsync-on]').onclick = async () => {
+    if (await runAction(App.SetAppSync(true))) appSyncOffNote.remove()
+  }
   const fanRows = () => dialog.panel.querySelectorAll<HTMLElement>('[data-fan]')
   // the speed field only for a fan set to manual
   const showSpeedFields = () => fanRows().forEach(row => {

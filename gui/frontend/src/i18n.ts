@@ -67,6 +67,7 @@ const pt = {
 
   'scn.title': 'Cenários', 'scn.sub': 'Combinações de modo, ventoinhas e teclado — aplicadas na hora ou ao abrir um app',
   'scn.appsync': 'App Sync', 'scn.appsync_hint': 'Aplica o cenário quando um dos apps dele é aberto e volta ao estado anterior quando ele fecha.',
+  'scn.appsync_off': 'O App Sync está desligado, então estes apps não aplicam o cenário.', 'scn.appsync_turn_on': 'Ligar',
   'scn.new': 'Novo cenário', 'scn.from_current': 'Salvar estado atual',
   'scn.apply': 'Aplicar', 'scn.edit': 'Editar', 'scn.delete': 'Excluir', 'scn.active': 'ativo',
   'scn.empty': 'Nenhum cenário salvo ainda.',
@@ -225,6 +226,7 @@ const en: Record<Key, string> = {
 
   'scn.title': 'Scenarios', 'scn.sub': 'Mode, fan and keyboard presets — applied now or when an app starts',
   'scn.appsync': 'App Sync', 'scn.appsync_hint': 'Applies a scenario when one of its apps starts and restores the previous state when it exits.',
+  'scn.appsync_off': 'App Sync is off, so these apps do not apply the scenario.', 'scn.appsync_turn_on': 'Turn on',
   'scn.new': 'New scenario', 'scn.from_current': 'Save current state',
   'scn.apply': 'Apply', 'scn.edit': 'Edit', 'scn.delete': 'Delete', 'scn.active': 'active',
   'scn.empty': 'No scenarios saved yet.',
