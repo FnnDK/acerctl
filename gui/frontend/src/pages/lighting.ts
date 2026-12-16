@@ -5,7 +5,7 @@ import { Keyboard, paintKeyboard, setKeyboardLit } from '../components/Keyboard'
 import { LaptopBack, paintLaptopBack, type LaptopPart } from '../components/LaptopBack'
 import { bindSegmentedControl, SegmentedControl, type SegmentedControlHandle } from '../components/SegmentedControl'
 import { bindSlider, Slider, type SliderControl } from '../components/Slider'
-import { colorCount, defaultLightState, setEffectPreview, type LightDevice } from '../lightDevice'
+import { colorAt, colorCount, defaultLightState, setEffectPreview, type LightDevice } from '../lightDevice'
 import { t } from '../i18n'
 import type { Page } from './page'
 
@@ -15,7 +15,7 @@ function paintSwatch(swatch: HTMLElement, lightState: Dict | undefined, device: 
   const colors: string[] = lightState?.colors ?? []
   const brightness = (lightState?.brightness ?? 0) / 100
   swatch.style.background = !lightState || brightness === 0 ? '' : colors.length === 0
-    ? 'linear-gradient(90deg, hsl(0 90% 60%), hsl(120 90% 60%), hsl(240 90% 60%), hsl(300 90% 60%))'
+    ? `linear-gradient(90deg, ${[0, 0.4, 0.8, 1].map(position => colorAt(position, lightState)).join(', ')})` // turns with the effect
     : colors.length > 1 ? `linear-gradient(90deg, ${colors.join(', ')})` : colors[0]
   swatch.style.opacity = lightState ? String(0.3 + 0.7 * brightness) : ''
   setEffectPreview(swatch, lightState, device)

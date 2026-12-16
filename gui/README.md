@@ -25,11 +25,12 @@ frontend/src/       framework-less TypeScript + own CSS; charts with uPlot
   titlebar.ts       own title bar (drag, double click, minimize/maximize/close)
   setup.ts          the system setup dialog (System.Setup)
   lightDevice.ts    lighting devices as the capabilities describe them, effect previews
+                    (their keyframes and per-effect rules in lightDevice.css)
   style.css         cascade layer order (base, components, pages); palette, shell, building blocks
                     and page styles (component styles live beside each component, in layer components)
   components/       one .ts per component, with its .css beside it (conventions in
                     .claude/skills/gui-frontend): ChartGauge, ChartLine, ColorPicker,
-                    Dialog, Dropdown, Keyboard, ProgressBar, SegmentedControl, Slider, Switch,
+                    Dialog, Dropdown, Keyboard, LaptopBack, ProgressBar, SegmentedControl, Slider, Switch,
                     and popover.ts / nativeInput.ts shared by Dropdown and ColorPicker
     AppPicker/      a component with parts of its own: apps.ts (app data, icons), AppsField
                     (the scenario editor's chips) and AppPicker (the dialog); index.ts for pages
