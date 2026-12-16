@@ -6,7 +6,7 @@ in the chosen flavor and captures every page its menu shows through headless
 Chrome (DevTools Protocol), then stops everything it started:
 
   python3 -I tools/gui-screenshots.py nitro             # simulated ANV15-52
-  python3 -I tools/gui-screenshots.py predator          # simulated PHN16-72 (4-zone RGB keyboard)
+  python3 -I tools/gui-screenshots.py predator          # simulated PH16-72 (keyboard, light bar, logo)
   python3 -I tools/gui-screenshots.py acer              # simulated Aspire AG15-71P (battery control only)
   python3 -I tools/gui-screenshots.py acer --dry-run    # this machine, read-only
 
@@ -14,9 +14,12 @@ Screenshots are always in English (a temporary XDG_CONFIG_HOME with
 "lang": "en"; the user's settings are not touched), 1216x796 with the window's
 transparent shadow margin. Simulated gaming models are staged like a real
 machine in use: Performance mode, fans at max and three scenarios with App
-Sync on (the AG15-71P has no modes, fans or keyboard for a scenario). The
-Monitor page collects --monitor-wait seconds of history and is shown on its
-2 min window. `wails dev` also opens its own window on the desktop meanwhile.
+Sync on (the AG15-71P has no modes, fans or keyboard for a scenario), and
+the Predator's lights on. The Monitor page collects --monitor-wait seconds of
+history and is shown on its 2 min window. Pages in EXTRA_SHOTS get more
+captures: the rest of a long page (from a window as tall as it needs), an
+open colour picker. `wails dev` also opens its own window on the desktop
+meanwhile.
 
 Needs: daemon/acerd and daemon/acerctl built (sh packaging/install-daemon.sh
 build), wails, google-chrome (or chromium) and python3-websocket.
@@ -39,11 +42,49 @@ GAMING_STAGING = [
     ['scenario', 'apply', 'Gaming'],
 ]
 
+LIGHTING_STAGING = [
+    ['light', 'keyboard', 'wave', '--speed', '5', '--brightness', '100'],
+    ['light', 'logo', 'static', '--color', '#00a2ff', '--brightness', '100'],
+    ['light', 'lightbar', 'static', '--color', '#00a2ff', '--brightness', '100'],
+]
+
+
+def without_keyboard_timeout(commands):
+    """The staging for a model without a backlight timeout: scenarios leave it out."""
+    def strip(arguments):
+        kept = []
+        for argument in arguments:
+            if kept and kept[-1] == '--kbd-timeout':
+                kept.pop()
+            else:
+                kept.append(argument)
+        return kept
+    return [strip(command) for command in commands]
+
+
 # Simulated model of each flavor and the staging it gets.
 SIMULATED_MACHINES = {
     'acer': ('AG15-71P', []),
     'nitro': ('ANV15-52', GAMING_STAGING),
-    'predator': ('PHN16-72', GAMING_STAGING),
+    'predator': ('PH16-72', without_keyboard_timeout(GAMING_STAGING) + LIGHTING_STAGING),
+}
+
+# Pages that get more than their first screen: (file name suffix, JavaScript
+# that returns how many pixels taller the window must be for the capture, or
+# null to skip it). The page is then scrolled to its end, and `after` runs.
+SCROLL_TO_END = "document.querySelector('main').scrollTop = 1e6"
+EXTRA_SHOTS = {
+    'lighting': [
+        # the laptop drawing and its cards whole, from a taller window
+        ('-2', "(() => { const main = document.querySelector('main'), group = document.querySelector('[data-chassis-group]');"
+               " if (!group || group.classList.contains('hidden')) return null;"
+               " const top = group.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop"
+               " - parseFloat(getComputedStyle(main).paddingTop);"
+               " return Math.max(0, Math.ceil(main.scrollHeight - top - main.clientHeight)) })()", None),
+        # the last colour on the page, its picker open
+        ('-color', "document.querySelector('main .color-picker') ? 0 : null",
+                   "[...document.querySelectorAll('main .color-picker')].pop().click()"),
+    ],
 }
 
 
@@ -109,8 +150,11 @@ def capture_screenshots(output_dir, monitor_wait_seconds):
         def evaluate_javascript(expression):
             return send_devtools_command('Runtime.evaluate', expression=expression, returnByValue=True).get('result', {}).get('value')
 
-        send_devtools_command('Emulation.setDeviceMetricsOverride', width=SCREENSHOT_SIZE_PX[0], height=SCREENSHOT_SIZE_PX[1],
-                              deviceScaleFactor=1, mobile=False)
+        def set_window_size(height):
+            send_devtools_command('Emulation.setDeviceMetricsOverride', width=SCREENSHOT_SIZE_PX[0], height=height,
+                                  deviceScaleFactor=1, mobile=False)
+
+        set_window_size(SCREENSHOT_SIZE_PX[1])
         send_devtools_command('Emulation.setDefaultBackgroundColorOverride', color={'r': 0, 'g': 0, 'b': 0, 'a': 0})
         send_devtools_command('Page.enable')
         send_devtools_command('Page.navigate', url=DEV_URL + '#monitor')
@@ -128,15 +172,34 @@ def capture_screenshots(output_dir, monitor_wait_seconds):
         print(f'collecting {monitor_wait_seconds} s of monitor history...', flush=True)
         time.sleep(monitor_wait_seconds)
         os.makedirs(output_dir, exist_ok=True)
+        def write_screenshot(file_name):
+            screenshot = send_devtools_command('Page.captureScreenshot', format='png')
+            screenshot_path = os.path.join(output_dir, file_name + '.png')
+            with open(screenshot_path, 'wb') as screenshot_file:
+                screenshot_file.write(base64.b64decode(screenshot['data']))
+            print('wrote', os.path.relpath(screenshot_path, ROOT_DIR))
+
         for page_name in pages:
             evaluate_javascript(f"location.hash = '#{page_name}'")
             time.sleep(3)
             evaluate_javascript('document.activeElement && document.activeElement.blur()')
-            screenshot = send_devtools_command('Page.captureScreenshot', format='png')
-            screenshot_path = os.path.join(output_dir, page_name + '.png')
-            with open(screenshot_path, 'wb') as screenshot_file:
-                screenshot_file.write(base64.b64decode(screenshot['data']))
-            print('wrote', os.path.relpath(screenshot_path, ROOT_DIR))
+            write_screenshot(page_name)
+            for suffix, extra_height_script, after_scroll in EXTRA_SHOTS.get(page_name, []):
+                extra_height = evaluate_javascript(extra_height_script)
+                if extra_height is None:
+                    continue
+                if extra_height:
+                    set_window_size(SCREENSHOT_SIZE_PX[1] + extra_height)
+                    time.sleep(1)
+                evaluate_javascript(SCROLL_TO_END)
+                time.sleep(0.5)
+                if after_scroll:
+                    evaluate_javascript(after_scroll)
+                    time.sleep(1)
+                write_screenshot(page_name + suffix)
+                if extra_height:
+                    set_window_size(SCREENSHOT_SIZE_PX[1])
+                    time.sleep(1)
         devtools_socket.close()
     finally:
         chrome_process.terminate()
