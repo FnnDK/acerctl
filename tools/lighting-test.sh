@@ -109,8 +109,9 @@ elif has_attribute kbd_rgb; then
   light keyboard wave --speed 5 --direction right
   ask "Is a rainbow wave moving to the right?"
   log "writing the saved keyboard state back"
-  echo "$saved_keyboard" > "$DEVICE_DIR/kbd_rgb"
+  # zone colours first, then the static frame, as acerd sends them
   [ -n "$saved_zones" ] && [ "${saved_keyboard%% *}" = 0 ] && echo "$saved_zones" > "$DEVICE_DIR/kbd_rgb_zones"
+  echo "$saved_keyboard" > "$DEVICE_DIR/kbd_rgb"
   record_attributes
   ask "Is the keyboard as it was before the test?"
 fi
@@ -130,7 +131,7 @@ if has_attribute logo_rgb; then
 elif has_attribute lightbar_rgb; then
   saved_lightbar=$(cat "$DEVICE_DIR/lightbar_rgb")
   light lightbar static --color '#ff0000' --brightness 100
-  ask "Is the light bar red?"
+  ask "Is the whole light bar red: left, centre and right? (a solid colour is set zone by zone)"
   light lightbar rainbow --speed 5
   ask "Is the light bar showing a rainbow?"
   light lightbar static --color '#ff0000' --brightness 0

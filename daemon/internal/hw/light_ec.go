@@ -170,8 +170,10 @@ func (c *ecChannel) write(frame ecFrame) error {
 	return c.writeAttr(filepath.Join(extrasDir, c.attr), frame.String())
 }
 
-// set writes one frame. A zoned static first sets static at the brightness,
-// then the zone colours, as Linuwu-Sense does. A device that needs waking
+// set writes one frame. A zoned static writes the zone colours first, then
+// static at the brightness: the order RaptorSense confirmed on an AN515-57
+// (and an owner on a PHN16-71), where a static frame sent first left the
+// colours stored but unseen on some firmware. A device that needs waking
 // gets a breathing frame first when it may be dark: at a restore, or when
 // it reads back at brightness 0.
 func (c *ecChannel) set(state LightState, isRestore bool) error {
@@ -186,14 +188,14 @@ func (c *ecChannel) set(state LightState, isRestore bool) error {
 		}
 	}
 	if state.Effect == "static" && c.zonesAttr != "" {
-		if err := c.write(ecFrame{effect: uint32(c.effectCodes["static"]), brightness: state.Brightness, color: "000000"}); err != nil {
-			return err
-		}
 		zones := make([]string, len(state.Colors))
 		for i, color := range state.Colors {
 			zones[i] = strings.TrimPrefix(color, "#")
 		}
-		return c.writeAttr(filepath.Join(extrasDir, c.zonesAttr), strings.Join(zones, " "))
+		if err := c.writeAttr(filepath.Join(extrasDir, c.zonesAttr), strings.Join(zones, " ")); err != nil {
+			return err
+		}
+		return c.write(ecFrame{effect: uint32(c.effectCodes["static"]), brightness: state.Brightness, color: "000000"})
 	}
 	return c.write(c.frame(state))
 }
