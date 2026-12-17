@@ -29,6 +29,18 @@ const (
 	errBase = BusName + ".Error."
 )
 
+// The Turbo key's refusals (the refused argument of System.TurboKeyPressed)
+// and the charge they refer to, as docs/api-dbus.md documents them. acerd's
+// rules decide; the tray only names them. They live here, not in the rules
+// package, because that one imports the hardware layer, which links NVML.
+const (
+	TurboRefusedOnBattery = "battery" // Turbo needs AC
+	TurboRefusedLowCharge = "charge"  // Turbo needs TurboMinPercent of charge
+	// TurboMinPercent is the battery charge required for performance (Turbo)
+	// on AC and, as an extra, balanced-performance on battery.
+	TurboMinPercent = 40
+)
+
 // Client is a connection to the daemon.
 type Client struct {
 	conn   *dbus.Conn

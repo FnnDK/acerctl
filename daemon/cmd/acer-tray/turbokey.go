@@ -7,7 +7,6 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"acerctl/daemon/client"
-	"acerctl/daemon/internal/rules"
 )
 
 // The Turbo key has no light that tells what a press did (acerd may also
@@ -55,10 +54,10 @@ func (a *agent) announceTurboKey(body []interface{}) {
 
 func turboKeyMessage(action, mode, refused string) (title, body string) {
 	switch {
-	case refused == rules.RefusedOnBattery:
+	case refused == client.TurboRefusedOnBattery:
 		return translate("turbo_refused"), translate("turbo_needs_ac")
 	case refused != "":
-		return translate("turbo_refused"), fmt.Sprintf(translate("turbo_needs_charge"), rules.TurboMinPercent)
+		return translate("turbo_refused"), fmt.Sprintf(translate("turbo_needs_charge"), client.TurboMinPercent)
 	case action == "turbo" && mode == "performance":
 		return translate("turbo_on"), translate("turbo_on_body")
 	case action == "turbo":
