@@ -8,7 +8,7 @@
 %global debug_package %{nil}
 
 Name:           acerctl-kmod
-Version:        0.2.0
+Version:        0.3.0
 Release:        1%{?dist}
 Summary:        Kernel modules of acerctl (acer-wmi-extras, acer-wmi-battery)
 
@@ -53,6 +53,13 @@ done
 %{?akmod_install}
 
 %changelog
+* Thu Dec 17 2026 FnnDK <fernando.resende.k@gmail.com> - 0.3.0-1
+- acer-wmi-extras: lcd_overdrive and boot_sound, each shown only when the
+  firmware reports it
+- acer-wmi-extras: kbd_rgb, kbd_rgb_zones, lightbar_rgb and logo_rgb on
+  models whose firmware has them; writes stay off unless lighting_set=1
+  is given, until a test on hardware
+
 * Wed Dec 16 2026 FnnDK <fernando.resende.k@gmail.com> - 0.2.0-1
 - Released with acerctl 0.2.0; the module sources follow checkpatch
   (KERNEL_VERSION spacing, DEVICE_ATTR_ADMIN_RW), no change in behaviour

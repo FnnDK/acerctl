@@ -15,7 +15,7 @@
 set -eu
 
 # the release it installs, bumped with the specs (the release workflow checks it)
-VERSION=0.2.0
+VERSION=0.3.0
 REPO=https://github.com/FnnDK/acerctl
 UNINSTALL_URL=https://raw.githubusercontent.com/FnnDK/acerctl/main/packaging/uninstall.sh
 # APPS is a list: word splitting is intended where it is expanded.

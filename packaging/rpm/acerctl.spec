@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           acerctl
-Version:        0.2.0
+Version:        0.3.0
 Release:        1%{?dist}
 Summary:        Daemon and CLI for the firmware features of Acer laptops
 
@@ -188,6 +188,19 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop
 %config(noreplace) %{_sysconfdir}/xdg/autostart/io.github.fnndk.AcerControlCenter.Tray.desktop
 
 %changelog
+* Thu Dec 17 2026 FnnDK <fernando.resende.k@gmail.com> - 0.3.0-1
+- Updates: the app and acerctl update list the ten newest releases and
+  pre-releases and install any of them, older ones included; release
+  notes open in a dialog
+- LCD overdrive and boot animation and sound toggles, on models whose
+  firmware reports them
+- Predator mode key: Turbo on and back, following the power rules
+- Lighting backends for the firmware keyboard, light bar and logo and the
+  PH16-71's USB keyboard, read-only until a test on hardware
+- App: the scenario editor warns when App Sync is off
+- Tray: the active scenario in the main menu and an icon for each mode
+- Tests: the Aspire AV15-51 joins the model fixtures
+
 * Wed Dec 16 2026 FnnDK <fernando.resende.k@gmail.com> - 0.2.0-1
 - App: the Monitor shows each series' current, minimum, average and
   maximum under its chart, and the values under the pointer
