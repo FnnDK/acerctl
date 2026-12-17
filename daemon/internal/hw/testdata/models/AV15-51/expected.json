@@ -1,0 +1,67 @@
+{
+  "actions": [
+    "usb charging 20%",
+    "charge limit true",
+    "calibration on"
+  ],
+  "capabilities": {
+    "battery": {
+      "calibration": true,
+      "charge_limit": true,
+      "sensors": true
+    },
+    "cpu_power_limit": false,
+    "gpu": {
+      "nvml": false,
+      "oc": false
+    },
+    "numpad": true,
+    "sense_key": false,
+    "usb_charging": [
+      0,
+      10,
+      20,
+      30
+    ]
+  },
+  "model": {
+    "bios": "V1.10",
+    "kernel": "7.3.8-1-cachyos",
+    "modules": {
+      "acer_wmi": "loaded",
+      "acer_wmi_battery": "loaded",
+      "acer_wmi_extras": "loaded"
+    },
+    "product": "Aspire AV15-51",
+    "vendor": "Acer"
+  },
+  "read": {
+    "battery_control": {
+      "calibrating": false,
+      "charge_limit": false
+    },
+    "health": {
+      "current_ma": -1070,
+      "cycles": 21,
+      "design_uwh": 53014500,
+      "full_uwh": 34973400,
+      "status": "Discharging",
+      "temp": 21.9,
+      "voltage_mv": 11718
+    },
+    "power": {
+      "Source": "battery",
+      "Percent": 89
+    },
+    "temps": {
+      "cpu": 53
+    },
+    "usb_charging": 0
+  },
+  "setup": null,
+  "writes": {
+    "/sys/bus/wmi/drivers/acer-wmi-battery/calibration_mode": "1",
+    "/sys/bus/wmi/drivers/acer-wmi-battery/health_mode": "1",
+    "/sys/devices/platform/acer-wmi-extras/usb_charging": "20"
+  }
+}

@@ -23,6 +23,8 @@ const (
 	IfBattery   = BusName + ".Battery"
 	IfScenarios = BusName + ".Scenarios"
 	IfUpdate    = BusName + ".Update"
+	// IfSimulation exists only on a daemon started with --simulate.
+	IfSimulation = BusName + ".Simulation"
 
 	errBase = BusName + ".Error."
 )

@@ -33,7 +33,7 @@ sudo sh tools/survey.sh --lab-module drivers/acer-wmi-lab/acer-wmi-lab.ko
 
 | File | Contents |
 |---|---|
-| `summary.txt` | Model, BIOS/EC version, CPU/GPU, distribution, Secure Boot, what the kernel already exposes, DMI type 170 and whether it lists a keyboard backlight, other Acer tools found (Linuwu-Sense, Div-Acer-Manager-Max, acer-predator-turbo), list of WMI devices, probe result |
+| `summary.txt` | Model, BIOS/EC version, CPU/GPU, distribution, Secure Boot, what the kernel already exposes, DMI type 170 and whether it lists a keyboard backlight, the RGB lighting found (`acer-wmi-extras` attributes, a known USB keyboard), other Acer tools found (Linuwu-Sense, Div-Acer-Manager-Max, acer-predator-turbo), list of WMI devices, probe result |
 | `dmi.txt` | Model and BIOS identification, including the Acer OEM DMI tables (types 170–172) |
 | `wmi.txt`, `bmof-*.bin` | WMI devices and the firmware's own WMI class definitions (binary MOF) |
 | `acpi/*.dat` | DSDT and SSDT tables (where the WMI methods are implemented) |
@@ -54,3 +54,13 @@ sudo sh tools/survey.sh --lab-module drivers/acer-wmi-lab/acer-wmi-lab.ko
 ## What happens next
 
 We decode the firmware tables, compare them with the models already known and reply in the issue: which features can work right away, which need driver changes, and, if needed, a specific test to run. A test that changes a setting is only ever proposed with a format already validated on another model and a way to undo it.
+
+## Lighting test
+
+RGB lighting (4-zone keyboards, light bars, lid logos, the Predator PH16-71's USB keyboard) ships read-only: the formats come from public projects, and no laptop with RGB has been tested by acerctl yet. The app's Lighting page shows what it reads, with a notice that changes are off and a link here; `acerctl light` says the same. When a report shows lighting (the summary's `lighting:` or `USB RGB kbd:` lines), the reply in the issue asks for this test, with acerctl installed in a version that has the lighting backends:
+
+```bash
+sudo sh tools/lighting-test.sh
+```
+
+It stops `acerd`, reloads `acer-wmi-extras` with `lighting_set=1`, saves what the firmware reports, makes a few visible changes per device (a colour, a slow and a fast breathing, a wave, off and on again), asks what you see after each one, writes the saved state back and reloads the module without the switch. A USB keyboard cannot be read back, so it is left white at half brightness, which a reboot or a new effect replaces. Attach the `lighting-test-<model>-<date>.txt` it writes to the issue. To keep lighting on afterwards, until a release turns it on for the model: `echo 'options acer_wmi_extras lighting_set=1' | sudo tee /etc/modprobe.d/acerctl-lighting.conf`, then reboot.

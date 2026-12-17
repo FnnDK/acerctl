@@ -18,6 +18,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"acerctl/daemon/client"
+	"acerctl/daemon/internal/update"
 )
 
 const usage = `usage: acerctl [--json] [--session] <command> [args]
@@ -32,13 +33,16 @@ Thermal profile
   mode <profile>                  set: low-power|eco, quiet, balanced,
                                   balanced-performance, performance|turbo
   mode cycle                      next allowed profile (what the Sense key does)
+  turbo-key [turbo|cycle]         what the Turbo key does: Turbo on, then back to the
+                                  mode before, or the next allowed profile (shown
+                                  once acerd has seen the key pressed)
 
 Fans
   fan                             rpm, mode and speed of each fan
   fan <cpu|gpu|all> auto|max      firmware curve / full speed
   fan <cpu|gpu|all> <percent>     manual speed
 
-Keyboard, lighting, battery, USB
+Keyboard, lighting, battery, USB, display, boot
   kbd timeout <seconds>           backlight timeout (values in caps)
   light                           effect of each RGB lighting device
   light <device> [effect] [--color C[,C...]] [--speed N] [--brightness PCT]
@@ -49,6 +53,8 @@ Keyboard, lighting, battery, USB
   battery limit on|off            stop charging at 80 %
   battery calibrate start|stop    calibration (needs AC)
   usb-charging <percent>          charge USB devices while off (0 = off)
+  lcd-overdrive [on|off]          faster panel response, where the firmware has it
+  boot-sound [on|off]             the animation and sound at power-on, where the firmware has it
 
 Scenarios
   scenario [list]                 saved scenarios; * marks the active one
@@ -66,9 +72,14 @@ Other
   reload                          re-probe kernel modules and capabilities
   update                          installed and newest release
   update check                    ask GitHub for a new release now
-  update apply                    install the newest release (administrator password)
+  update apply [VERSION]          install the newest release, or that one, older or newer (administrator password)
+  update list                     the last 10 releases, pre-releases included
   update auto on|off              the daily check
   version
+
+Development (a daemon started with --simulate)
+  simulate turbo-key              press the Turbo key, as acer_wmi sees it
+  simulate power ac|battery [PCT] plug or unplug the charger and set the charge
 `
 
 // Acer names of the platform_profile values.
@@ -110,9 +121,10 @@ func main() {
 	commands := map[string]func([]string) error{
 		"status": runStatusCommand, "caps": runCapabilitiesCommand, "monitor": runMonitorCommand,
 		"mode": runModeCommand, "fan": runFanCommand, "fans": runFanCommand, "kbd": runKeyboardCommand, "light": runLightCommand,
-		"battery": runBatteryCommand, "usb-charging": runUSBChargingCommand,
+		"battery": runBatteryCommand, "usb-charging": runUSBChargingCommand, "lcd-overdrive": lcdOverdriveSwitch.run, "boot-sound": bootSoundSwitch.run,
 		"scenario": runScenarioCommand, "scenarios": runScenarioCommand, "appsync": runAppSyncCommand,
 		"setup": runSetupCommand, "reload": runReloadCommand, "version": runVersionCommand, "update": runUpdateCommand,
+		"turbo-key": runTurboKeyCommand, "simulate": runSimulateCommand,
 	}
 	runCommand, ok := commands[args[0]]
 	if !ok {
@@ -175,6 +187,9 @@ func runStatusCommand(args []string) error {
 			printRow("PPD sync", ppdLine(mode))
 		}
 	}
+	if _, ok := capabilities["turbo_key"]; ok {
+		printRow("Turbo key", turboKeyText[asString(system["TurboKey"].Value())])
+	}
 	if _, ok := capabilities["fans"]; ok {
 		printRow("Fans", fanLine(plainMap(fans["State"])))
 	}
@@ -188,11 +203,20 @@ func runStatusCommand(args []string) error {
 	}
 	if lightingCapabilities, ok := capabilities["lighting"].(map[string]interface{}); ok {
 		states := plainMap(light["Devices"])
+		readOnly := ""
+		if capabilities["lighting_locked"] == true {
+			readOnly = " (read-only)"
+		}
 		for _, id := range sortedKeys(lightingCapabilities) {
-			printRow(lightLabel(id), lightLine(states[id]))
+			printRow(lightLabel(id), lightLine(states[id])+readOnly)
 		}
 	}
 	printRow("Battery", batteryLine(capabilities, battery))
+	for _, setting := range firmwareSwitches {
+		if _, ok := capabilities[setting.capability]; ok {
+			printRow(setting.row, setting.label+" "+onOff(system[setting.property].Value()))
+		}
+	}
 	// a scenario combines mode, fans and keyboard: nothing to show without them
 	_, hasProfiles := capabilities["profiles"]
 	_, hasFans := capabilities["fans"]
@@ -314,6 +338,66 @@ func runVersionCommand(args []string) error {
 
 func runReloadCommand(args []string) error {
 	return daemonClient.Call(client.IfSystem, "Reload", nil)
+}
+
+// ---- Turbo key -------------------------------------------------------------
+
+var turboKeyText = map[string]string{
+	"turbo": "Turbo on, then back to the mode before", "cycle": "next allowed profile",
+}
+
+func runTurboKeyCommand(args []string) error {
+	if len(args) > 1 {
+		return newUsageError("turbo-key [turbo|cycle]")
+	}
+	if len(args) == 1 {
+		return daemonClient.Call(client.IfSystem, "SetTurboKey", nil, args[0])
+	}
+	if hasTurboKey, err := hasCapability("turbo_key"); err != nil {
+		return err
+	} else if !hasTurboKey {
+		return fmt.Errorf("no Turbo key seen on this laptop yet: acerd recognises it at its first press")
+	}
+	action, err := daemonClient.Property(client.IfSystem, "TurboKey")
+	if err != nil {
+		return err
+	}
+	if isJSONOutput {
+		return printJSON(action.Value())
+	}
+	fmt.Printf("%s (%s)\n", asString(action.Value()), turboKeyText[asString(action.Value())])
+	return nil
+}
+
+// ---- simulation ------------------------------------------------------------
+
+func runSimulateCommand(args []string) error {
+	if len(args) == 0 {
+		return newUsageError("simulate turbo-key | power ac|battery [percent]")
+	}
+	var err error
+	switch args[0] {
+	case "turbo-key":
+		err = daemonClient.Call(client.IfSimulation, "PressTurboKey", nil)
+	case "power":
+		if len(args) < 2 || len(args) > 3 {
+			return newUsageError("simulate power ac|battery [percent]")
+		}
+		percent := uint64(80)
+		if len(args) == 3 {
+			if percent, err = strconv.ParseUint(strings.TrimSuffix(args[2], "%"), 10, 32); err != nil {
+				return newUsageError("simulate power takes a percentage, not %q", args[2])
+			}
+		}
+		err = daemonClient.Call(client.IfSimulation, "SetPower", nil, args[1], uint32(percent))
+	default:
+		return newUsageError("unknown simulation %q", args[0])
+	}
+	var clientError *client.Error
+	if errors.As(err, &clientError) && clientError.Kind == "org.freedesktop.DBus.Error.UnknownInterface" {
+		return fmt.Errorf("this acerd is not simulating a laptop (start it with --simulate)")
+	}
+	return err
 }
 
 // ---- setup -----------------------------------------------------------------
@@ -626,7 +710,8 @@ func runLightCommand(args []string) error {
 		if err != nil {
 			return err
 		}
-		lightingCapabilities, ok := plainMap(capabilitiesProperty)["lighting"].(map[string]interface{})
+		capabilities := plainMap(capabilitiesProperty)
+		lightingCapabilities, ok := capabilities["lighting"].(map[string]interface{})
 		if !ok {
 			fmt.Println("no RGB lighting: the firmware exposes none on this machine")
 			return nil
@@ -636,6 +721,11 @@ func runLightCommand(args []string) error {
 			deviceCapabilities, _ := lightingCapabilities[id].(map[string]interface{})
 			printRow(id, lightLine(states[id]))
 			fmt.Printf("%-10s effects %s\n", "", compact(deviceCapabilities["effects"]))
+		}
+		if capabilities["lighting_locked"] == true {
+			fmt.Println("\nRead-only: changes stay off until a lighting test confirms them on this laptop.")
+			fmt.Println("To turn them on, run tools/lighting-test.sh and send its report in a GitHub issue:")
+			fmt.Println(lightingTestURL)
 		}
 		return nil
 	}
@@ -684,6 +774,9 @@ func runLightCommand(args []string) error {
 	}
 	return daemonClient.Call(client.IfLighting, "SetLight", nil, id, fields)
 }
+
+// lightingTestURL explains the lighting test that turns lighting changes on.
+const lightingTestURL = "https://github.com/FnnDK/acerctl/blob/main/docs/hardware-reports.md#lighting-test"
 
 func lightLabel(id string) string {
 	switch id {
@@ -768,6 +861,49 @@ func runUSBChargingCommand(args []string) error {
 		return newUsageError("usb-charging takes a percentage or off, not %q", args[0])
 	}
 	return daemonClient.Call(client.IfBattery, "SetUsbCharging", nil, uint32(percent))
+}
+
+// firmwareSwitch is a setting the firmware only turns on or off: a System
+// property and its Set method (docs/api-dbus.md §2).
+type firmwareSwitch struct {
+	command    string // acerctl command
+	capability string // System.Capabilities key
+	property   string // System property; its setter is "Set" + property
+	label      string // what it is, in output
+	row        string // its row in status
+}
+
+var (
+	lcdOverdriveSwitch = firmwareSwitch{"lcd-overdrive", "lcd_overdrive", "LcdOverdrive", "LCD overdrive", "Display"}
+	bootSoundSwitch    = firmwareSwitch{"boot-sound", "boot_sound", "BootSound", "boot animation and sound", "Boot"}
+	firmwareSwitches   = []firmwareSwitch{lcdOverdriveSwitch, bootSoundSwitch}
+)
+
+// run shows the switch, or turns it on or off.
+func (setting firmwareSwitch) run(args []string) error {
+	if len(args) == 0 {
+		property, err := daemonClient.Property(client.IfSystem, setting.property)
+		if err != nil {
+			return err
+		}
+		if isJSONOutput {
+			return printJSON(plain(property))
+		}
+		hasSwitch, err := hasCapability(setting.capability)
+		if err != nil {
+			return err
+		}
+		if !hasSwitch {
+			fmt.Printf("no %s control: the firmware exposes none on this machine\n", setting.label)
+			return nil
+		}
+		fmt.Println(setting.label + " " + onOff(property.Value()))
+		return nil
+	}
+	if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
+		return newUsageError("%s [on|off]", setting.command)
+	}
+	return daemonClient.Call(client.IfSystem, "Set"+setting.property, nil, args[0] == "on")
 }
 
 // ---- scenarios -------------------------------------------------------------
@@ -1145,11 +1281,15 @@ func runUpdateCommand(args []string) error {
 			return err
 		}
 	case subcommand == "apply" && len(args) == 1:
-		return applyUpdate()
+		return applyUpdate("")
+	case subcommand == "apply" && len(args) == 2:
+		return applyUpdate(strings.TrimPrefix(args[1], "v"))
+	case subcommand == "list" && len(args) == 1:
+		return listReleases()
 	case subcommand == "auto" && len(args) == 2 && (args[1] == "on" || args[1] == "off"):
 		return daemonClient.Call(client.IfUpdate, "SetAutoCheck", nil, args[1] == "on")
 	default:
-		return newUsageError("update [check | apply | auto on|off]")
+		return newUsageError("update [check | list | apply [VERSION] | auto on|off]")
 	}
 	update, err := daemonClient.Properties(client.IfUpdate)
 	if err != nil {
@@ -1163,17 +1303,70 @@ func runUpdateCommand(args []string) error {
 	return nil
 }
 
+// firstInstallScript is the first release with packaging/install.sh.
+const firstInstallScript = "0.1.5"
+
+// listReleases prints the newest releases, one per line.
+func listReleases() error {
+	var releases []map[string]dbus.Variant
+	if err := daemonClient.Call(client.IfUpdate, "Releases", []interface{}{&releases}); err != nil {
+		return err
+	}
+	plainReleases := make([]map[string]interface{}, 0, len(releases))
+	for _, release := range releases {
+		plainReleases = append(plainReleases, client.PlainMap(release))
+	}
+	if isJSONOutput {
+		return printJSON(plainReleases)
+	}
+	versionProperty, _ := daemonClient.Property(client.IfSystem, "Version")
+	installed := asString(versionProperty.Value())
+	hasScriptInstall := false
+	for _, release := range plainReleases {
+		version, _ := release["Version"].(string)
+		published, _ := release["Published"].(string)
+		var notes []string
+		if release["Prerelease"] == true {
+			notes = append(notes, "pre-release")
+		}
+		if version == installed {
+			notes = append(notes, "installed")
+		}
+		switch {
+		case release["Signed"] == true:
+		case update.Newer(firstInstallScript, version):
+			notes = append(notes, "no signature or install.sh")
+		default:
+			notes = append(notes, "no signature: its own install.sh, below")
+			hasScriptInstall = true
+		}
+		date, _, _ := strings.Cut(published, "T")
+		fmt.Println(strings.TrimRight(fmt.Sprintf("%-8s %-10s %s", version, date, strings.Join(notes, ", ")), " "))
+	}
+	if hasScriptInstall {
+		fmt.Printf("\nAn unsigned release installs with the install.sh of its tag, not acerctl update apply:\n"+
+			"  curl -fLO https://raw.githubusercontent.com/%s/vVERSION/packaging/install.sh\n"+
+			"  sudo sh install.sh --nitro   # or --predator, --acer, --no-gui\n"+
+			"Going back from a newer version, dnf and apt may refuse: run packaging/uninstall.sh first.\n", update.Repo)
+	}
+	return nil
+}
+
 // updateLine words the Update properties for one installed version.
 func updateLine(installed string, update map[string]interface{}) string {
 	latest, _ := update["Latest"].(string)
 	detail, _ := update["Detail"].(string)
 	manager, _ := update["Manager"].(string)
+	target, _ := update["Target"].(string)
+	if target == "" { // an acerd from before ApplyVersion
+		target = latest
+	}
 	var status string
 	switch update["State"] {
 	case "checking":
 		status = "checking for a new release"
 	case "downloading":
-		status = "downloading " + latest + " " + detail
+		status = "downloading " + target + " " + detail
 	case "installing":
 		status = "installing " + detail
 	case "done":
@@ -1204,9 +1397,16 @@ func updateLine(installed string, update map[string]interface{}) string {
 	return line
 }
 
-// updateApply starts the update and follows it to its end.
-func applyUpdate() error {
-	if err := daemonClient.Call(client.IfUpdate, "Apply", nil); err != nil {
+// applyUpdate starts the update (to version, or to the newest release when
+// version is "") and follows it to its end.
+func applyUpdate(version string) error {
+	var err error
+	if version == "" {
+		err = daemonClient.Call(client.IfUpdate, "Apply", nil)
+	} else {
+		err = daemonClient.Call(client.IfUpdate, "ApplyVersion", nil, version)
+	}
+	if err != nil {
 		return err
 	}
 	versionProperty, _ := daemonClient.Property(client.IfSystem, "Version")

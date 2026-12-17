@@ -1,0 +1,11 @@
+@layer components {
+.release-list .note { margin-bottom: 12px; }
+.release-rows { max-height: min(420px, 60vh); overflow-y: auto; padding-right: 14px; } /* room for the overlay scrollbar */
+.release-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
+.release-row:first-child { border-top: 0; }
+.release-howto p { margin: 0; }
+.release-howto pre { margin: 10px 0; padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-all; user-select: text; }
+.release-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.release-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+}

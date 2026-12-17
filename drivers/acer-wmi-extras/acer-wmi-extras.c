@@ -6,7 +6,11 @@
  *   - keyboard backlight auto-off timeout            (APGeAction WMI, fn 1/2)
  *   - power-off USB charging threshold               (APGeAction WMI, fn 4)
  *   - thermal profiles the firmware really supports  (gaming WMI, misc 0x0A)
+ *   - LCD panel overdrive                            (gaming WMI, methods 1/3)
+ *   - boot animation and sound on/off                (gaming WMI, misc 0x06)
  *   - battery voltage / current / temperature hwmon  (battery WMI, SBS commands)
+ *   - RGB lighting: keyboard, its four zones, light bar and lid logo
+ *     (gaming WMI, methods 20/21, 6/7 and 12/13)
  *
  * It uses only the legacy GUID-based WMI API, binds to no WMI device and
  * coexists with acer_wmi and acer-wmi-battery. Every feature is probed at
@@ -14,6 +18,11 @@
  * capability comes from the firmware, not from a model table. The keyboard
  * timeout call also answers 0 on laptops without a keyboard backlight, so it
  * additionally needs the backlight function in the firmware's DMI table.
+ *
+ * The lighting attributes are read-only unless the module is loaded with
+ * lighting_set=1: their Get calls are what the public projects document, but
+ * no Set format has been tested on a machine by this project yet, and some
+ * firmware answers the lighting calls on laptops without RGB lighting.
  *
  * Protocol notes (reverse engineered on a Nitro ANV15-52, see docs/firmware-wmi.md):
  *   All answers are little-endian buffers whose byte 0 is a status
@@ -24,6 +33,7 @@
 #include <linux/dmi.h>
 #include <linux/wmi.h>
 #include <linux/platform_device.h>
+#include <linux/delay.h>
 #include <linux/hwmon.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
@@ -43,8 +53,51 @@
 #define BATTERY_GUID	"79772EC5-04B1-4BFD-843C-61E7F77B6CC9"
 
 /* AcerGamingFunction */
+#define GAMING_SET_PROFILE		1
+#define GAMING_GET_PROFILE		3
+#define GAMING_SET_RGB_ZONE		6
+#define GAMING_GET_RGB_ZONE		7
+#define GAMING_SET_LED_COLOR		12
+#define GAMING_GET_LED_COLOR		13
+#define GAMING_SET_KB_BACKLIGHT		20
+#define GAMING_GET_KB_BACKLIGHT		21
+#define GAMING_SET_MISC_SETTING		22
 #define GAMING_GET_MISC_SETTING		23
+#define MISC_BOOT_SOUND			0x06
 #define MISC_SUPPORTED_PROFILES		0x0A
+#define MISC_VALUE_SHIFT		8		/* byte 1, in and out */
+#define BOOT_SOUND_PROBE_TRIES		4
+
+/*
+ * LCD overdrive, as Linuwu-Sense drives it: GetGamingProfile(0) answers
+ * exactly LCD_OD_GET_OFF or LCD_OD_GET_ON (byte 3 = 1, byte 6 = state);
+ * SetGamingProfile takes selector 0x10 in byte 0 and the state in byte 6.
+ * Any other answer (byte 6 = 0xFF on the ANV15-52, status 1 on the Aspire
+ * AG15-71P, a garbled read) means no overdrive.
+ */
+#define LCD_OD_GET_OFF			0x0000000001000000ULL
+#define LCD_OD_GET_ON			0x0001000001000000ULL
+#define LCD_OD_SET			0x10ULL
+#define LCD_OD_STATE_SHIFT		48		/* byte 6 */
+#define LCD_OD_PROBE_TRIES		3
+
+/*
+ * Lighting (docs/firmware-wmi.md section 11, after Linuwu-Sense, predator-sense
+ * and nekro-sense). Method 20 takes { effect, speed, brightness, 0, direction,
+ * R, G, B, 3, target }; method 21 takes the target and answers { status,
+ * effect, speed, brightness, -, direction, R, G, B }. Methods 6/7 carry one
+ * keyboard zone { zone, R, G, B }; methods 12/13 the lid logo of the PHN16-72
+ * { 1, R, G, B, brightness, on }.
+ */
+#define KBBL_LEN			16
+#define KBBL_TARGET_KBD			1
+#define KBBL_TARGET_LIGHTBAR		2
+#define KBBL_TAIL			3	/* byte 8, as Linuwu-Sense sends it */
+#define KBBL_EFFECT_MAX			7
+#define KBBL_EFFECT_SOLID		0xff	/* light bar: solid colour */
+#define KBBL_SPEED_MAX			9
+#define KBBL_DIRECTION_MAX		2
+#define LED_COLOR_LOGO			1
 
 /* APGeAction */
 #define APGE_SET_FUNCTION		1
@@ -88,32 +141,50 @@ struct extras_data {
 	bool has_kbd_timeout;
 	bool has_usb_charging;
 	bool has_gaming;
+	bool has_lcd_overdrive;
+	bool has_boot_sound;
 	bool has_battery;
+	bool has_kbd_rgb;
+	bool has_kbd_zones;
+	bool has_lightbar;
+	bool has_logo;
 	int profiles_err;	/* of the read at probe, for the log only */
 	u8 profiles_mask;
 };
 
+static bool lighting_set;
+module_param(lighting_set, bool, 0444);
+MODULE_PARM_DESC(lighting_set,
+		 "Allow the lighting Set calls (gaming WMI methods 6, 12, 20); only after a reversible test on this machine");
+
 static DEFINE_MUTEX(extras_lock);
 
-/* --- generic WMI call: input bytes in, first 4/8 output bytes as u64 out --- */
-static int extras_wmi_call(const char *guid, u32 method, const void *in,
-			   size_t in_len, u64 *out)
+/* --- generic WMI call: the answer object, which the caller frees --- */
+static union acpi_object *extras_wmi_eval(const char *guid, u32 method,
+					  const void *in, size_t in_len)
 {
 	struct acpi_buffer input = { in_len, (void *)in };
 	struct acpi_buffer output = { ACPI_ALLOCATE_BUFFER, NULL };
-	union acpi_object *obj;
 	acpi_status status;
-	int ret = 0;
 
 	mutex_lock(&extras_lock);
 	status = wmi_evaluate_method(guid, 0, method, &input, &output);
 	mutex_unlock(&extras_lock);
 	if (ACPI_FAILURE(status))
-		return -EIO;
+		return ERR_PTR(-EIO);
+	return output.pointer ? output.pointer : ERR_PTR(-ENODATA);
+}
 
-	obj = output.pointer;
-	if (!obj)
-		return -ENODATA;
+/* --- input bytes in, first 4/8 output bytes as u64 out --- */
+static int extras_wmi_call(const char *guid, u32 method, const void *in,
+			   size_t in_len, u64 *out)
+{
+	union acpi_object *obj;
+	int ret = 0;
+
+	obj = extras_wmi_eval(guid, method, in, in_len);
+	if (IS_ERR(obj))
+		return PTR_ERR(obj);
 	switch (obj->type) {
 	case ACPI_TYPE_BUFFER:
 		if (obj->buffer.length >= 8)
@@ -129,6 +200,24 @@ static int extras_wmi_call(const char *guid, u32 method, const void *in,
 	default:
 		ret = -EPROTO;
 	}
+	kfree(obj);
+	return ret;
+}
+
+/* --- input bytes in, the first len bytes of an answer buffer out --- */
+static int extras_wmi_call_buf(const char *guid, u32 method, const void *in,
+			       size_t in_len, u8 *out, size_t len)
+{
+	union acpi_object *obj;
+	int ret = 0;
+
+	obj = extras_wmi_eval(guid, method, in, in_len);
+	if (IS_ERR(obj))
+		return PTR_ERR(obj);
+	if (obj->type == ACPI_TYPE_BUFFER && obj->buffer.length >= len)
+		memcpy(out, obj->buffer.pointer, len);
+	else
+		ret = -EPROTO;
 	kfree(obj);
 	return ret;
 }
@@ -395,6 +484,445 @@ static ssize_t supported_profiles_show(struct device *dev,
 static DEVICE_ATTR_RO(supported_profiles);
 
 /* ------------------------------------------------------------------ */
+/* LCD overdrive                                                        */
+
+/* 0 with the state in *on; -EOPNOTSUPP when the answer is not a known one */
+static int lcd_overdrive_get(u8 *on)
+{
+	u64 out;
+	int ret;
+
+	ret = extras_call_u32(GAMING_GUID, GAMING_GET_PROFILE, 0, &out);
+	if (ret)
+		return ret;
+	if (out != LCD_OD_GET_OFF && out != LCD_OD_GET_ON)
+		return -EOPNOTSUPP;
+	*on = out == LCD_OD_GET_ON;
+	return 0;
+}
+
+/*
+ * The format comes from Linuwu-Sense, not from a test on hardware here, so
+ * the firmware's own readback decides: a write counts only when the state
+ * read afterwards is the one written.
+ */
+static int lcd_overdrive_set(struct device *dev, u8 on)
+{
+	u64 in = LCD_OD_SET | ((u64)on << LCD_OD_STATE_SHIFT);
+	u64 out;
+	u8 now = 0;
+	int ret;
+
+	ret = extras_call_u64(GAMING_GUID, GAMING_SET_PROFILE, in, &out);
+	if (ret)
+		return ret;
+	ret = lcd_overdrive_get(&now);
+	if (!ret && now == on)
+		return 0;
+	dev_warn(dev, "lcd overdrive %u not taken: set answered 0x%llx, readback %d/%u\n",
+		 on, out, ret, now);
+	if (extras_status(out))
+		return extras_status(out);
+	return ret ? ret : -EIO;
+}
+
+/* Retries only a failed call: any answer from the firmware is final. */
+static bool lcd_overdrive_probe(void)
+{
+	int i, ret = -EIO;
+	u8 tmp;
+
+	for (i = 0; i < LCD_OD_PROBE_TRIES; i++) {
+		if (i)
+			msleep(100);
+		ret = lcd_overdrive_get(&tmp);
+		if (ret == 0 || ret == -EOPNOTSUPP)
+			break;
+	}
+	return ret == 0;
+}
+
+static ssize_t lcd_overdrive_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	u8 on;
+	int ret = lcd_overdrive_get(&on);
+
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "%u\n", on);
+}
+
+static ssize_t lcd_overdrive_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	bool on;
+	int ret;
+
+	ret = kstrtobool(buf, &on);
+	if (ret)
+		return ret;
+	ret = lcd_overdrive_set(dev, on);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(lcd_overdrive);
+
+/* ------------------------------------------------------------------ */
+/* Boot animation and sound                                             */
+
+/*
+ * Misc setting 6, as Linuwu-Sense drives it: byte 1 of the answer is 1 when
+ * the firmware plays its boot animation and sound, 0 when it does not; the
+ * Set takes the same value in byte 1. Firmware without the feature answers
+ * status 1 (Nitro ANV15-52); any value other than 0 or 1 is not taken as
+ * the feature either.
+ */
+static int boot_sound_get(u8 *on)
+{
+	u64 out;
+	u8 value;
+	int ret;
+
+	ret = extras_call_u32(GAMING_GUID, GAMING_GET_MISC_SETTING,
+			      MISC_BOOT_SOUND, &out);
+	if (ret)
+		return ret;
+	ret = extras_status(out);
+	if (ret)
+		return ret;
+	value = (out >> MISC_VALUE_SHIFT) & 0xff;
+	if (value > 1)
+		return -EPROTO;
+	*on = value;
+	return 0;
+}
+
+/* Not tried on hardware here either: the readback decides, as for overdrive. */
+static int boot_sound_set(struct device *dev, u8 on)
+{
+	u64 in = MISC_BOOT_SOUND | ((u64)on << MISC_VALUE_SHIFT);
+	u64 out;
+	u8 now = 0;
+	int ret;
+
+	ret = extras_call_u64(GAMING_GUID, GAMING_SET_MISC_SETTING, in, &out);
+	if (ret)
+		return ret;
+	ret = extras_status(out);
+	if (ret)
+		return ret;
+	ret = boot_sound_get(&now);
+	if (!ret && now == on)
+		return 0;
+	dev_warn(dev, "boot sound %u not taken: readback %d/%u\n", on, ret, now);
+	return ret ? ret : -EIO;
+}
+
+/*
+ * Two equal answers in a row. Unlike the overdrive's 8-byte answer, a 0 or
+ * 1 in byte 1 is easy to get by accident from a call racing another
+ * module's (docs/firmware-wmi.md §9), and a stray status 0 must not show
+ * the switch where the firmware has no such setting. Status 1 is final.
+ */
+static bool boot_sound_probe(void)
+{
+	u8 on, last = 0;
+	int i, ret, equal = 0;
+
+	for (i = 0; i < BOOT_SOUND_PROBE_TRIES && equal < 2; i++) {
+		if (i)
+			msleep(100);
+		ret = boot_sound_get(&on);
+		if (ret == -EOPNOTSUPP)
+			return false;
+		if (ret) {
+			equal = 0;
+			continue;
+		}
+		equal = (equal && on == last) ? equal + 1 : 1;
+		last = on;
+	}
+	return equal >= 2;
+}
+
+static ssize_t boot_sound_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	u8 on;
+	int ret = boot_sound_get(&on);
+
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "%u\n", on);
+}
+
+static ssize_t boot_sound_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	bool on;
+	int ret;
+
+	ret = kstrtobool(buf, &on);
+	if (ret)
+		return ret;
+	ret = boot_sound_set(dev, on);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(boot_sound);
+
+/* ------------------------------------------------------------------ */
+/* RGB lighting                                                         */
+
+struct kbbl_state {
+	u8 effect;
+	u8 speed;
+	u8 brightness;
+	u8 direction;
+	u8 rgb[3];
+};
+
+static int kbbl_get(u8 target, struct kbbl_state *s)
+{
+	u8 in[8] = { target };
+	u8 out[9];
+	int ret;
+
+	ret = extras_wmi_call_buf(GAMING_GUID, GAMING_GET_KB_BACKLIGHT, in,
+				  sizeof(in), out, sizeof(out));
+	if (ret)
+		return ret;
+	ret = extras_status(out[0]);
+	if (ret || !s)
+		return ret;
+	s->effect = out[1];
+	s->speed = out[2];
+	s->brightness = out[3];
+	s->direction = out[5];
+	memcpy(s->rgb, &out[6], sizeof(s->rgb));
+	return 0;
+}
+
+static int kbbl_set(u8 target, const struct kbbl_state *s)
+{
+	u8 in[KBBL_LEN] = { s->effect, s->speed, s->brightness, 0, s->direction,
+			    s->rgb[0], s->rgb[1], s->rgb[2], KBBL_TAIL, target };
+	u64 out;
+	int ret;
+
+	ret = extras_wmi_call(GAMING_GUID, GAMING_SET_KB_BACKLIGHT, in,
+			      sizeof(in), &out);
+	return ret ? ret : extras_status(out);
+}
+
+static void rgb_unpack(u32 rgb, u8 *out)
+{
+	out[0] = rgb >> 16;
+	out[1] = rgb >> 8;
+	out[2] = rgb;
+}
+
+/* "<effect> <speed> <brightness> <direction> <rrggbb>" */
+static ssize_t kbbl_show(u8 target, char *buf)
+{
+	struct kbbl_state s;
+	int ret = kbbl_get(target, &s);
+
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "%u %u %u %u %*phN\n", s.effect, s.speed,
+			  s.brightness, s.direction, 3, s.rgb);
+}
+
+static ssize_t kbbl_store(u8 target, const char *buf, size_t count)
+{
+	unsigned int effect, speed, brightness, direction, rgb;
+	struct kbbl_state s;
+	int ret;
+
+	if (sscanf(buf, "%u %u %u %u %6x", &effect, &speed, &brightness,
+		   &direction, &rgb) != 5)
+		return -EINVAL;
+	if ((effect > KBBL_EFFECT_MAX && effect != KBBL_EFFECT_SOLID) ||
+	    speed > KBBL_SPEED_MAX || brightness > 100 ||
+	    direction > KBBL_DIRECTION_MAX)
+		return -EINVAL;
+	s.effect = effect;
+	s.speed = speed;
+	s.brightness = brightness;
+	s.direction = direction;
+	rgb_unpack(rgb, s.rgb);
+	ret = kbbl_set(target, &s);
+	return ret ? ret : count;
+}
+
+static ssize_t kbd_rgb_show(struct device *dev, struct device_attribute *attr,
+			    char *buf)
+{
+	return kbbl_show(KBBL_TARGET_KBD, buf);
+}
+
+static ssize_t kbd_rgb_store(struct device *dev, struct device_attribute *attr,
+			     const char *buf, size_t count)
+{
+	return kbbl_store(KBBL_TARGET_KBD, buf, count);
+}
+static DEVICE_ATTR_RW(kbd_rgb);
+
+static ssize_t lightbar_rgb_show(struct device *dev,
+				 struct device_attribute *attr, char *buf)
+{
+	return kbbl_show(KBBL_TARGET_LIGHTBAR, buf);
+}
+
+static ssize_t lightbar_rgb_store(struct device *dev,
+				  struct device_attribute *attr,
+				  const char *buf, size_t count)
+{
+	return kbbl_store(KBBL_TARGET_LIGHTBAR, buf, count);
+}
+static DEVICE_ATTR_RW(lightbar_rgb);
+
+/* Keyboard zones 1, 2, 4 and 8, left to right: { zone, R, G, B } */
+static const u8 rgb_zones[] = { 1, 2, 4, 8 };
+
+static int rgb_zone_get(u8 zone, u8 *rgb)
+{
+	u64 out;
+	int ret;
+
+	ret = extras_call_u64(GAMING_GUID, GAMING_GET_RGB_ZONE, zone, &out);
+	if (ret)
+		return ret;
+	ret = extras_status(out);
+	if (ret || !rgb)
+		return ret;
+	rgb[0] = out >> 8;
+	rgb[1] = out >> 16;
+	rgb[2] = out >> 24;
+	return 0;
+}
+
+static int rgb_zone_set(u8 zone, const u8 *rgb)
+{
+	u64 in = zone | rgb[0] << 8 | rgb[1] << 16 | (u64)rgb[2] << 24;
+	u64 out;
+	int ret;
+
+	ret = extras_call_u64(GAMING_GUID, GAMING_SET_RGB_ZONE, in, &out);
+	return ret ? ret : extras_status(out);
+}
+
+/* "<rrggbb> <rrggbb> <rrggbb> <rrggbb>" */
+static ssize_t kbd_rgb_zones_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	u8 rgb[3];
+	int ret, i, n = 0;
+
+	for (i = 0; i < ARRAY_SIZE(rgb_zones); i++) {
+		ret = rgb_zone_get(rgb_zones[i], rgb);
+		if (ret)
+			return ret;
+		n += sysfs_emit_at(buf, n, "%s%*phN", i ? " " : "", 3, rgb);
+	}
+	n += sysfs_emit_at(buf, n, "\n");
+	return n;
+}
+
+static ssize_t kbd_rgb_zones_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	unsigned int colors[ARRAY_SIZE(rgb_zones)];
+	u8 rgb[3];
+	int ret, i;
+
+	if (sscanf(buf, "%6x %6x %6x %6x", &colors[0], &colors[1], &colors[2],
+		   &colors[3]) != ARRAY_SIZE(rgb_zones))
+		return -EINVAL;
+	for (i = 0; i < ARRAY_SIZE(rgb_zones); i++) {
+		rgb_unpack(colors[i], rgb);
+		ret = rgb_zone_set(rgb_zones[i], rgb);
+		if (ret)
+			return ret;
+	}
+	return count;
+}
+static DEVICE_ATTR_RW(kbd_rgb_zones);
+
+/* Lid logo: brightness 0 while it is switched off */
+static int logo_get(u8 *brightness, u8 *rgb)
+{
+	u8 in = LED_COLOR_LOGO;
+	u8 out[6];
+	int ret;
+
+	ret = extras_wmi_call_buf(GAMING_GUID, GAMING_GET_LED_COLOR, &in,
+				  sizeof(in), out, sizeof(out));
+	if (ret)
+		return ret;
+	ret = extras_status(out[0]);
+	if (ret || !rgb)
+		return ret;
+	memcpy(rgb, &out[1], 3);
+	*brightness = out[5] ? out[4] : 0;
+	return 0;
+}
+
+/*
+ * The colour and brightness through method 12, then the on/off state through
+ * the light bar target of method 20 too, which nekro-sense found some
+ * firmware needs.
+ */
+static int logo_set(u8 brightness, const u8 *rgb)
+{
+	u8 is_on = brightness > 0;
+	u8 color[6] = { LED_COLOR_LOGO, rgb[0], rgb[1], rgb[2], brightness, is_on };
+	u8 power[KBBL_LEN] = { is_on, [9] = KBBL_TARGET_LIGHTBAR };
+	u64 out;
+	int ret;
+
+	ret = extras_wmi_call(GAMING_GUID, GAMING_SET_LED_COLOR, color,
+			      sizeof(color), &out);
+	if (!ret)
+		ret = extras_status(out);
+	if (ret)
+		return ret;
+	ret = extras_wmi_call(GAMING_GUID, GAMING_SET_KB_BACKLIGHT, power,
+			      sizeof(power), &out);
+	return ret ? ret : extras_status(out);
+}
+
+/* "<brightness> <rrggbb>" */
+static ssize_t logo_rgb_show(struct device *dev, struct device_attribute *attr,
+			     char *buf)
+{
+	u8 brightness, rgb[3];
+	int ret = logo_get(&brightness, rgb);
+
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "%u %*phN\n", brightness, 3, rgb);
+}
+
+static ssize_t logo_rgb_store(struct device *dev, struct device_attribute *attr,
+			      const char *buf, size_t count)
+{
+	unsigned int brightness, color;
+	u8 rgb[3];
+	int ret;
+
+	if (sscanf(buf, "%u %6x", &brightness, &color) != 2 || brightness > 100)
+		return -EINVAL;
+	rgb_unpack(color, rgb);
+	ret = logo_set(brightness, rgb);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(logo_rgb);
+
+/* ------------------------------------------------------------------ */
 /* Battery (Smart Battery commands through the battery WMI interface)   */
 
 static int battery_info(u32 sbs_cmd, u32 *value)
@@ -489,6 +1017,12 @@ static const struct hwmon_chip_info extras_hwmon_chip = {
 /* ------------------------------------------------------------------ */
 /* Platform device                                                      */
 
+/* Read-only until the module is loaded with lighting_set=1 */
+static umode_t lighting_mode(struct attribute *attr)
+{
+	return lighting_set ? attr->mode : attr->mode & 0444;
+}
+
 static umode_t extras_attr_is_visible(struct kobject *kobj,
 				      struct attribute *attr, int n)
 {
@@ -510,6 +1044,18 @@ static umode_t extras_attr_is_visible(struct kobject *kobj,
 	if (attr == &dev_attr_supported_profiles.attr ||
 	    attr == &dev_attr_supported_profiles_mask.attr)
 		return d->has_gaming ? attr->mode : 0;
+	if (attr == &dev_attr_lcd_overdrive.attr)
+		return d->has_lcd_overdrive ? attr->mode : 0;
+	if (attr == &dev_attr_boot_sound.attr)
+		return d->has_boot_sound ? attr->mode : 0;
+	if (attr == &dev_attr_kbd_rgb.attr)
+		return d->has_kbd_rgb ? lighting_mode(attr) : 0;
+	if (attr == &dev_attr_kbd_rgb_zones.attr)
+		return d->has_kbd_zones ? lighting_mode(attr) : 0;
+	if (attr == &dev_attr_lightbar_rgb.attr)
+		return d->has_lightbar ? lighting_mode(attr) : 0;
+	if (attr == &dev_attr_logo_rgb.attr)
+		return d->has_logo ? lighting_mode(attr) : 0;
 	return attr->mode;
 }
 
@@ -519,6 +1065,12 @@ static struct attribute *extras_attrs[] = {
 	&dev_attr_usb_charging.attr,
 	&dev_attr_supported_profiles.attr,
 	&dev_attr_supported_profiles_mask.attr,
+	&dev_attr_lcd_overdrive.attr,
+	&dev_attr_boot_sound.attr,
+	&dev_attr_kbd_rgb.attr,
+	&dev_attr_kbd_rgb_zones.attr,
+	&dev_attr_lightbar_rgb.attr,
+	&dev_attr_logo_rgb.attr,
 	NULL
 };
 
@@ -545,6 +1097,15 @@ static int extras_probe(struct platform_device *pdev)
 	}
 	d->has_gaming = wmi_has_guid(GAMING_GUID);
 	d->profiles_err = d->has_gaming ? profiles_get(&d->profiles_mask) : -ENODEV;
+	d->has_lcd_overdrive = d->has_gaming && lcd_overdrive_probe();
+	d->has_boot_sound = d->has_gaming && boot_sound_probe();
+	if (d->has_gaming) {
+		d->has_kbd_rgb = kbbl_get(KBBL_TARGET_KBD, NULL) == 0;
+		d->has_kbd_zones = d->has_kbd_rgb &&
+				   rgb_zone_get(rgb_zones[0], NULL) == 0;
+		d->has_lightbar = kbbl_get(KBBL_TARGET_LIGHTBAR, NULL) == 0;
+		d->has_logo = logo_get(NULL, NULL) == 0;
+	}
 	if (wmi_has_guid(BATTERY_GUID) && battery_info(SBS_TEMPERATURE, &v) == 0 &&
 	    v >= 2000 && v <= U16_MAX)
 		d->has_battery = true;
@@ -561,15 +1122,23 @@ static int extras_probe(struct platform_device *pdev)
 
 	if (d->profiles_err)
 		dev_info(&pdev->dev,
-			 "kbd timeout: %s, usb charging: %s, profiles: not read (%d)%s, battery: %s\n",
+			 "kbd timeout: %s, usb charging: %s, profiles: not read (%d)%s, lcd overdrive: %s, boot sound: %s, battery: %s\n",
 			 d->has_kbd_timeout ? "yes" : "no", d->has_usb_charging ? "yes" : "no",
 			 d->profiles_err, d->has_gaming ? ", asked again on each read" : "",
+			 d->has_lcd_overdrive ? "yes" : "no", d->has_boot_sound ? "yes" : "no",
 			 d->has_battery ? "yes" : "no");
 	else
 		dev_info(&pdev->dev,
-			 "kbd timeout: %s, usb charging: %s, profiles: mask 0x%02x, battery: %s\n",
+			 "kbd timeout: %s, usb charging: %s, profiles: mask 0x%02x, lcd overdrive: %s, boot sound: %s, battery: %s\n",
 			 d->has_kbd_timeout ? "yes" : "no", d->has_usb_charging ? "yes" : "no",
-			 d->profiles_mask, d->has_battery ? "yes" : "no");
+			 d->profiles_mask, d->has_lcd_overdrive ? "yes" : "no",
+			 d->has_boot_sound ? "yes" : "no", d->has_battery ? "yes" : "no");
+	if (d->has_kbd_rgb || d->has_lightbar || d->has_logo)
+		dev_info(&pdev->dev,
+			 "lighting: keyboard: %s, zones: %s, light bar: %s, logo: %s, set calls: %s\n",
+			 d->has_kbd_rgb ? "yes" : "no", d->has_kbd_zones ? "yes" : "no",
+			 d->has_lightbar ? "yes" : "no", d->has_logo ? "yes" : "no",
+			 lighting_set ? "on" : "off (lighting_set=0)");
 	return 0;
 }
 

@@ -45,7 +45,7 @@ const (
 	powerFallback = 30 * time.Second // with uevents
 	fansEvery     = 5 * time.Second  // RPM only (EC read, ~0.2 ms)
 	fansFullEvery = 60 * time.Second // mode and speed too (WMI, ~23 ms per fan): catches other writers
-	slowEvery     = 30 * time.Second // keyboard, USB charging, charge limit, calibration, health
+	slowEvery     = 30 * time.Second // keyboard, USB charging, LCD overdrive, charge limit, calibration, health
 	modeFallback  = 10 * time.Second // re-read platform_profile even without a poll() event
 	modeDebounce  = 150 * time.Millisecond
 	settleTimeout = 2 * time.Second // how long tuned gets to write platform_profile
@@ -89,6 +89,12 @@ type Daemon struct {
 	extras       []string
 	ignoreSysfs  time.Time // until then, platform_profile changes are tuned's, not the user's
 	isResuming   bool      // from PrepareForSleep(true) until onResume is done
+	// Turbo key (turbokey.go): when the last Acer WMI event and the last
+	// change of power source happened.
+	wmiEventAt      time.Time
+	sourceChangedAt time.Time
+
+	modeCheck chan struct{} // has pollMode look at platform_profile now (followWMIEvents)
 
 	subMu       sync.Mutex
 	subscribers map[string]*subscriber
@@ -111,7 +117,8 @@ type Daemon struct {
 
 // New builds the daemon; Run connects it.
 func New(config Config, hardware *hw.Hardware, stateStore *state.Store, scenarioStore *scenarios.Store) *Daemon {
-	return &Daemon{config: config, hw: hardware, stateStore: stateStore, scenarioStore: scenarioStore, sampler: monitor.New(hardware), subscribers: map[string]*subscriber{}}
+	return &Daemon{config: config, hw: hardware, stateStore: stateStore, scenarioStore: scenarioStore, sampler: monitor.New(hardware),
+		subscribers: map[string]*subscriber{}, modeCheck: make(chan struct{}, 1)}
 }
 
 // Run serves until ctx is done.
@@ -147,6 +154,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// Subscribe before the export, so no change is missed once clients see us.
 	if client := d.ppd.Load(); client != nil && d.hw.Profiles != nil {
 		d.watchPPD(ctx, client)
+	}
+
+	// Listening before the export too: a Turbo key press right after it counts.
+	if d.hw.WMIEvents != nil && d.hw.Profiles != nil {
+		if events := d.hw.WMIEvents.Watch(ctx); events != nil {
+			go d.followWMIEvents(events)
+		}
 	}
 
 	d.readInitial()
@@ -187,9 +201,10 @@ func (d *Daemon) export() error {
 	spec := prop.Map{
 		ifSystem: {
 			"Version":      {Value: d.config.Version, Emit: prop.EmitTrue},
-			"Capabilities": {Value: toVariants(d.hw.Capabilities()), Emit: prop.EmitTrue},
+			"Capabilities": {Value: toVariants(d.capabilities()), Emit: prop.EmitTrue},
 			"Model":        {Value: toVariants(d.hw.Model), Emit: prop.EmitTrue},
 			"SenseKey":     {Value: d.senseKey(), Emit: prop.EmitTrue},
+			"TurboKey":     {Value: d.turboKey(), Emit: prop.EmitTrue},
 			"Setup":        {Value: d.setupItems(), Emit: prop.EmitTrue},
 		},
 		ifMode: {
@@ -221,6 +236,9 @@ func (d *Daemon) export() error {
 		},
 		ifUpdate: buildUpdateSpec(d.updateValues()),
 	}
+	for _, setting := range firmwareSwitches {
+		spec[ifSystem][setting.property] = &prop.Prop{Value: d.isSwitchOn(setting), Emit: prop.EmitTrue}
+	}
 	var err error
 	d.properties, err = prop.Export(d.conn, objectPath, spec)
 	if err != nil {
@@ -237,6 +255,9 @@ func (d *Daemon) export() error {
 		ifScenarios: &scenariosIface{d},
 		ifUpdate:    &updateIface{d},
 	}
+	if d.hw.Simulator != nil {
+		objects[ifSimulation] = &simulationIface{d}
+	}
 	node := &introspect.Node{Name: string(objectPath), Interfaces: []introspect.Interface{introspect.IntrospectData, prop.IntrospectData}}
 	for name, object := range objects {
 		if err := d.conn.Export(object, objectPath, name); err != nil {
@@ -247,7 +268,8 @@ func (d *Daemon) export() error {
 		case ifMonitor:
 			iface.Signals = []introspect.Signal{{Name: "Sample", Args: []introspect.Arg{{Name: "sample", Type: "a{sv}"}}}}
 		case ifSystem:
-			iface.Signals = []introspect.Signal{{Name: "SenseKeyPressed", Args: []introspect.Arg{{Name: "action", Type: "s"}}}}
+			iface.Signals = []introspect.Signal{{Name: "SenseKeyPressed", Args: []introspect.Arg{{Name: "action", Type: "s"}}},
+				{Name: "TurboKeyPressed", Args: []introspect.Arg{{Name: "action", Type: "s"}, {Name: "mode", Type: "s"}, {Name: "refused", Type: "s"}}}}
 		}
 		node.Interfaces = append(node.Interfaces, iface)
 	}
@@ -324,6 +346,7 @@ func (d *Daemon) refreshSlow() {
 	d.setProp(ifBattery, "ChargeLimit", d.isChargeLimitOn())
 	d.updateCalibrating()
 	d.setProp(ifBattery, "UsbCharging", d.usbCharging())
+	d.refreshSwitches()
 	d.setProp(ifBattery, "Health", d.health())
 }
 
@@ -346,6 +369,8 @@ func (d *Daemon) pollMode(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			d.watchSysfsMode()
+		case <-d.modeCheck:
 			d.watchSysfsMode()
 		case _, ok := <-events:
 			if !ok {
@@ -387,6 +412,9 @@ func (d *Daemon) refreshPower() {
 		return
 	}
 	if previous.Source != power.Source {
+		d.mu.Lock()
+		d.sourceChangedAt = time.Now()
+		d.mu.Unlock()
 		slog.Info("power source changed", "from", previous.Source, "to", power.Source)
 		go d.onSourceChange(power.Source)
 		return
@@ -473,6 +501,10 @@ func (d *Daemon) watchSysfsMode() {
 	}
 	time.Sleep(modeDebounce)
 	if again, err := d.hw.Profiles.Current(); err != nil || again != profile {
+		return
+	}
+	if d.takeTurboKeyPress() {
+		d.onTurboKey(current, profile)
 		return
 	}
 	resolved := rules.FromExternal(profile, power, allowed)
@@ -645,6 +677,9 @@ func (d *Daemon) applyModeFrom(profile string, shouldRemember bool, ppdSaw strin
 				data.ModeBattery = profile
 			} else {
 				data.ModeAC = profile
+				if profile != "performance" {
+					data.ModeBeforeTurbo = profile
+				}
 			}
 		})
 	}

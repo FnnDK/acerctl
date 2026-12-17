@@ -1,6 +1,7 @@
 package hw
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -15,31 +16,31 @@ type simModel struct {
 	hasGPU             bool     // NVIDIA dGPU read through NVML
 	hasUSBCharging     bool     // USB charging while off (acer-wmi-extras)
 	hasKeyboardTimeout bool     // single-colour backlight timeout (acer-wmi-extras)
+	hasLCDOverdrive    bool     // panel overdrive switch (acer-wmi-extras)
+	hasBootSound       bool     // boot animation and sound switch (acer-wmi-extras)
 	lights             []LightDevice
 	initial            map[string]LightState // what the readable devices report at start
 	health             Health                // battery readings
 }
 
 var (
-	predatorProfiles = []string{"low-power", "quiet", "balanced", "balanced-performance", "performance"}
-	ecEffects        = []string{"static", "breathing", "neon", "wave", "shifting", "zoom", "meteor", "twinkling"}
-	lightbarEffects  = []string{"static", "breathing", "neon", "wave", "twinkling"}
-	leftRight        = []string{"left", "right"}
-	// lighting devices the simulated Predators share
-	usbKeyboard = LightDevice{ID: "keyboard", Effects: []string{"static", "breathing", "wave", "snake", "ripple", "rainbow", "rain",
-		"lightning", "spot", "stars", "fireball", "snow", "heartbeat"}, Speed: Range{1, 9}, Directions: leftRight}
-	lightBar    = LightDevice{ID: "lightbar", Effects: lightbarEffects, Speed: Range{1, 5}, Directions: leftRight, Readback: true}
-	lidLogo     = LightDevice{ID: "logo", Effects: lightbarEffects, Speed: Range{1, 5}, Directions: leftRight, Readback: true}
-	nitroHealth = Health{Cycles: 41, Full: 54_000_000, Design: 57_480_000, Status: "Not charging", Voltage: 16440, Temp: 25.6}
+	// acerWMIChoices are the platform_profile choices mainline acer_wmi
+	// registers, whatever the firmware offers (docs/firmware-wmi.md §8).
+	acerWMIChoices   = []string{"low-power", "quiet", "balanced", "balanced-performance", "performance"}
+	predatorProfiles = acerWMIChoices // the simulated Predators' firmware offers every mode
+	nitroHealth      = Health{Cycles: 41, Full: 54_000_000, Design: 57_480_000, Status: "Not charging", Voltage: 16440, Temp: 25.6}
 )
 
 // simModels are the models Simulate knows. The ANV15-52 and AG15-71P values
 // were read from the real machines (the AG15-71P has battery control only:
 // no operating modes, fans, dGPU, USB charging or keyboard backlight). The
 // Predators follow what public sources report (docs/firmware-wmi.md §11),
-// not a machine we could test, with the ANV15-52's battery:
+// not a machine we could test, with the ANV15-52's battery; their lighting
+// devices are the real backends' (light_ec.go, light_usb.go):
 //   - PHN16-72: 4-zone keyboard (methods 6/20, target 1) and logo (method 20,
-//     target 2, the light bar channel of other models);
+//     target 2, the light bar channel of other models); LCD overdrive and
+//     the boot animation and sound, which Linuwu-Sense offers on its Predator
+//     models (docs/firmware-wmi.md §13, §4.1);
 //   - PH16-71: USB keyboard that cannot be read back, and a light bar
 //     (method 20, target 2); no single-colour backlight timeout;
 //   - PH16-72: product photos show a light bar behind the lid and a lit lid
@@ -59,11 +60,11 @@ var simModels = map[string]simModel{
 	"PHN16-72": {
 		product: "Predator PHN16-72", bios: "V1.31",
 		profiles: predatorProfiles,
-		hasFans:  true, hasGPU: true, hasUSBCharging: true, hasKeyboardTimeout: true,
+		hasFans:  true, hasGPU: true, hasUSBCharging: true, hasKeyboardTimeout: true, hasLCDOverdrive: true, hasBootSound: true,
 		health: nitroHealth,
 		lights: []LightDevice{
-			{ID: "keyboard", Effects: ecEffects, Zones: 4, Speed: Range{1, 9}, Directions: leftRight, Readback: true},
-			lidLogo,
+			ecKeyboardDevice(4),
+			logoDevice,
 		},
 		initial: map[string]LightState{
 			"keyboard": {Effect: "static", Brightness: 80, Colors: []string{"#00a2ff", "#3d7bff", "#7a54ff", "#b833ff"}},
@@ -75,7 +76,7 @@ var simModels = map[string]simModel{
 		profiles: predatorProfiles,
 		hasFans:  true, hasGPU: true, hasUSBCharging: true,
 		health: nitroHealth,
-		lights: []LightDevice{usbKeyboard, lightBar},
+		lights: []LightDevice{usbKeyboardDevice, lightBarDevice},
 		initial: map[string]LightState{
 			"lightbar": {Effect: "breathing", Speed: 3, Brightness: 100, Colors: []string{"#00a2ff"}},
 		},
@@ -85,7 +86,7 @@ var simModels = map[string]simModel{
 		profiles: predatorProfiles,
 		hasFans:  true, hasGPU: true, hasUSBCharging: true,
 		health: nitroHealth,
-		lights: []LightDevice{usbKeyboard, lightBar, lidLogo},
+		lights: []LightDevice{usbKeyboardDevice, lightBarDevice, logoDevice},
 		initial: map[string]LightState{
 			"lightbar": {Effect: "breathing", Speed: 3, Brightness: 100, Colors: []string{"#00a2ff"}},
 			"logo":     {Effect: "static", Brightness: 100, Colors: []string{"#00a2ff"}},
@@ -119,6 +120,7 @@ func Simulate(model string) (*Hardware, error) {
 		power:  Power{Source: "ac", Percent: 80},
 		health: spec.health,
 		lights: map[string]LightState{},
+		events: make(chan struct{}, 1),
 	}
 	for id, state := range spec.initial {
 		simulated.lights[id] = state
@@ -126,10 +128,11 @@ func Simulate(model string) (*Hardware, error) {
 	hardware := &Hardware{
 		Model: map[string]interface{}{"vendor": "Acer", "product": spec.product + " (simulated)", "bios": spec.bios,
 			"kernel": "simulated", "modules": map[string]string{"acer_wmi": "sim", "acer_wmi_extras": "sim", "acer_wmi_battery": "sim"}},
-		Thermal: simulated, BatteryCtl: simulated, Battery: simulated, SenseKey: true,
+		Thermal: simulated, BatteryCtl: simulated, Battery: simulated, SenseKey: true, Simulator: simulated,
 	}
 	if len(spec.profiles) > 0 {
 		hardware.Profiles = simulated
+		hardware.WMIEvents = simWMIEvents{simulated}
 	}
 	if spec.hasFans {
 		hardware.Fans = simulated
@@ -142,6 +145,12 @@ func Simulate(model string) (*Hardware, error) {
 	}
 	if spec.hasKeyboardTimeout {
 		hardware.Keyboard = simulated
+	}
+	if spec.hasLCDOverdrive {
+		hardware.Overdrive = &simSwitch{}
+	}
+	if spec.hasBootSound {
+		hardware.BootSound = &simSwitch{isOn: true} // on, as the firmware ships it
 	}
 	if len(spec.lights) > 0 {
 		hardware.Lights = simLights{simulated, spec.lights}
@@ -163,7 +172,52 @@ type sim struct {
 	power          Power
 	health         Health
 	lights         map[string]LightState
+	events         chan struct{} // WMI events
 }
+
+// Simulator does on a simulated machine what its hardware and kernel would
+// do on their own, so clients can be checked without the hardware (the
+// Simulation interface, docs/api-dbus.md §11).
+type Simulator interface {
+	// PressTurboKey does what acer_wmi does on a Turbo (mode) key press: the
+	// next platform_profile choice, then the WMI event.
+	PressTurboKey() error
+	// SetPower plugs or unplugs the charger and sets the charge.
+	SetPower(power Power)
+}
+
+func (s *sim) PressTurboKey() error {
+	if len(s.profiles) == 0 {
+		return fmt.Errorf("no thermal profiles: acer_wmi has no Turbo key handling here")
+	}
+	s.mu.Lock()
+	// platform_profile_cycle(): the next of the driver's choices, wrapping
+	next := acerWMIChoices[0]
+	for i, choice := range acerWMIChoices {
+		if choice == s.profile && i+1 < len(acerWMIChoices) {
+			next = acerWMIChoices[i+1]
+		}
+	}
+	s.profile = next
+	s.mu.Unlock()
+	select {
+	case s.events <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (s *sim) SetPower(power Power) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.power = power
+}
+
+// simWMIEvents is the WMIEvents of a simulated machine. Its own type: a
+// Watch method on sim would make the profiles a ProfileWatcher too.
+type simWMIEvents struct{ *sim }
+
+func (e simWMIEvents) Watch(context.Context) <-chan struct{} { return e.events }
 
 func (s *sim) Supported() []string { return s.profiles }
 func (s *sim) FromFirmware() bool  { return true }
@@ -260,8 +314,12 @@ func (s *sim) SetChargeLimit(isOn bool) error {
 func (s *sim) Calibrating() (bool, error)     { return s.isCalibrating, nil }
 func (s *sim) SetCalibrating(isOn bool) error { s.isCalibrating = isOn; return nil }
 func (s *sim) HasSensors() bool               { return true }
-func (s *sim) Power() (Power, error)          { return s.power, nil }
-func (s *sim) Health() (Health, error)        { return s.health, nil }
+func (s *sim) Power() (Power, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.power, nil
+}
+func (s *sim) Health() (Health, error) { return s.health, nil }
 func (s *sim) Sample() (GPUSample, error) {
 	return GPUSample{Temp: 41, Usage: 3, Clock: 210, MemClock: 405, Power: 7.5}, nil
 }
@@ -276,6 +334,24 @@ func (u simUSB) Get() (uint32, error) {
 	return u.sim.Get()
 }
 
+// simSwitch is a firmware on/off setting of a simulated model.
+type simSwitch struct {
+	mu   sync.Mutex
+	isOn bool
+}
+
+func (s *simSwitch) IsOn() (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.isOn, nil
+}
+func (s *simSwitch) SetOn(isOn bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.isOn = isOn
+	return nil
+}
+
 // simLights is the Lighting of a simulated model: it keeps what was set and
 // answers like the firmware, including the USB keyboard that cannot be read.
 type simLights struct {
@@ -284,6 +360,7 @@ type simLights struct {
 }
 
 func (l simLights) Devices() []LightDevice { return l.devices }
+func (l simLights) IsLocked() bool         { return false }
 
 func (l simLights) device(id string) (LightDevice, error) {
 	for _, device := range l.devices {
@@ -310,6 +387,9 @@ func (l simLights) Get(id string) (LightState, error) {
 	}
 	return state, nil
 }
+
+// Restore is Set: a simulated device never goes dark.
+func (l simLights) Restore(id string, state LightState) error { return l.Set(id, state) }
 
 func (l simLights) Set(id string, state LightState) error {
 	device, err := l.device(id)

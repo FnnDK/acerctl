@@ -1,5 +1,6 @@
 import { App, capabilities, elementFrom, escapeHtml, find, isFahrenheit, runAction, setHidden, setText, state, type State } from '../core'
 import { bindSegmentedControl, SegmentedControl } from '../components/SegmentedControl'
+import { openReleaseList, openReleaseNotes } from '../components/ReleaseList'
 import { bindSwitch, Switch } from '../components/Switch'
 import { openSetup, setupItems, isSetupPending } from '../setup'
 import { lang, savedLang, setLang, t, type Lang } from '../i18n'
@@ -13,14 +14,24 @@ import type { Page } from './page'
 
 const appIcon = { nitro: iconNitro, predator: iconPredator, acer: iconAcer }[flavor]
 
+// Settings the firmware only turns on or off (System.LcdOverdrive, System.BootSound):
+// a switch row each, hidden where the firmware has none.
+const FIRMWARE_SWITCHES = [
+  { attr: 'data-overdrive', capability: 'lcd_overdrive', property: 'LcdOverdrive', text: 'set.overdrive', set: App.SetLcdOverdrive },
+  { attr: 'data-boot', capability: 'boot_sound', property: 'BootSound', text: 'set.boot', set: App.SetBootSound },
+]
+
 export function settings(): Page {
   const root = elementFrom(`<section>
     <div class="page-head"><div><h1>${t('set.title')}</h1><p>${t('set.sub')}</p></div></div>
     <div class="card" data-machine>
       <h2>${t('set.machine')}</h2>
       <div class="setting" data-usb-row><div class="label"><b>${t('set.usb')}</b><span>${t('set.usb_hint')}</span></div>${SegmentedControl('data-usb')}</div>
+      ${FIRMWARE_SWITCHES.map(setting => `<div class="setting" ${setting.attr}-row><div class="label"><b>${t(setting.text)}</b><span>${t(setting.text + '_hint')}</span></div>${Switch(setting.attr)}</div>`).join('')}
       <div class="setting" data-key-row><div class="label"><b>${t('set.key')}</b><span>${t('set.key_hint')}</span></div>
         ${SegmentedControl('data-key', [{ value: 'app', label: t('set.key_app') }, { value: 'cycle', label: t('set.key_cycle') }])}</div>
+      <div class="setting" data-turbo-key-row><div class="label"><b>${t('set.turbo_key')}</b><span>${t('set.turbo_key_hint')}</span></div>
+        ${SegmentedControl('data-turbo-key', [{ value: 'turbo', label: t('set.turbo_key_turbo') }, { value: 'cycle', label: t('set.turbo_key_cycle') }])}</div>
       <div class="setting"><div class="label"><b>${t('set.reload')}</b><span>${t('set.reload_hint')}</span></div><button class="btn" data-reload>${t('set.reload')}</button></div>
       <div class="setting hidden" data-setup-row><div class="label"><b>${t('set.setup')}</b><span data-setup-hint></span></div><button class="btn" data-setup>${t('set.setup_open')}</button></div>
     </div>
@@ -34,7 +45,8 @@ export function settings(): Page {
     </div>
     <div class="card mt hidden" data-upd-card>
       <h2>${t('set.updates')}</h2>
-      <div class="setting"><div class="label"><b data-upd-title></b><span data-upd-hint style="white-space:pre-wrap"></span></div>
+      <div class="setting"><div class="label"><b data-upd-title></b><span data-upd-hint style="white-space:pre-wrap"></span>
+          <button class="link-button" type="button" data-upd-versions>${t('upd.versions')}</button></div>
         <div class="row" style="gap:8px;flex:none">
           <button class="btn ghost hidden" data-upd-notes>${t('upd.notes')}</button>
           <button class="btn hidden" data-upd-check>${t('upd.check')}</button>
@@ -60,7 +72,13 @@ export function settings(): Page {
   // ---- this machine ----
   const usbCharging = bindSegmentedControl(find(root, '[data-usb]'), value => runAction(App.SetUsbCharging(Number(value))))
   let builtUsbLevels = ''
+  const firmwareSwitches = FIRMWARE_SWITCHES.map(setting => {
+    const checkbox = find<HTMLInputElement>(root, `[${setting.attr}]`)
+    bindSwitch(checkbox, isOn => runAction(setting.set(isOn)))
+    return { ...setting, checkbox }
+  })
   const senseKey = bindSegmentedControl(find(root, '[data-key]'), value => runAction(App.SetSenseKey(value)))
+  const turboKey = bindSegmentedControl(find(root, '[data-turbo-key]'), value => runAction(App.SetTurboKey(value)))
   find(root, '[data-reload]').onclick = () => runAction(App.Reload(), t('done'))
   find(root, '[data-setup]').onclick = () => openSetup()
 
@@ -89,7 +107,25 @@ export function settings(): Page {
   updateButton('apply').onclick = () => runAction(App.ApplyUpdate())
   updateButton('relaunch').onclick = () => runAction(App.Relaunch())
   updateButton('reboot').onclick = () => runAction(App.Reboot())
-  updateButton('notes').onclick = () => { const url = state.update?.URL; if (url) BrowserOpenURL(url) }
+  // the newest release's notes in a dialog; its page on GitHub when they cannot be read
+  updateButton('notes').onclick = async () => {
+    const latest = state.update?.Latest
+    const release = await App.UpdateReleases().then(list => list.find(candidate => candidate.Version === latest), () => undefined)
+    if (release) openReleaseNotes(release, BrowserOpenURL)
+    else if (state.update?.URL) BrowserOpenURL(state.update.URL)
+  }
+  updateButton('versions').onclick = () => {
+    const installed = state.system?.Version ?? ''
+    openReleaseList({
+      installedVersion: installed,
+      canInstall: !!state.update?.Manager,
+      cannotInstallNote: t('upd.script_hint', installed),
+      loadReleases: () => App.UpdateReleases(),
+      install: version => runAction(App.ApplyUpdateVersion(version)),
+      openUrl: BrowserOpenURL,
+      installOption: '--' + flavor,
+    })
+  }
   const autoCheckCheckbox = find<HTMLInputElement>(root, '[data-upd-auto]')
   bindSwitch(autoCheckCheckbox, isOn => runAction(App.SetUpdateAutoCheck(isOn)))
 
@@ -104,7 +140,7 @@ export function settings(): Page {
     const shownButtons = { notes: false, check: false, apply: false, relaunch: false, reboot: false }
     switch (update.State) {
       case 'checking': title = t('upd.checking'); break
-      case 'downloading': title = t('upd.downloading', update.Latest, update.Detail); break
+      case 'downloading': title = t('upd.downloading', update.Target || update.Latest, update.Detail); break
       case 'installing': title = t('upd.installing', update.Detail); hint = t('upd.installing_hint'); break
       case 'done': title = t('upd.done', update.Detail); hint = t('upd.done_hint'); shownButtons.relaunch = true; break
       case 'reboot': title = t('upd.reboot', update.Detail); hint = t('upd.reboot_hint'); shownButtons.reboot = true; break
@@ -125,6 +161,7 @@ export function settings(): Page {
     setText(root, '[data-upd-title]', title)
     setText(root, '[data-upd-hint]', hint)
     for (const [name, isShown] of Object.entries(shownButtons)) updateButton(name).classList.toggle('hidden', !isShown)
+    setHidden(root, '[data-upd-versions]', ['checking', 'downloading', 'installing'].includes(update.State))
     autoCheckCheckbox.checked = !!update.AutoCheck
   }
 
@@ -170,6 +207,11 @@ export function settings(): Page {
       }
       usbCharging.select(current.battery?.UsbCharging)
 
+      for (const setting of firmwareSwitches) {
+        setHidden(root, `[${setting.attr}-row]`, !capabilities()[setting.capability])
+        setting.checkbox.checked = !!current.system?.[setting.property]
+      }
+
       setHidden(root, '[data-setup-row]', !setupItems().length)
       setText(root, '[data-setup-hint]', isSetupPending() ? t('set.setup_pending') : t('set.setup_reboot'))
 
@@ -177,6 +219,10 @@ export function settings(): Page {
       // without thermal profiles the key can only open the app
       senseKey.setOptionHidden('cycle', !capabilities().profiles?.length)
       senseKey.select(current.system?.SenseKey)
+
+      // shown once acerd has seen the key; without Turbo in the firmware it can only cycle
+      setHidden(root, '[data-turbo-key-row]', !capabilities().turbo_key || !capabilities().profiles?.includes('performance'))
+      turboKey.select(current.system?.TurboKey)
 
       renderAbout(current)
     },

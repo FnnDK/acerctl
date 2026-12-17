@@ -125,10 +125,9 @@ func kbdBacklightInDMI(dmidecode string) (isListed, isPresent bool, err error) {
 	}
 	littleEndian16 := func(i int) uint16 { return uint16(data[i]) | uint16(data[i+1])<<8 }
 	for i := 14; i+4 <= len(data); i += 4 {
-		if data[i+1] != 2 {
-			return false, false, fmt.Errorf("entry at byte %d has size %d, not 2", i, data[i+1])
-		}
-		if data[i] == 0x84 {
+		// The module only takes an entry whose second byte is 2 (every table
+		// but the Aspire AV15-51's, which has 1 in all of them).
+		if data[i] == 0x84 && data[i+1] == 2 {
 			return true, littleEndian16(12)&littleEndian16(i+2) != 0, nil
 		}
 	}
@@ -176,6 +175,17 @@ func exercise(hardware *Hardware) map[string]interface{} {
 	if hardware.USB != nil {
 		read["usb_charging"], _ = hardware.USB.Get()
 		record("usb charging 20%", hardware.USB.Set(20))
+	}
+	for _, setting := range []struct {
+		name    string
+		backend Switch
+	}{{"lcd_overdrive", hardware.Overdrive}, {"boot_sound", hardware.BootSound}} {
+		if setting.backend == nil {
+			continue
+		}
+		isOn, _ := setting.backend.IsOn()
+		read[setting.name] = isOn
+		record(fmt.Sprintf("%s %v", strings.ReplaceAll(setting.name, "_", " "), !isOn), setting.backend.SetOn(!isOn))
 	}
 	if hardware.BatteryCtl != nil {
 		isLimited, _ := hardware.BatteryCtl.ChargeLimit()

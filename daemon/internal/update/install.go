@@ -115,8 +115,10 @@ func isReleaseFile(manager, pkg, version, name string) bool {
 }
 
 // Command is the package manager call that replaces the installed packages
-// with the downloaded files (the same calls as install.sh).
-func Command(install Install, paths []string) []string {
+// with the downloaded files (the same calls as install.sh). isDowngrade: the
+// files are older than what is installed, which dnf and apt only do when
+// asked; rpm-ostree replaces them either way.
+func Command(install Install, paths []string, isDowngrade bool) []string {
 	switch install.Manager {
 	case RPMOSTree:
 		// local packages cannot be upgraded in place: the old ones leave in
@@ -127,8 +129,14 @@ func Command(install Install, paths []string) []string {
 		}
 		return append(argv, paths...)
 	case DNF:
+		if isDowngrade {
+			return append([]string{"dnf", "downgrade", "-y"}, paths...)
+		}
 		return append([]string{"dnf", "install", "-y"}, paths...)
 	case APT:
+		if isDowngrade {
+			return append([]string{"apt-get", "install", "-y", "--allow-downgrades"}, paths...)
+		}
 		return append([]string{"apt-get", "install", "-y"}, paths...)
 	}
 	return nil

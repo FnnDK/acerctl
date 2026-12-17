@@ -346,6 +346,10 @@ func (a *App) SetUsbCharging(percent uint32) error {
 	return a.call(client.IfBattery, "SetUsbCharging", percent)
 }
 
+func (a *App) SetLcdOverdrive(on bool) error { return a.call(client.IfSystem, "SetLcdOverdrive", on) }
+
+func (a *App) SetBootSound(on bool) error { return a.call(client.IfSystem, "SetBootSound", on) }
+
 func (a *App) ApplyScenario(name string) error { return a.call(client.IfScenarios, "Apply", name) }
 
 func (a *App) DeleteScenario(name string) error { return a.call(client.IfScenarios, "Delete", name) }
@@ -396,6 +400,30 @@ func (a *App) CheckUpdate() error { return a.call(client.IfUpdate, "Check") }
 func (a *App) ApplyUpdate() error { return a.call(client.IfUpdate, "Apply") }
 
 func (a *App) SetUpdateAutoCheck(on bool) error { return a.call(client.IfUpdate, "SetAutoCheck", on) }
+
+// ApplyUpdateVersion installs one release, older or newer than the running
+// one (polkit asks for the password); Update.State follows it.
+func (a *App) ApplyUpdateVersion(version string) error {
+	return a.call(client.IfUpdate, "ApplyVersion", version)
+}
+
+// UpdateReleases lists the newest releases on GitHub, pre-releases included
+// (Version, URL, Published, Prerelease, Signed), newest first.
+func (a *App) UpdateReleases() ([]map[string]interface{}, error) {
+	daemonClient, err := a.client()
+	if err != nil {
+		return nil, err
+	}
+	var releases []map[string]dbus.Variant
+	if err := daemonClient.Call(client.IfUpdate, "Releases", []interface{}{&releases}); err != nil {
+		return nil, toUIError(err)
+	}
+	plainReleases := make([]map[string]interface{}, 0, len(releases))
+	for _, release := range releases {
+		plainReleases = append(plainReleases, client.PlainMap(release))
+	}
+	return plainReleases, nil
+}
 
 // Relaunch starts the app again once this instance has quit (the single
 // instance lock goes with it), for an update to take effect.
