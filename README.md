@@ -52,6 +52,9 @@ Acer ships a different Windows-only app per product line. The laptops themselves
 > [!TIP]
 > Your model is not on the list? Run the read-only [hardware report](docs/hardware-reports.md) and open a *Hardware report* issue: that is all we need to start supporting it.
 
+> [!WARNING]
+> **RGB lighting changes are off.** acerctl reads the keyboard, light bar and lid logo lighting of the laptops that have it, but changes are off: the lighting commands have not been tested on a laptop like that yet, and a wrong command could hang the embedded controller (EC) or leave the lighting in an odd state. **Have one? Help turn them on:** with acerctl 0.3.0 or newer installed, run the [lighting test](docs/hardware-reports.md#lighting-test) (`sudo sh tools/lighting-test.sh`, from the acerctl repository). It makes a few visible, reversible changes, asks what you see and puts everything back; send its report in a GitHub issue.
+
 ## Features
 
 <table>
