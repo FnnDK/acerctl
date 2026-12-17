@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"acerctl/daemon/client"
 	"acerctl/daemon/internal/hw"
 )
 
@@ -96,9 +97,9 @@ func TestToggleTurbo(t *testing.T) {
 		{"off goes back", "performance", "quiet", onAC, acAllowed, "quiet", ""},
 		{"off without a mode before", "performance", "", onAC, acAllowed, "balanced", ""},
 		{"off never back to Turbo", "performance", "performance", onAC, acAllowed, "balanced", ""},
-		{"low charge stays", "balanced-performance", "quiet", lowCharge, lowAllowed, "balanced-performance", RefusedLowCharge},
-		{"battery stays", "low-power", "quiet", onBattery, batteryAllowed, "low-power", RefusedOnBattery},
-		{"battery, current not allowed", "quiet", "quiet", onBattery, batteryAllowed, "balanced", RefusedOnBattery},
+		{"low charge stays", "balanced-performance", "quiet", lowCharge, lowAllowed, "balanced-performance", client.TurboRefusedLowCharge},
+		{"battery stays", "low-power", "quiet", onBattery, batteryAllowed, "low-power", client.TurboRefusedOnBattery},
+		{"battery, current not allowed", "quiet", "quiet", onBattery, batteryAllowed, "balanced", client.TurboRefusedOnBattery},
 	}
 	for _, testCase := range cases {
 		target, refusal := ToggleTurbo(testCase.current, testCase.back, testCase.power, testCase.allowed)

@@ -5,11 +5,10 @@
 // See docs/api-dbus.md §4 and §11.
 package rules
 
-import "acerctl/daemon/internal/hw"
-
-// TurboMinPercent is the battery charge required for performance (Turbo)
-// on AC and, as an extra, balanced-performance on battery.
-const TurboMinPercent = 40
+import (
+	"acerctl/daemon/client"
+	"acerctl/daemon/internal/hw"
+)
 
 // Allowed returns the profiles permitted now, in the order of supported, and
 // the subset that only exists because of a rule beyond the original app
@@ -22,7 +21,7 @@ func Allowed(supported []string, power hw.Power) (allowed, extras []string) {
 			case "quiet", "balanced", "balanced-performance":
 				allowed = append(allowed, profile)
 			case "performance":
-				if power.Percent >= TurboMinPercent {
+				if power.Percent >= client.TurboMinPercent {
 					allowed = append(allowed, profile)
 				}
 			}
@@ -31,7 +30,7 @@ func Allowed(supported []string, power hw.Power) (allowed, extras []string) {
 			case "balanced", "low-power":
 				allowed = append(allowed, profile)
 			case "balanced-performance":
-				if power.Percent >= TurboMinPercent {
+				if power.Percent >= client.TurboMinPercent {
 					allowed = append(allowed, profile)
 					extras = append(extras, profile)
 				}
@@ -65,12 +64,6 @@ func Next(allowed []string, current string) string {
 	return allowed[0]
 }
 
-// Why the Turbo key could not turn Turbo on (System.TurboKeyPressed).
-const (
-	RefusedOnBattery = "battery" // Turbo needs AC
-	RefusedLowCharge = "charge"  // Turbo needs TurboMinPercent of charge
-)
-
 // ToggleTurbo is the Turbo key's "turbo" action from the current profile:
 // Turbo (performance) off, back to the mode before it (back, when still
 // allowed), or on when allowed. When Turbo cannot go on now the profile
@@ -85,9 +78,9 @@ func ToggleTurbo(current, back string, power hw.Power, allowed []string) (target
 	if Contains(allowed, "performance") {
 		return "performance", ""
 	}
-	refusal = RefusedLowCharge
+	refusal = client.TurboRefusedLowCharge
 	if power.Source != "ac" {
-		refusal = RefusedOnBattery
+		refusal = client.TurboRefusedOnBattery
 	}
 	if Contains(allowed, current) {
 		return current, refusal
