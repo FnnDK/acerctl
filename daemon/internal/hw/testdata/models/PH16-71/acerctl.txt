@@ -30,7 +30,17 @@
     }
   },
   "Lighting": {
-    "Devices": {},
+    "Devices": {
+      "lightbar": {
+        "brightness": 100,
+        "colors": [
+          "#00a2ff"
+        ],
+        "effect": "breathing",
+        "readback": true,
+        "speed": 3
+      }
+    },
     "Keyboard": {}
   },
   "Mode": {
@@ -87,6 +97,97 @@
         "nvml": false,
         "oc": false
       },
+      "lighting": {
+        "keyboard": {
+          "directions": [
+            "left",
+            "right"
+          ],
+          "effects": [
+            "static",
+            "breathing",
+            "wave",
+            "snake",
+            "ripple",
+            "rainbow",
+            "rain",
+            "lightning",
+            "spot",
+            "stars",
+            "fireball",
+            "snow",
+            "heartbeat"
+          ],
+          "readback": false,
+          "speed": [
+            1,
+            9
+          ],
+          "with_color": [
+            "static",
+            "breathing",
+            "snake",
+            "ripple",
+            "rain",
+            "lightning",
+            "spot",
+            "stars",
+            "fireball",
+            "snow",
+            "heartbeat"
+          ],
+          "with_direction": [
+            "wave"
+          ],
+          "with_speed": [
+            "breathing",
+            "wave",
+            "snake",
+            "ripple",
+            "rainbow",
+            "rain",
+            "lightning",
+            "spot",
+            "stars",
+            "fireball",
+            "snow",
+            "heartbeat"
+          ],
+          "zones": 0
+        },
+        "lightbar": {
+          "directions": [],
+          "effects": [
+            "static",
+            "breathing",
+            "neon",
+            "rainbow",
+            "wave",
+            "ripple"
+          ],
+          "readback": true,
+          "speed": [
+            1,
+            5
+          ],
+          "with_color": [
+            "static",
+            "breathing",
+            "wave",
+            "ripple"
+          ],
+          "with_direction": [],
+          "with_speed": [
+            "breathing",
+            "neon",
+            "rainbow",
+            "wave",
+            "ripple"
+          ],
+          "zones": 0
+        }
+      },
+      "lighting_locked": true,
       "numpad": true,
       "profiles": [
         "low-power",
@@ -185,7 +286,17 @@ $ acerctl battery calibrate start
     }
   },
   "Lighting": {
-    "Devices": {},
+    "Devices": {
+      "lightbar": {
+        "brightness": 100,
+        "colors": [
+          "#00a2ff"
+        ],
+        "effect": "breathing",
+        "readback": true,
+        "speed": 3
+      }
+    },
     "Keyboard": {}
   },
   "Mode": {
@@ -242,6 +353,97 @@ $ acerctl battery calibrate start
         "nvml": false,
         "oc": false
       },
+      "lighting": {
+        "keyboard": {
+          "directions": [
+            "left",
+            "right"
+          ],
+          "effects": [
+            "static",
+            "breathing",
+            "wave",
+            "snake",
+            "ripple",
+            "rainbow",
+            "rain",
+            "lightning",
+            "spot",
+            "stars",
+            "fireball",
+            "snow",
+            "heartbeat"
+          ],
+          "readback": false,
+          "speed": [
+            1,
+            9
+          ],
+          "with_color": [
+            "static",
+            "breathing",
+            "snake",
+            "ripple",
+            "rain",
+            "lightning",
+            "spot",
+            "stars",
+            "fireball",
+            "snow",
+            "heartbeat"
+          ],
+          "with_direction": [
+            "wave"
+          ],
+          "with_speed": [
+            "breathing",
+            "wave",
+            "snake",
+            "ripple",
+            "rainbow",
+            "rain",
+            "lightning",
+            "spot",
+            "stars",
+            "fireball",
+            "snow",
+            "heartbeat"
+          ],
+          "zones": 0
+        },
+        "lightbar": {
+          "directions": [],
+          "effects": [
+            "static",
+            "breathing",
+            "neon",
+            "rainbow",
+            "wave",
+            "ripple"
+          ],
+          "readback": true,
+          "speed": [
+            1,
+            5
+          ],
+          "with_color": [
+            "static",
+            "breathing",
+            "wave",
+            "ripple"
+          ],
+          "with_direction": [],
+          "with_speed": [
+            "breathing",
+            "neon",
+            "rainbow",
+            "wave",
+            "ripple"
+          ],
+          "zones": 0
+        }
+      },
+      "lighting_locked": true,
       "numpad": true,
       "profiles": [
         "low-power",
