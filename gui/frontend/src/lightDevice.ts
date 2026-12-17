@@ -13,6 +13,8 @@ export interface LightDevice {
   speed: [number, number]
   directions: string[]
   readback: boolean
+  /** Changes are off until a lighting test confirms the device's format (acerd answers NotAllowed). */
+  locked: boolean
 }
 
 /** What the daemon shows before a device was ever set (hw.LightDevice.Default). */

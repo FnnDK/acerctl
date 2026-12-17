@@ -53,7 +53,7 @@ Acer ships a different Windows-only app per product line. The laptops themselves
 > Your model is not on the list? Run the read-only [hardware report](docs/hardware-reports.md) and open a *Hardware report* issue: that is all we need to start supporting it.
 
 > [!WARNING]
-> **RGB lighting changes are off.** acerctl reads the keyboard, light bar and lid logo lighting of the laptops that have it, but changes are off: the lighting commands have not been tested on a laptop like that yet, and a wrong command could hang the embedded controller (EC) or leave the lighting in an odd state. **Have one? Help turn them on:** with acerctl 0.3.0 or newer installed, run the [lighting test](docs/hardware-reports.md#lighting-test) (`sudo sh tools/lighting-test.sh`, from the acerctl repository). It makes a few visible, reversible changes, asks what you see and puts everything back; send its report in a GitHub issue.
+> **RGB lighting: help confirm it on your laptop.** acerctl changes the keyboard and light bar lighting with the formats [RaptorSense](https://github.com/aaronparayil/RaptorSense) confirmed on a Predator PH16-71 and a Nitro AN515-57, but no laptop with RGB has run acerctl's own commands yet, and the lid logo stays read-only until one does: a wrong command could hang the embedded controller (EC) or leave the lighting in an odd state. **Have one? Help:** with the latest acerctl installed, run the [lighting test](docs/hardware-reports.md#lighting-test) (`sudo sh tools/lighting-test.sh`, from the acerctl repository). It makes a few visible, reversible changes, asks what you see and puts everything back; send its report in a GitHub issue.
 
 ## Features
 
@@ -306,7 +306,7 @@ Projects with the most features first; features covered by the most projects on 
 ⁵ Only where the firmware reports it; not yet confirmed on a laptop that has it ([`docs/firmware-wmi.md` §13](docs/firmware-wmi.md#13-lcd-overdrive)).\
 ⁶ Cycles its 5 profiles, or toggles Turbo with `cycle_gaming_thermal_profile=0`, with no AC/battery rules; on models with a Turbo LED it sets the fans to maximum and overclocks instead.\
 ⁷ Only where the firmware reports it; not yet confirmed on a laptop that has it ([`docs/firmware-wmi.md` §4.1](docs/firmware-wmi.md#41-boot-animation-and-sound-misc-setting-0x06)).\
-⁸ 4-zone keyboard, light bar and lid logo through the firmware, and the Predator PH16-71's USB keyboard, detected from the firmware and the USB device; read-only until a reversible test on a laptop that has them confirms the formats ([`docs/firmware-wmi.md` §11](docs/firmware-wmi.md#11-predator-lighting-public-sources-not-verified-here)).
+⁸ 4-zone keyboard, light bar and lid logo through the firmware, and the Predator PH16-71's USB keyboard, detected from the firmware and the USB device; the keyboards and the light bar use the formats RaptorSense confirmed on hardware, and the logo stays read-only until a lighting test confirms its own ([`docs/firmware-wmi.md` §11](docs/firmware-wmi.md#11-predator-lighting-public-sources-not-verified-here)).
 
 Sensors: CPU/GPU temperatures and fan speed. acerctl also has a CLI, a tray, a monitor that does not wake the dGPU and the state restored at boot and after suspend; overclocking is not there yet.
 

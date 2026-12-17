@@ -1,18 +1,21 @@
 #!/bin/sh
 # Reversible test of the lighting Set calls, for a laptop where the hardware
 # report found RGB lighting (tools/survey.sh summary: "lighting:" or
-# "USB RGB kbd:"). acerctl ships them switched off (acer-wmi-extras
-# lighting_set=0) until a test like this one validates them on the machine.
+# "USB RGB kbd:"). acerctl writes the keyboards and the light bar with the
+# formats RaptorSense confirmed on other laptops, and keeps the lid logo
+# read-only (acer-wmi-extras lighting_set=0); this test confirms acerctl's
+# own commands on this one.
 #
 #   sudo sh tools/lighting-test.sh [--module FILE.ko] [-o FILE]
 #
 # Needs acerd and acer-wmi-extras from a version with the lighting backends.
-# It stops acerd, reloads acer-wmi-extras with lighting_set=1 (--module: a
-# module built from this repository, loaded with insmod), saves what the
-# firmware reports, makes a few visible changes per device through acerctl
-# and asks what you see, writes the saved state back, and reloads the module
-# as it was. Everything read and answered goes to FILE
-# (lighting-test-<model>-<date>.txt): attach it to the hardware report issue.
+# With a lid logo (or --module: a module built from this repository, loaded
+# with insmod) it stops acerd and reloads acer-wmi-extras with lighting_set=1,
+# and puts the module back as it was at the end. It saves what the firmware
+# reports, makes a few visible changes per device through acerctl, asks what
+# you see and writes the saved state back. Everything read and answered goes
+# to FILE (lighting-test-<model>-<date>.txt): attach it to the hardware
+# report issue.
 set -eu
 
 DEVICE_DIR=/sys/devices/platform/acer-wmi-extras
@@ -75,8 +78,11 @@ log "before (what the firmware reports):"
 record_attributes
 has_usb_keyboard && log "  USB keyboard $USB_KEYBOARD_ID present"
 
-trap 'log "putting acer-wmi-extras back without lighting_set"; reload_module' EXIT
-reload_module lighting_set=1
+# lighting_set gates only the lid logo now
+if has_attribute logo_rgb || [ -n "$MODULE_FILE" ]; then
+  trap 'log "putting acer-wmi-extras back without lighting_set"; reload_module' EXIT
+  reload_module lighting_set=1
+fi
 log "lighting_set = $(cat /sys/module/acer_wmi_extras/parameters/lighting_set 2>&1)"
 log "\$ acerctl light"
 acerctl light 2>&1 | tee -a "$OUT"

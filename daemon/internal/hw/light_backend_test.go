@@ -42,29 +42,32 @@ func deviceIDs(lights Lighting) []string {
 
 func TestProbeLightingDevices(t *testing.T) {
 	cases := []struct {
-		name     string
-		files    map[string]string
-		want     []string // nil: no Lighting
-		isLocked bool
+		name   string
+		files  map[string]string
+		want   []string // nil: no Lighting
+		locked []string // the read-only devices
 	}{
-		{"nothing found", map[string]string{testParam: "Y\n"}, nil, false},
-		{"found, Set calls off", map[string]string{testParam: "N\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n"}, []string{"keyboard"}, true},
-		{"found, module without the parameter", map[string]string{testExtras + "kbd_rgb": "0 0 80 0 ffffff\n"}, []string{"keyboard"}, true},
-		{"4-zone keyboard and light bar", map[string]string{testParam: "Y\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n",
+		{"nothing found", map[string]string{testParam: "Y\n"}, nil, nil},
+		{"keyboard, logo Set calls off", map[string]string{testParam: "N\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n"}, []string{"keyboard"}, nil},
+		{"keyboard, module without the parameter", map[string]string{testExtras + "kbd_rgb": "0 0 80 0 ffffff\n"}, []string{"keyboard"}, nil},
+		{"4-zone keyboard and light bar", map[string]string{testParam: "N\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n",
 			testExtras + "kbd_rgb_zones": "ff0000 00ff00 0000ff ffffff\n", testExtras + "lightbar_rgb": "1 3 100 1 00a2ff\n"},
-			[]string{"keyboard", "lightbar"}, false},
-		{"the logo takes the light bar target", map[string]string{testParam: "Y\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n",
+			[]string{"keyboard", "lightbar"}, nil},
+		{"the logo takes the light bar target, locked", map[string]string{testParam: "N\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n",
 			testExtras + "lightbar_rgb": "1 0 0 0 000000\n", testExtras + "logo_rgb": "100 00a2ff\n"},
-			[]string{"keyboard", "logo"}, false},
-		{"a USB keyboard replaces the firmware's keyboard target", map[string]string{testParam: "Y\n",
+			[]string{"keyboard", "logo"}, []string{"logo"}},
+		{"the logo with its Set calls on", map[string]string{testParam: "Y\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n",
+			testExtras + "lightbar_rgb": "1 0 0 0 000000\n", testExtras + "logo_rgb": "100 00a2ff\n"},
+			[]string{"keyboard", "logo"}, nil},
+		{"a USB keyboard replaces the firmware's keyboard target", map[string]string{testParam: "N\n",
 			testExtras + "kbd_rgb": "0 0 0 0 000000\n", testExtras + "kbd_rgb_zones": "000000 000000 000000 000000\n",
 			testExtras + "lightbar_rgb":          "1 3 100 1 00a2ff\n",
 			testHidraw + "hidraw0/device/uevent": usbKeyboardU, testHidraw + "hidraw0/device/report_descriptor": "\x05\x01\x09\x06",
 			testHidraw + "hidraw1/device/uevent": usbKeyboardU, testHidraw + "hidraw1/device/report_descriptor": "\x06\x02\xff\x09"},
-			[]string{"keyboard", "lightbar"}, false},
+			[]string{"keyboard", "lightbar"}, nil},
 		{"another USB device on the same vendor page", map[string]string{testParam: "Y\n",
 			testHidraw + "hidraw0/device/uevent": "HID_ID=0003:000004F2:00000118\n", testHidraw + "hidraw0/device/report_descriptor": "\x06\x02\xff"},
-			nil, false},
+			nil, nil},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -82,8 +85,14 @@ func TestProbeLightingDevices(t *testing.T) {
 			if got := deviceIDs(lights); !reflect.DeepEqual(got, testCase.want) {
 				t.Errorf("got devices %v, want %v", got, testCase.want)
 			}
-			if lights.IsLocked() != testCase.isLocked {
-				t.Errorf("locked %v, want %v", lights.IsLocked(), testCase.isLocked)
+			var locked []string
+			for _, device := range lights.Devices() {
+				if device.Locked {
+					locked = append(locked, device.ID)
+				}
+			}
+			if !reflect.DeepEqual(locked, testCase.locked) {
+				t.Errorf("locked %v, want %v", locked, testCase.locked)
 			}
 		})
 	}
@@ -125,7 +134,7 @@ func TestECKeyboard(t *testing.T) {
 	}
 
 	writes := recordECWrites(keyboard)
-	locked := realLights{backends: []lightBackend{keyboard}, isLocked: true}
+	locked := realLights{backends: []lightBackend{keyboard}, locked: map[string]bool{"keyboard": true}}
 	if err := locked.Set("keyboard", want); err != ErrLightingLocked || len(*writes) > 0 {
 		t.Errorf("locked Set: %v and writes %q, want ErrLightingLocked and none", err, *writes)
 	}

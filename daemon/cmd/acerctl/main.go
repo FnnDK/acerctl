@@ -203,12 +203,8 @@ func runStatusCommand(args []string) error {
 	}
 	if lightingCapabilities, ok := capabilities["lighting"].(map[string]interface{}); ok {
 		states := plainMap(light["Devices"])
-		readOnly := ""
-		if capabilities["lighting_locked"] == true {
-			readOnly = " (read-only)"
-		}
 		for _, id := range sortedKeys(lightingCapabilities) {
-			printRow(lightLabel(id), lightLine(states[id])+readOnly)
+			printRow(lightLabel(id), lightLine(states[id])+readOnlyMark(lightingCapabilities[id]))
 		}
 	}
 	printRow("Battery", batteryLine(capabilities, battery))
@@ -717,13 +713,15 @@ func runLightCommand(args []string) error {
 			return nil
 		}
 		states := plainMap(devices)
+		hasLocked := false
 		for _, id := range sortedKeys(lightingCapabilities) {
 			deviceCapabilities, _ := lightingCapabilities[id].(map[string]interface{})
-			printRow(id, lightLine(states[id]))
+			printRow(id, lightLine(states[id])+readOnlyMark(deviceCapabilities))
 			fmt.Printf("%-10s effects %s\n", "", compact(deviceCapabilities["effects"]))
+			hasLocked = hasLocked || deviceCapabilities["locked"] == true
 		}
-		if capabilities["lighting_locked"] == true {
-			fmt.Println("\nRead-only: changes stay off until a lighting test confirms them on this laptop.")
+		if hasLocked {
+			fmt.Println("\nRead-only devices: their changes stay off until a lighting test confirms their format.")
 			fmt.Println("To turn them on, run tools/lighting-test.sh and send its report in a GitHub issue:")
 			fmt.Println(lightingTestURL)
 		}
@@ -786,6 +784,14 @@ func lightLabel(id string) string {
 		return "Light bar"
 	}
 	return strings.ToUpper(id[:1]) + id[1:]
+}
+
+// readOnlyMark marks a locked lighting device (capabilities.lighting.<id>.locked).
+func readOnlyMark(deviceCapabilities interface{}) string {
+	if capabilities, _ := deviceCapabilities.(map[string]interface{}); capabilities["locked"] == true {
+		return " (read-only)"
+	}
+	return ""
 }
 
 // lightLine is one device's state; nil when the daemon does not know it yet

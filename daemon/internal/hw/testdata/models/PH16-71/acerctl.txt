@@ -118,6 +118,7 @@
             "snow",
             "heartbeat"
           ],
+          "locked": false,
           "readback": false,
           "speed": [
             1,
@@ -165,6 +166,7 @@
             "wave",
             "ripple"
           ],
+          "locked": false,
           "readback": true,
           "speed": [
             1,
@@ -187,7 +189,6 @@
           "zones": 0
         }
       },
-      "lighting_locked": true,
       "numpad": true,
       "profiles": [
         "low-power",
@@ -374,6 +375,7 @@ $ acerctl battery calibrate start
             "snow",
             "heartbeat"
           ],
+          "locked": false,
           "readback": false,
           "speed": [
             1,
@@ -421,6 +423,7 @@ $ acerctl battery calibrate start
             "wave",
             "ripple"
           ],
+          "locked": false,
           "readback": true,
           "speed": [
             1,
@@ -443,7 +446,6 @@ $ acerctl battery calibrate start
           "zones": 0
         }
       },
-      "lighting_locked": true,
       "numpad": true,
       "profiles": [
         "low-power",
