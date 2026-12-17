@@ -201,6 +201,9 @@ def capture_screenshots(output_dir, monitor_wait_seconds):
                     evaluate_javascript(then)
                     time.sleep(1)
                 write_screenshot(page_name + suffix)
+                # Esc closes the topmost dialog: none may stay over the next page
+                evaluate_javascript("for (let i = 0; i < 5 && document.querySelector('.dialog'); i++)"
+                                    " document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
         devtools_socket.close()
     finally:
         chrome_process.terminate()
