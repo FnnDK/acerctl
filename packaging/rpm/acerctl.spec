@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           acerctl
-Version:        0.3.0
+Version:        0.3.1
 Release:        1%{?dist}
 Summary:        Daemon and CLI for the firmware features of Acer laptops
 
@@ -188,6 +188,10 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop
 %config(noreplace) %{_sysconfdir}/xdg/autostart/io.github.fnndk.AcerControlCenter.Tray.desktop
 
 %changelog
+* Thu Dec 17 2026 FnnDK <fernando.resende.k@gmail.com> - 0.3.1-1
+- Tray: starts again on Fedora; in 0.3.0 it exited at start with an
+  undefined NVIDIA library symbol, linked in through the Turbo key code
+
 * Thu Dec 17 2026 FnnDK <fernando.resende.k@gmail.com> - 0.3.0-1
 - Updates: the app and acerctl update list the ten newest releases and
   pre-releases and install any of them, older ones included; release
