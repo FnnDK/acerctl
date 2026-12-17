@@ -30,6 +30,13 @@ run_code() {
     CGO_CFLAGS=-Wno-deprecated-declarations go vet -tags desktop,production,webkit2_41 ./... &&
     go test ./internal/... &&
     CGO_CFLAGS=-Wno-deprecated-declarations go build -tags desktop,production,webkit2_41 -o /dev/null .)
+  # Only acerd may link go-nvml: it leaves the nvml* symbols undefined, so acerd
+  # is built with -z lazy, and the other binaries with the distribution's flags
+  # (-z now on Fedora) would not start (see %build in packaging/rpm/acerctl.spec).
+  (cd daemon && for cmd in acerctl acer-tray; do
+    ! go list -deps "./cmd/$cmd" | grep -q go-nvml || { echo "$cmd links go-nvml"; exit 1; }
+  done)
+  (cd gui && ! go list -tags desktop,production,webkit2_41 -deps . | grep -q go-nvml || { echo "the app links go-nvml"; exit 1; })
   for script in tools/*.sh packaging/*.sh; do sh -n "$script"; done
   echo "code ok"
 }
