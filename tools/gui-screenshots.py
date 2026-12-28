@@ -101,6 +101,12 @@ EXTRA_SHOTS = {
                   " if (!edit) return false; edit.click(); return true })()",
          "document.querySelector('.dialog [data-pick]').click()"),
     ],
+    'settings': [
+        # the laptop test's card at the top, the updates and About below it
+        ('-2', "(() => { const main = document.querySelector('main'), card = main.querySelector('.device-test-card');"
+               " main.scrollTop += card.getBoundingClientRect().top - main.getBoundingClientRect().top"
+               " - parseFloat(getComputedStyle(main).paddingTop); return true })()", None),
+    ],
 }
 
 
