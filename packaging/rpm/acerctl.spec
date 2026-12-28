@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           acerctl
-Version:        0.3.1
+Version:        0.4.0
 Release:        1%{?dist}
 Summary:        Daemon and CLI for the firmware features of Acer laptops
 
@@ -188,6 +188,17 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop
 %config(noreplace) %{_sysconfdir}/xdg/autostart/io.github.fnndk.AcerControlCenter.Tray.desktop
 
 %changelog
+* Mon Dec 28 2026 FnnDK <fernando.resende.k@gmail.com> - 0.4.0-1
+- acerctl test, and "Test this laptop" in the app's Settings: tries every
+  feature the laptop offers, puts the settings back and writes a report
+- AMD laptops: the modes come from Acer's platform profile, not from the
+  processor driver's; where the Acer firmware has none, the processor's
+  three modes are offered as such
+- Lighting: keyboards and light bar can be changed, with the formats
+  RaptorSense confirmed; the lid logo stays read-only until a test. The
+  Predator Helios 300 PH317-56's USB keyboard is supported
+- Tests: the Nitro ANV16-41 joins the model fixtures
+
 * Thu Dec 17 2026 FnnDK <fernando.resende.k@gmail.com> - 0.3.1-1
 - Tray: starts again on Fedora; in 0.3.0 it exited at start with an
   undefined NVIDIA library symbol, linked in through the Turbo key code
