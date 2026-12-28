@@ -83,17 +83,18 @@ func (l realLights) apply(id string, state LightState, isRestore bool) error {
 // probeLighting finds the lighting devices: the firmware's (acer-wmi-extras)
 // and the USB keyboard. A USB keyboard means the keyboard target of the
 // firmware is a store with no LEDs behind it (the PH16-71, §11), so it is
-// left out; a USB keyboard that takes other commands (the Helios 300) is
-// left out too. Nil without devices; the untested devices are locked while
-// lighting_set is off.
+// left out; a USB keyboard whose commands are unknown (the Helios 300 other
+// than the PH317-56) is left out too. Nil without devices; the untested
+// devices are locked while lighting_set is off.
 func probeLighting() Lighting {
 	backends := ecLightBackends()
 	if node := findUSBKeyboard(); node != "" {
 		var others []lightBackend
-		if product, _ := readStr("/sys/class/dmi/id/product_name"); hasOtherUSBKeyboard(product) {
-			slog.Warn("lighting: this laptop's USB keyboard takes commands acerd does not know: keyboard left out", "product", product)
+		product, _ := readStr("/sys/class/dmi/id/product_name")
+		if commands, isKnown := usbKeyboardCommandsFor(product); isKnown {
+			others = append(others, newUSBKeyboard(node, commands))
 		} else {
-			others = append(others, newUSBKeyboard(node))
+			slog.Warn("lighting: which commands this laptop's USB keyboard takes is unknown: keyboard left out", "product", product)
 		}
 		for _, backend := range backends {
 			if backend.device().ID != "keyboard" {

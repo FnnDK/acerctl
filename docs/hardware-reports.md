@@ -57,7 +57,7 @@ We decode the firmware tables, compare them with the models already known and re
 
 ## Lighting test
 
-acerctl writes the 4-zone keyboards, the light bars and the Predator PH16-71's USB keyboard with the formats [RaptorSense](https://github.com/aaronparayil/RaptorSense) confirmed on a PH16-71 and an AN515-57, but no laptop with RGB has run acerctl's own commands yet. The lid logo's format comes from one public project only, so the logo stays read-only: the app's Lighting page shows what it reads, with a notice that changes are off and a link here, and `acerctl light` marks it read-only. When a report shows lighting (the summary's `lighting:` and `USB RGB kbd:` lines, followed by a `lighting test:` hint), please run this test too, with acerctl installed in a version that has the lighting backends:
+acerctl writes the 4-zone keyboards, the light bars and the Predator PH16-71's USB keyboard with the formats [RaptorSense](https://github.com/aaronparayil/RaptorSense) confirmed on a PH16-71 and an AN515-57, and the Predator PH317-56's USB keyboard with the one an owner captured, but no laptop with RGB has run acerctl's own commands yet. The lid logo's format comes from one public project only, so the logo stays read-only: the app's Lighting page shows what it reads, with a notice that changes are off and a link here, and `acerctl light` marks it read-only. When a report shows lighting (the summary's `lighting:` and `USB RGB kbd:` lines, followed by a `lighting test:` hint), please run this test too, with acerctl installed in a version that has the lighting backends:
 
 ```bash
 sudo sh tools/lighting-test.sh

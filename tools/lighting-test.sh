@@ -38,8 +38,9 @@ command -v acerctl >/dev/null 2>&1 || { echo "acerctl is not installed" >&2; exi
 log() { printf '%s\n' "$*" | tee -a "$OUT"; }
 has_attribute() { [ -e "$DEVICE_DIR/$1" ]; }
 has_usb_keyboard() { grep -qsix "HID_ID=$USB_KEYBOARD_ID" /sys/bus/hid/devices/*/uevent; }
-# Its USB keyboard has the same ID but takes other commands: acerd leaves it out.
-is_helios_300() { case $MODEL in *PH315-*|*PH317-*) return 0 ;; esac; return 1; }
+# The Helios 300 other than the PH317-56: which commands their USB keyboard
+# takes is unknown, so acerd leaves it out.
+is_unknown_helios_300() { case $MODEL in *PH317-56*) return 1 ;; *PH315-*|*PH317-*) return 0 ;; esac; return 1; }
 record_attributes() {
   for attribute in kbd_rgb kbd_rgb_zones lightbar_rgb logo_rgb; do
     has_attribute "$attribute" && log "  $attribute = $(cat "$DEVICE_DIR/$attribute" 2>&1)"
@@ -89,8 +90,8 @@ log "lighting_set = $(cat /sys/module/acer_wmi_extras/parameters/lighting_set 2>
 log "\$ acerctl light"
 acerctl light 2>&1 | tee -a "$OUT"
 
-if has_usb_keyboard && is_helios_300; then
-  log "keyboard skipped: a Helios 300's USB keyboard takes commands acerctl does not know"
+if has_usb_keyboard && is_unknown_helios_300; then
+  log "keyboard skipped: acerctl does not know which commands this Helios 300's USB keyboard takes"
 elif has_usb_keyboard; then
   light keyboard static --color '#ff0000' --brightness 100
   ask "Is the whole keyboard red?"

@@ -306,7 +306,7 @@ Projects with the most features first; features covered by the most projects on 
 ⁵ Only where the firmware reports it; not yet confirmed on a laptop that has it ([`docs/firmware-wmi.md` §13](docs/firmware-wmi.md#13-lcd-overdrive)).\
 ⁶ Cycles its 5 profiles, or toggles Turbo with `cycle_gaming_thermal_profile=0`, with no AC/battery rules; on models with a Turbo LED it sets the fans to maximum and overclocks instead.\
 ⁷ Only where the firmware reports it; not yet confirmed on a laptop that has it ([`docs/firmware-wmi.md` §4.1](docs/firmware-wmi.md#41-boot-animation-and-sound-misc-setting-0x06)).\
-⁸ 4-zone keyboard, light bar and lid logo through the firmware, and the Predator PH16-71's USB keyboard, detected from the firmware and the USB device; the keyboards and the light bar use the formats RaptorSense confirmed on hardware, and the logo stays read-only until a lighting test confirms its own ([`docs/firmware-wmi.md` §11](docs/firmware-wmi.md#11-predator-lighting-public-sources-not-verified-here)).
+⁸ 4-zone keyboard, light bar and lid logo through the firmware, and the USB keyboard of the Predator PH16-71 and PH317-56, detected from the firmware and the USB device; the keyboards and the light bar use the formats RaptorSense confirmed on hardware (the PH317-56's comes from an owner's USB capture), and the logo stays read-only until a lighting test confirms its own ([`docs/firmware-wmi.md` §11](docs/firmware-wmi.md#11-predator-lighting-public-sources-not-verified-here)).
 
 Sensors: CPU/GPU temperatures and fan speed. acerctl also has a CLI, a tray, a monitor that does not wake the dGPU and the state restored at boot and after suspend; overclocking is not there yet.
 
