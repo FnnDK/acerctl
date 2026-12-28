@@ -20,6 +20,9 @@ daemon/acerctl
 daemon/acer-tray
 # hardware reports (tools/survey.sh)
 acer-report-*
+# laptop test reports (acerctl test, tools/lighting-test.sh)
+acerctl-test-*.txt
+lighting-test-*.txt
 # EC HID query output (tools/ec-hid-probe.py)
 ec-hid-probe-*.txt
 # key captures (drivers/acer-wmi-lab/keywatch.py)

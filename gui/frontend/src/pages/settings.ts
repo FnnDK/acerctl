@@ -2,6 +2,7 @@ import { App, capabilities, elementFrom, escapeHtml, find, isFahrenheit, runActi
 import { bindSegmentedControl, SegmentedControl } from '../components/SegmentedControl'
 import { openReleaseList, openReleaseNotes } from '../components/ReleaseList'
 import { bindSwitch, Switch } from '../components/Switch'
+import { bindDeviceTestCard, DeviceTestCard } from '../deviceTest'
 import { openSetup, setupItems, isSetupPending } from '../setup'
 import { lang, savedLang, setLang, t, type Lang } from '../i18n'
 // App icon, same file the installer puts in the icon theme.
@@ -35,6 +36,7 @@ export function settings(): Page {
       <div class="setting"><div class="label"><b>${t('set.reload')}</b><span>${t('set.reload_hint')}</span></div><button class="btn" data-reload>${t('set.reload')}</button></div>
       <div class="setting hidden" data-setup-row><div class="label"><b>${t('set.setup')}</b><span data-setup-hint></span></div><button class="btn" data-setup>${t('set.setup_open')}</button></div>
     </div>
+    ${DeviceTestCard('data-test')}
     <div class="card mt">
       <h2>${t('set.app')}</h2>
       <div class="setting"><div class="label"><b>${t('set.units')}</b></div>${SegmentedControl('data-units', [{ value: 'C', label: '°C' }, { value: 'F', label: '°F' }])}</div>
@@ -80,6 +82,7 @@ export function settings(): Page {
   const senseKey = bindSegmentedControl(find(root, '[data-key]'), value => runAction(App.SetSenseKey(value)))
   const turboKey = bindSegmentedControl(find(root, '[data-turbo-key]'), value => runAction(App.SetTurboKey(value)))
   find(root, '[data-reload]').onclick = () => runAction(App.Reload(), t('done'))
+  const testCard = bindDeviceTestCard(find(root, '[data-test]'))
   find(root, '[data-setup]').onclick = () => openSetup()
 
   // ---- this app ----
@@ -196,6 +199,7 @@ export function settings(): Page {
   return {
     element: root,
     isLive: false,
+    onShown: () => { testCard.refresh() },
     update(current) {
       renderUpdateCard(current)
       const usbLevels: number[] = capabilities().usb_charging ?? []

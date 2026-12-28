@@ -44,10 +44,14 @@ type App struct {
 	hasReadSetup bool // System.Setup re-read once per start (refreshSetup); run's goroutine only
 
 	sessionBus *dbus.Conn // settings portal (title bar)
+
+	deviceTest *deviceTest
 }
 
 func NewApp(isSession, hasClientDecorations bool) *App {
-	return &App{isSession: isSession, hasClientDecorations: hasClientDecorations, quit: make(chan struct{})}
+	app := &App{isSession: isSession, hasClientDecorations: hasClientDecorations, quit: make(chan struct{})}
+	app.deviceTest = &deviceTest{emit: func(state DeviceTestState) { runtime.EventsEmit(app.ctx, eventDeviceTest, state) }}
+	return app
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -59,6 +63,7 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	a.deviceTest.finish()
 	close(a.quit)
 	if a.sessionBus != nil {
 		a.sessionBus.Close()
