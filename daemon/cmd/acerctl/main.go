@@ -65,6 +65,11 @@ Scenarios
   appsync [on|off]                apply scenarios when their apps run
 
 Other
+  test [--no-questions] [-o FILE] [area...]
+                                  try everything this laptop offers, measure it or ask
+                                  what you see, put the settings back and write a report;
+                                  areas: sensors modes fans battery firmware keyboard
+                                  lighting keys (default: all)
   setup                           what is left to use everything the firmware offers
                                   (acer_wmi option, Secure Boot key, kernel modules)
   setup apply [id...]             make the pending changes (one password), then restart;
@@ -124,7 +129,7 @@ func main() {
 		"battery": runBatteryCommand, "usb-charging": runUSBChargingCommand, "lcd-overdrive": lcdOverdriveSwitch.run, "boot-sound": bootSoundSwitch.run,
 		"scenario": runScenarioCommand, "scenarios": runScenarioCommand, "appsync": runAppSyncCommand,
 		"setup": runSetupCommand, "reload": runReloadCommand, "version": runVersionCommand, "update": runUpdateCommand,
-		"turbo-key": runTurboKeyCommand, "simulate": runSimulateCommand,
+		"turbo-key": runTurboKeyCommand, "simulate": runSimulateCommand, "test": runTestCommand,
 	}
 	runCommand, ok := commands[args[0]]
 	if !ok {

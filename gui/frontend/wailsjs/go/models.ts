@@ -53,6 +53,95 @@ export namespace apps {
 
 }
 
+export namespace devicetest {
+	
+	export class Check {
+	    area: string;
+	    kind: string;
+	    subject: string;
+	    status: string;
+	    detail: string;
+	    args: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Check(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.area = source["area"];
+	        this.kind = source["kind"];
+	        this.subject = source["subject"];
+	        this.status = source["status"];
+	        this.detail = source["detail"];
+	        this.args = source["args"];
+	    }
+	}
+	export class PowerOff {
+	    bootID: string;
+	    before: number;
+	    isDone: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PowerOff(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.bootID = source["bootID"];
+	        this.before = source["before"];
+	        this.isDone = source["isDone"];
+	    }
+	}
+	export class Result {
+	    finishedAt: number;
+	    product: string;
+	    version: string;
+	    checks: Check[];
+	    report: string;
+	    issueURL: string;
+	    formURL: string;
+	    isReported: boolean;
+	    powerOff?: PowerOff;
+	
+	    static createFrom(source: any = {}) {
+	        return new Result(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.finishedAt = source["finishedAt"];
+	        this.product = source["product"];
+	        this.version = source["version"];
+	        this.checks = this.convertValues(source["checks"], Check);
+	        this.report = source["report"];
+	        this.issueURL = source["issueURL"];
+	        this.formURL = source["formURL"];
+	        this.isReported = source["isReported"];
+	        this.powerOff = this.convertValues(source["powerOff"], PowerOff);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace main {
 	
 	export class FanSetting {

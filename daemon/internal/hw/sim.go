@@ -320,7 +320,18 @@ func (s *sim) Power() (Power, error) {
 	defer s.mu.Unlock()
 	return s.power, nil
 }
-func (s *sim) Health() (Health, error) { return s.health, nil }
+func (s *sim) Health() (Health, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	health := s.health
+	switch {
+	case s.power.Source == "battery":
+		health.Status, health.Current = "Discharging", -1200
+	case s.power.Percent < 80 || !s.hasChargeLimit && s.power.Percent < 100:
+		health.Status, health.Current = "Charging", 2400
+	}
+	return health, nil
+}
 func (s *sim) Sample() (GPUSample, error) {
 	return GPUSample{Temp: 41, Usage: 3, Clock: 210, MemClock: 405, Power: 7.5}, nil
 }

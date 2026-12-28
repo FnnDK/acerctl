@@ -20,31 +20,48 @@ type Settings struct {
 	UpdateNotified string `json:"update_notified,omitempty"`
 }
 
+const settingsFile = "settings.json"
+
 // Path is the settings file of the current user.
-func Path() string {
+func Path() string { return pathOf(settingsFile) }
+
+func pathOf(name string) string {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		dir = filepath.Join(os.Getenv("HOME"), ".config")
 	}
-	return filepath.Join(dir, "acerctl", "settings.json")
+	return filepath.Join(dir, "acerctl", name)
 }
 
 // Load reads the settings; errors give the defaults.
 func Load() Settings {
 	var settings Settings
-	if data, err := os.ReadFile(Path()); err == nil {
-		_ = json.Unmarshal(data, &settings)
-	}
+	_ = LoadFile(settingsFile, &settings)
 	return settings
 }
 
-// Save writes the settings atomically.
-func Save(settings Settings) error {
-	path := Path()
+// Save writes the settings.
+func Save(settings Settings) error { return SaveFile(settingsFile, settings) }
+
+// LoadFile reads a JSON file kept beside the settings.
+func LoadFile(name string, value interface{}) error {
+	data, err := os.ReadFile(pathOf(name))
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, value)
+}
+
+// SaveFile writes a JSON file beside the settings, atomically.
+func SaveFile(name string, value interface{}) error {
+	path := pathOf(name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	data, _ := json.MarshalIndent(settings, "", "  ")
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return err
