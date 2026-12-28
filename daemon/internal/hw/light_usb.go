@@ -16,9 +16,22 @@ import (
 // after predator-sense's keyboard_rgb.rs: three 8-byte feature reports on
 // the hidraw node of its lighting interface, the one whose report
 // descriptor starts with the vendor page 0xFF02. The same USB ID is also
-// the Helios 300's keyboard, which takes another command family; telling
-// them apart is one of the things the hardware reports must settle.
+// the Helios 300's keyboard, which takes another command family
+// (hasOtherUSBKeyboard).
 const usbKeyboardHIDID = "0003:000004F2:00000117"
+
+// otherUSBKeyboardSeries are the Helios 300 series, as letters and digits of
+// the product name. Their keyboard shares usbKeyboardHIDID but takes the
+// older "08 00 .. BE" commands (predator-sense), so it is never driven.
+// Nothing in the USB ID tells the two apart; the name only blocks here.
+var otherUSBKeyboardSeries = map[string]bool{"PH315": true, "PH317": true}
+
+// hasOtherUSBKeyboard says whether the USB keyboard of the laptop named
+// product takes other commands than the ones here.
+func hasOtherUSBKeyboard(product string) bool {
+	match := modelCode.FindStringSubmatch(product)
+	return match != nil && otherUSBKeyboardSeries[match[1]+match[2]]
+}
 
 var usbKeyboardDescriptorPrefix = []byte{0x06, 0x02, 0xff}
 

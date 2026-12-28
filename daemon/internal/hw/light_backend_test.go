@@ -29,6 +29,7 @@ const (
 	testExtras   = "sys/devices/platform/acer-wmi-extras/"
 	testParam    = "sys/module/acer_wmi_extras/parameters/lighting_set"
 	testHidraw   = "sys/class/hidraw/"
+	testProduct  = "sys/class/dmi/id/product_name"
 	usbKeyboardU = "DRIVER=hid-generic\nHID_ID=0003:000004F2:00000117\nHID_NAME=Chicony USB Keyboard\n"
 )
 
@@ -65,6 +66,16 @@ func TestProbeLightingDevices(t *testing.T) {
 			testHidraw + "hidraw0/device/uevent": usbKeyboardU, testHidraw + "hidraw0/device/report_descriptor": "\x05\x01\x09\x06",
 			testHidraw + "hidraw1/device/uevent": usbKeyboardU, testHidraw + "hidraw1/device/report_descriptor": "\x06\x02\xff\x09"},
 			[]string{"keyboard", "lightbar"}, nil},
+		{"a Helios 300's USB keyboard takes other commands", map[string]string{testParam: "N\n", testProduct: "Predator PH317-56\n",
+			testExtras + "kbd_rgb": "0 0 0 0 000000\n", testExtras + "lightbar_rgb": "1 3 100 1 00a2ff\n",
+			testHidraw + "hidraw1/device/uevent": usbKeyboardU, testHidraw + "hidraw1/device/report_descriptor": "\x06\x02\xff\x09"},
+			[]string{"lightbar"}, nil},
+		{"a Helios 300's USB keyboard alone", map[string]string{testProduct: "Predator PH315-55\n",
+			testHidraw + "hidraw1/device/uevent": usbKeyboardU, testHidraw + "hidraw1/device/report_descriptor": "\x06\x02\xff\x09"},
+			nil, nil},
+		{"the PH16-71's USB keyboard", map[string]string{testProduct: "Predator PH16-71\n",
+			testHidraw + "hidraw1/device/uevent": usbKeyboardU, testHidraw + "hidraw1/device/report_descriptor": "\x06\x02\xff\x09"},
+			[]string{"keyboard"}, nil},
 		{"another USB device on the same vendor page", map[string]string{testParam: "Y\n",
 			testHidraw + "hidraw0/device/uevent": "HID_ID=0003:000004F2:00000118\n", testHidraw + "hidraw0/device/report_descriptor": "\x06\x02\xff"},
 			nil, nil},
