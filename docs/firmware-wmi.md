@@ -33,6 +33,15 @@ Technical reference for what the BIOS of an Acer Nitro/Predator exposes to the o
 - **Almost everything is SMM.** `WMBH` copies the input buffer to `WMIB`, the method id to `MTID` and triggers an SMI (port `PSSP`, value 0xD0). The fan, keyboard and settings logic lives in the firmware, not in AML — buffer formats can only be found by experiment.
 - **Exception: sensors.** Method 5 (`GetGamingSysInfo`) calls `EC0.GGSI`: cmd 0 → mask of supported sensors (`0x0227` = ids 1, 2, 3, 6, 10), cmd 1 → reading (index in byte 1: 1 CPU temp `CTMP`, 2 CPU fan `CPUF`, 3 external temp `ETP2`, 6 GPU fan `GPUF`, 10 GPU temp `GTMP`), cmd 2 → AC status (`BTST`). This is the path `acer_wmi`'s hwmon uses.
 - **The thermal profile also reprograms the GPU.** `SetGamingMiscSetting` with index 0x0B adjusts DPTF in AML (`ODV0`, `Notify(\_SB.IETM, 0x88)`) and the NVIDIA `NPCF` controller (`AMAT`/`ATPP`/`ACBT` from the tables `M1*` quiet, `M2*` balanced, `M3*` performance, `M5*` eco; `NVWM`=1 in quiet/eco). There is no table for Turbo (5) on this model.
+- **And the processor's power limits** (measured on the ANV15-52, i7-13620H, on AC, 2026-12-28, one mode at a time through `acerd`): the firmware rewrites the package limits in MMIO (`/sys/class/powercap/intel-rapl-mmio:0`), the sustained one (PL1) and the short-term one (PL2). The result is the same with `thermald` stopped, so it does not come from Linux. The MSR copy (`intel-rapl:0`) does not follow the mode; the lower of the two applies. These are the limits set, not the power drawn under load.
+
+  | Mode | PL1 | PL2 |
+  |---|---|---|
+  | `quiet` | 35 W | 64 W |
+  | `balanced` | 45 W | 115 W |
+  | `balanced-performance` | 55 W | 115 W |
+
+  The CPU's energy preference (`energy_performance_preference`: `power`, `balance_performance`, `performance`) changes too, but through the sync with tuned-ppd (`docs/api-dbus.md` §11).
 - **Memory-mapped EC RAM** (`OperationRegion (ERAM, SystemMemory, 0xFE708500, 0x100)`): `KBBL` 0x48.0 (keyboard backlight on), `BTST` 0x48.5 (AC), `ETP2` 0x52, `FANT` 0x54 (4 bits), `CTMP` 0x58, `GTMP` 0x59, `CPUF` 0x5C (16 bits), `KBST` 0x69.1, `GPUF` 0x6A, `ACTP` 0x6D, `BTMD` 0x70, `NPWM` 0xF5. Direct access would require `ioremap`; prefer WMI.
 - **Response convention:** little-endian buffers with **byte 0 = status** (0 ok, 1 not supported, 2 invalid parameter) and the value in the following bytes.
 
