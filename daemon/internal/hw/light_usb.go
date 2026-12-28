@@ -12,18 +12,56 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The PH16-71's USB keyboard (Chicony 04F2:0117, docs/firmware-wmi.md §11),
-// after predator-sense's keyboard_rgb.rs: three 8-byte feature reports on
-// the hidraw node of its lighting interface, the one whose report
-// descriptor starts with the vendor page 0xFF02. The same USB ID is also
-// the Helios 300's keyboard, which takes another command family; telling
-// them apart is one of the things the hardware reports must settle.
+// The USB keyboard (Chicony 04F2:0117, docs/firmware-wmi.md §11) of the
+// PH16-71, after predator-sense's keyboard_rgb.rs, and of the Helios 300
+// PH317-56, after an owner's capture: three 8-byte feature reports on the
+// hidraw node of its lighting interface, the one whose report descriptor
+// starts with the vendor page 0xFF02. The two differ in the bytes of
+// usbKeyboardCommands.
 const usbKeyboardHIDID = "0003:000004F2:00000117"
+
+// usbKeyboardCommands are the bytes of the three reports that depend on the
+// laptop, and the device they make.
+type usbKeyboardCommands struct {
+	device      LightDevice
+	reset       byte
+	colorSlot   byte // where the 0x14 report stores the colour
+	control     byte
+	color       byte // the effect shows the colour of that slot
+	noDirection byte // sent for the effects that take none
+}
+
+var ph16Commands = usbKeyboardCommands{device: usbKeyboardDevice, reset: 0xb1, colorSlot: 0, control: 0x02, color: 0x01, noDirection: 1}
+
+// ph317Commands leave out spot and fireball, which the capture does not
+// have, and lightning and heartbeat, which it describes as other effects.
+var ph317Commands = usbKeyboardCommands{device: ph317KeyboardDevice, reset: 0x3a, colorSlot: 1, control: 0x04, color: 0x02, noDirection: 0}
+
+// unknownUSBKeyboardSeries are the other Helios 300, as letters and digits
+// of the product name: nobody has published which commands they take.
+var unknownUSBKeyboardSeries = map[string]bool{"PH315": true, "PH317": true}
+
+// usbKeyboardCommandsFor returns the commands of the USB keyboard of the
+// laptop named product, false when they are unknown and it must not be
+// driven. The name decides because the USB ID is the same on all of them.
+func usbKeyboardCommandsFor(product string) (usbKeyboardCommands, bool) {
+	if strings.Contains(product, "PH317-56") {
+		return ph317Commands, true
+	}
+	match := modelCode.FindStringSubmatch(product)
+	if match != nil && unknownUSBKeyboardSeries[match[1]+match[2]] {
+		return usbKeyboardCommands{}, false
+	}
+	return ph16Commands, true
+}
 
 var usbKeyboardDescriptorPrefix = []byte{0x06, 0x02, 0xff}
 
 var usbKeyboardDevice = LightDevice{ID: "keyboard", Effects: []string{"static", "breathing", "wave", "snake", "ripple", "rainbow", "rain",
 	"lightning", "spot", "stars", "fireball", "snow", "heartbeat"}, Speed: Range{1, 9}, Directions: leftRight}
+
+var ph317KeyboardDevice = LightDevice{ID: "keyboard", Effects: []string{"static", "breathing", "wave", "snake", "ripple", "rainbow", "rain",
+	"stars", "snow"}, Speed: Range{1, 9}, Directions: leftRight}
 
 var usbEffectCodes = map[string]byte{"static": 0x01, "breathing": 0x02, "wave": 0x03, "snake": 0x05, "ripple": 0x06, "rainbow": 0x08,
 	"rain": 0x0a, "lightning": 0x12, "spot": 0x25, "stars": 0x26, "fireball": 0x27, "snow": 0x28, "heartbeat": 0x29}
@@ -32,9 +70,8 @@ var usbEffectCodes = map[string]byte{"static": 0x01, "breathing": 0x02, "wave": 
 var usbDirectionCodes = map[string]byte{"right": 1, "left": 2}
 
 const (
-	usbBrightnessMax   = 0x32 // the controller's own scale
-	usbSpeedSlowest    = 9    // on the wire 1 is the fastest
-	usbColorFromPacket = 0x01 // the effect shows the colour of the 0x14 report
+	usbBrightnessMax = 0x32 // the controller's own scale
+	usbSpeedSlowest  = 9    // on the wire 1 is the fastest
 )
 
 // featureReport is one feature report without its report number.
@@ -53,9 +90,8 @@ func sealReport(head [7]byte) featureReport {
 	return report
 }
 
-// usbKeyboardReports are the reset, the colour and the effect for a
-// normalized state.
-func usbKeyboardReports(state LightState) []featureReport {
+// reports are the reset, the colour and the effect for a normalized state.
+func (c usbKeyboardCommands) reports(state LightState) []featureReport {
 	var red, green, blue byte
 	if color := wireColor(state); len(color) == 6 {
 		_, _ = fmt.Sscanf(color, "%02x%02x%02x", &red, &green, &blue)
@@ -64,15 +100,15 @@ func usbKeyboardReports(state LightState) []featureReport {
 	if state.Speed > 0 {
 		speed = byte(usbSpeedSlowest + 1 - state.Speed)
 	}
-	direction := usbDirectionCodes["right"]
+	direction := c.noDirection
 	if code, ok := usbDirectionCodes[state.Direction]; ok {
 		direction = code
 	}
 	brightness := byte(state.Brightness * usbBrightnessMax / 100)
 	return []featureReport{
-		sealReport([7]byte{0xb1}),
-		sealReport([7]byte{0x14, 0, 0, red, green, blue, 0}),
-		sealReport([7]byte{0x08, 0x02, usbEffectCodes[state.Effect], speed, brightness, usbColorFromPacket, direction}),
+		sealReport([7]byte{c.reset}),
+		sealReport([7]byte{0x14, 0, c.colorSlot, red, green, blue, 0}),
+		sealReport([7]byte{0x08, c.control, usbEffectCodes[state.Effect], speed, brightness, c.color, direction}),
 	}
 }
 
@@ -103,21 +139,22 @@ func hasHIDID(uevent, id string) bool {
 
 // usbKeyboard writes the keyboard's hidraw node; it cannot be read back.
 type usbKeyboard struct {
-	mu   sync.Mutex // one state's reports never interleave with another's
-	node string
-	send func(node string, reports []featureReport) error
+	mu       sync.Mutex // one state's reports never interleave with another's
+	node     string
+	commands usbKeyboardCommands
+	send     func(node string, reports []featureReport) error
 }
 
-func newUSBKeyboard(node string) *usbKeyboard {
-	return &usbKeyboard{node: node, send: sendFeatureReports}
+func newUSBKeyboard(node string, commands usbKeyboardCommands) *usbKeyboard {
+	return &usbKeyboard{node: node, commands: commands, send: sendFeatureReports}
 }
 
-func (k *usbKeyboard) device() LightDevice { return usbKeyboardDevice }
+func (k *usbKeyboard) device() LightDevice { return k.commands.device }
 
 func (k *usbKeyboard) get() (LightState, error) { return LightState{}, ErrNoReadback }
 
 func (k *usbKeyboard) set(state LightState, _ bool) error {
-	reports := usbKeyboardReports(state)
+	reports := k.commands.reports(state)
 	if DryRun {
 		slog.Info("dry-run: skip hidraw write", "node", k.node, "reports", fmt.Sprintf("% x", reports))
 		return nil

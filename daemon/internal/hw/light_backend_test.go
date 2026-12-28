@@ -29,6 +29,7 @@ const (
 	testExtras   = "sys/devices/platform/acer-wmi-extras/"
 	testParam    = "sys/module/acer_wmi_extras/parameters/lighting_set"
 	testHidraw   = "sys/class/hidraw/"
+	testProduct  = "sys/class/dmi/id/product_name"
 	usbKeyboardU = "DRIVER=hid-generic\nHID_ID=0003:000004F2:00000117\nHID_NAME=Chicony USB Keyboard\n"
 )
 
@@ -42,29 +43,46 @@ func deviceIDs(lights Lighting) []string {
 
 func TestProbeLightingDevices(t *testing.T) {
 	cases := []struct {
-		name     string
-		files    map[string]string
-		want     []string // nil: no Lighting
-		isLocked bool
+		name   string
+		files  map[string]string
+		want   []string // nil: no Lighting
+		locked []string // the read-only devices
 	}{
-		{"nothing found", map[string]string{testParam: "Y\n"}, nil, false},
-		{"found, Set calls off", map[string]string{testParam: "N\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n"}, []string{"keyboard"}, true},
-		{"found, module without the parameter", map[string]string{testExtras + "kbd_rgb": "0 0 80 0 ffffff\n"}, []string{"keyboard"}, true},
-		{"4-zone keyboard and light bar", map[string]string{testParam: "Y\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n",
+		{"nothing found", map[string]string{testParam: "Y\n"}, nil, nil},
+		{"keyboard, logo Set calls off", map[string]string{testParam: "N\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n"}, []string{"keyboard"}, nil},
+		{"keyboard, module without the parameter", map[string]string{testExtras + "kbd_rgb": "0 0 80 0 ffffff\n"}, []string{"keyboard"}, nil},
+		{"4-zone keyboard and light bar", map[string]string{testParam: "N\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n",
 			testExtras + "kbd_rgb_zones": "ff0000 00ff00 0000ff ffffff\n", testExtras + "lightbar_rgb": "1 3 100 1 00a2ff\n"},
-			[]string{"keyboard", "lightbar"}, false},
-		{"the logo takes the light bar target", map[string]string{testParam: "Y\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n",
+			[]string{"keyboard", "lightbar"}, nil},
+		{"the logo takes the light bar target, locked", map[string]string{testParam: "N\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n",
 			testExtras + "lightbar_rgb": "1 0 0 0 000000\n", testExtras + "logo_rgb": "100 00a2ff\n"},
-			[]string{"keyboard", "logo"}, false},
-		{"a USB keyboard replaces the firmware's keyboard target", map[string]string{testParam: "Y\n",
+			[]string{"keyboard", "logo"}, []string{"logo"}},
+		{"the logo with its Set calls on", map[string]string{testParam: "Y\n", testExtras + "kbd_rgb": "0 0 80 0 ffffff\n",
+			testExtras + "lightbar_rgb": "1 0 0 0 000000\n", testExtras + "logo_rgb": "100 00a2ff\n"},
+			[]string{"keyboard", "logo"}, nil},
+		{"a USB keyboard replaces the firmware's keyboard target", map[string]string{testParam: "N\n",
 			testExtras + "kbd_rgb": "0 0 0 0 000000\n", testExtras + "kbd_rgb_zones": "000000 000000 000000 000000\n",
 			testExtras + "lightbar_rgb":          "1 3 100 1 00a2ff\n",
 			testHidraw + "hidraw0/device/uevent": usbKeyboardU, testHidraw + "hidraw0/device/report_descriptor": "\x05\x01\x09\x06",
 			testHidraw + "hidraw1/device/uevent": usbKeyboardU, testHidraw + "hidraw1/device/report_descriptor": "\x06\x02\xff\x09"},
-			[]string{"keyboard", "lightbar"}, false},
+			[]string{"keyboard", "lightbar"}, nil},
+		{"the PH317-56's USB keyboard", map[string]string{testParam: "N\n", testProduct: "Predator PH317-56\n",
+			testExtras + "kbd_rgb": "0 0 0 0 000000\n", testExtras + "lightbar_rgb": "1 3 100 1 00a2ff\n",
+			testHidraw + "hidraw1/device/uevent": usbKeyboardU, testHidraw + "hidraw1/device/report_descriptor": "\x06\x02\xff\x09"},
+			[]string{"keyboard", "lightbar"}, nil},
+		{"another Helios 300's USB keyboard, commands unknown", map[string]string{testProduct: "Predator PH317-55\n",
+			testExtras + "kbd_rgb": "0 0 0 0 000000\n", testExtras + "lightbar_rgb": "1 3 100 1 00a2ff\n",
+			testHidraw + "hidraw1/device/uevent": usbKeyboardU, testHidraw + "hidraw1/device/report_descriptor": "\x06\x02\xff\x09"},
+			[]string{"lightbar"}, nil},
+		{"another Helios 300's USB keyboard alone", map[string]string{testProduct: "Predator PH315-55\n",
+			testHidraw + "hidraw1/device/uevent": usbKeyboardU, testHidraw + "hidraw1/device/report_descriptor": "\x06\x02\xff\x09"},
+			nil, nil},
+		{"the PH16-71's USB keyboard", map[string]string{testProduct: "Predator PH16-71\n",
+			testHidraw + "hidraw1/device/uevent": usbKeyboardU, testHidraw + "hidraw1/device/report_descriptor": "\x06\x02\xff\x09"},
+			[]string{"keyboard"}, nil},
 		{"another USB device on the same vendor page", map[string]string{testParam: "Y\n",
 			testHidraw + "hidraw0/device/uevent": "HID_ID=0003:000004F2:00000118\n", testHidraw + "hidraw0/device/report_descriptor": "\x06\x02\xff"},
-			nil, false},
+			nil, nil},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -82,8 +100,14 @@ func TestProbeLightingDevices(t *testing.T) {
 			if got := deviceIDs(lights); !reflect.DeepEqual(got, testCase.want) {
 				t.Errorf("got devices %v, want %v", got, testCase.want)
 			}
-			if lights.IsLocked() != testCase.isLocked {
-				t.Errorf("locked %v, want %v", lights.IsLocked(), testCase.isLocked)
+			var locked []string
+			for _, device := range lights.Devices() {
+				if device.Locked {
+					locked = append(locked, device.ID)
+				}
+			}
+			if !reflect.DeepEqual(locked, testCase.locked) {
+				t.Errorf("locked %v, want %v", locked, testCase.locked)
 			}
 		})
 	}
@@ -125,7 +149,7 @@ func TestECKeyboard(t *testing.T) {
 	}
 
 	writes := recordECWrites(keyboard)
-	locked := realLights{backends: []lightBackend{keyboard}, isLocked: true}
+	locked := realLights{backends: []lightBackend{keyboard}, locked: map[string]bool{"keyboard": true}}
 	if err := locked.Set("keyboard", want); err != ErrLightingLocked || len(*writes) > 0 {
 		t.Errorf("locked Set: %v and writes %q, want ErrLightingLocked and none", err, *writes)
 	}
@@ -244,29 +268,45 @@ func TestECLogo(t *testing.T) {
 
 func TestUSBKeyboardReports(t *testing.T) {
 	cases := []struct {
-		state LightState
-		want  []featureReport
+		product string
+		state   LightState
+		want    []featureReport
 	}{
-		{LightState{Effect: "static", Brightness: 100, Colors: []string{"#ff0000"}}, []featureReport{
+		{"Predator PH16-71", LightState{Effect: "static", Brightness: 100, Colors: []string{"#ff0000"}}, []featureReport{
 			{0xb1, 0, 0, 0, 0, 0, 0, 0x4e},
 			{0x14, 0, 0, 0xff, 0, 0, 0, 0xec},
 			{0x08, 0x02, 0x01, 0x05, 0x32, 0x01, 0x01, 0xbb},
 		}},
 		// speed 9 (fastest) is 1 on the wire; left is 2; wave has no colour;
 		// 50 % is 25 of the controller's 50
-		{LightState{Effect: "wave", Speed: 9, Brightness: 50, Direction: "left"}, []featureReport{
+		{"Predator PH16-71", LightState{Effect: "wave", Speed: 9, Brightness: 50, Direction: "left"}, []featureReport{
 			{0xb1, 0, 0, 0, 0, 0, 0, 0x4e},
 			{0x14, 0, 0, 0, 0, 0, 0, 0xeb},
 			{0x08, 0x02, 0x03, 0x01, 0x19, 0x01, 0x02, 0xd5},
 		}},
+		// the three reports of the PH317-56 owner's capture, checksums included
+		{"Predator PH317-56", LightState{Effect: "static", Brightness: 100, Colors: []string{"#ffffff"}}, []featureReport{
+			{0x3a, 0, 0, 0, 0, 0, 0, 0xc5},
+			{0x14, 0, 0x01, 0xff, 0xff, 0xff, 0, 0xed},
+			{0x08, 0x04, 0x01, 0x05, 0x32, 0x02, 0, 0xb9},
+		}},
+		{"Predator PH317-56", LightState{Effect: "wave", Speed: 9, Brightness: 50, Direction: "left"}, []featureReport{
+			{0x3a, 0, 0, 0, 0, 0, 0, 0xc5},
+			{0x14, 0, 0x01, 0, 0, 0, 0, 0xea},
+			{0x08, 0x04, 0x03, 0x01, 0x19, 0x02, 0x02, 0xd2},
+		}},
 	}
 	for _, testCase := range cases {
+		commands, isKnown := usbKeyboardCommandsFor(testCase.product)
+		if !isKnown {
+			t.Fatalf("%s: commands unknown", testCase.product)
+		}
 		var sent []featureReport
-		keyboard := &usbKeyboard{node: "/dev/hidraw1", send: func(node string, reports []featureReport) error {
+		keyboard := &usbKeyboard{node: "/dev/hidraw1", commands: commands, send: func(node string, reports []featureReport) error {
 			sent = reports
 			return nil
 		}}
-		state, err := usbKeyboardDevice.Normalize(testCase.state)
+		state, err := keyboard.device().Normalize(testCase.state)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -274,11 +314,14 @@ func TestUSBKeyboardReports(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(sent, testCase.want) {
-			t.Errorf("%+v: sent % x, want % x", testCase.state, sent, testCase.want)
+			t.Errorf("%s %+v: sent % x, want % x", testCase.product, testCase.state, sent, testCase.want)
 		}
 	}
 	if _, err := (&usbKeyboard{}).get(); err != ErrNoReadback {
 		t.Errorf("get: %v, want ErrNoReadback", err)
+	}
+	if _, err := ph317KeyboardDevice.Normalize(LightState{Effect: "fireball", Brightness: 50}); err == nil {
+		t.Error("PH317-56: fireball accepted, want an error (not in the capture)")
 	}
 }
 

@@ -19,10 +19,10 @@
  * timeout call also answers 0 on laptops without a keyboard backlight, so it
  * additionally needs the backlight function in the firmware's DMI table.
  *
- * The lighting attributes are read-only unless the module is loaded with
- * lighting_set=1: their Get calls are what the public projects document, but
- * no Set format has been tested on a machine by this project yet, and some
- * firmware answers the lighting calls on laptops without RGB lighting.
+ * The keyboard and light bar lighting attributes are writable: RaptorSense
+ * confirmed their formats on a PH16-71 and an AN515-57. The lid logo's stays
+ * read-only unless the module is loaded with lighting_set=1, since no
+ * hardware test has confirmed its Set format yet.
  *
  * Protocol notes (reverse engineered on a Nitro ANV15-52, see docs/firmware-wmi.md):
  *   All answers are little-endian buffers whose byte 0 is a status
@@ -172,7 +172,7 @@ struct extras_data {
 static bool lighting_set;
 module_param(lighting_set, bool, 0444);
 MODULE_PARM_DESC(lighting_set,
-		 "Allow the lighting Set calls (gaming WMI methods 2, 6, 12, 20); only after a reversible test on this machine");
+		 "Allow the lid logo's Set calls (gaming WMI methods 12, 20), whose format no hardware test has confirmed yet");
 
 static DEFINE_MUTEX(extras_lock);
 /* one lighting change at a time: some take several calls */
@@ -1123,8 +1123,8 @@ static const struct hwmon_chip_info extras_hwmon_chip = {
 /* ------------------------------------------------------------------ */
 /* Platform device                                                      */
 
-/* Read-only until the module is loaded with lighting_set=1 */
-static umode_t lighting_mode(struct attribute *attr)
+/* The lid logo: read-only until the module is loaded with lighting_set=1 */
+static umode_t logo_mode(struct attribute *attr)
 {
 	return lighting_set ? attr->mode : attr->mode & 0444;
 }
@@ -1155,13 +1155,13 @@ static umode_t extras_attr_is_visible(struct kobject *kobj,
 	if (attr == &dev_attr_boot_sound.attr)
 		return d->has_boot_sound ? attr->mode : 0;
 	if (attr == &dev_attr_kbd_rgb.attr)
-		return d->has_kbd_rgb ? lighting_mode(attr) : 0;
+		return d->has_kbd_rgb ? attr->mode : 0;
 	if (attr == &dev_attr_kbd_rgb_zones.attr)
-		return d->has_kbd_zones ? lighting_mode(attr) : 0;
+		return d->has_kbd_zones ? attr->mode : 0;
 	if (attr == &dev_attr_lightbar_rgb.attr)
-		return d->has_lightbar ? lighting_mode(attr) : 0;
+		return d->has_lightbar ? attr->mode : 0;
 	if (attr == &dev_attr_logo_rgb.attr)
-		return d->has_logo ? lighting_mode(attr) : 0;
+		return d->has_logo ? logo_mode(attr) : 0;
 	return attr->mode;
 }
 
@@ -1241,7 +1241,7 @@ static int extras_probe(struct platform_device *pdev)
 			 d->has_boot_sound ? "yes" : "no", d->has_battery ? "yes" : "no");
 	if (d->has_kbd_rgb || d->has_lightbar || d->has_logo)
 		dev_info(&pdev->dev,
-			 "lighting: keyboard: %s, zones: %s, light bar: %s, logo: %s, set calls: %s\n",
+			 "lighting: keyboard: %s, zones: %s, light bar: %s, logo: %s, logo set calls: %s\n",
 			 d->has_kbd_rgb ? "yes" : "no", d->has_kbd_zones ? "yes" : "no",
 			 d->has_lightbar ? "yes" : "no", d->has_logo ? "yes" : "no",
 			 lighting_set ? "on" : "off (lighting_set=0)");

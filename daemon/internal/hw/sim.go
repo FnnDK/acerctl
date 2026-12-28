@@ -3,6 +3,7 @@ package hw
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -359,11 +360,19 @@ type simLights struct {
 	devices []LightDevice
 }
 
-func (l simLights) Devices() []LightDevice { return l.devices }
-func (l simLights) IsLocked() bool         { return false }
+// Devices are the model's, the untested ones locked as on a machine
+// without lighting_set (light_real.go).
+func (l simLights) Devices() []LightDevice {
+	devices := make([]LightDevice, len(l.devices))
+	for i, device := range l.devices {
+		device.Locked = slices.Contains(untestedLightDevices, device.ID)
+		devices[i] = device
+	}
+	return devices
+}
 
 func (l simLights) device(id string) (LightDevice, error) {
-	for _, device := range l.devices {
+	for _, device := range l.Devices() {
 		if device.ID == id {
 			return device, nil
 		}
@@ -395,6 +404,9 @@ func (l simLights) Set(id string, state LightState) error {
 	device, err := l.device(id)
 	if err != nil {
 		return err
+	}
+	if device.Locked {
+		return ErrLightingLocked
 	}
 	if state, err = device.Normalize(state); err != nil {
 		return err

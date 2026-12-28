@@ -1,18 +1,21 @@
 #!/bin/sh
 # Reversible test of the lighting Set calls, for a laptop where the hardware
 # report found RGB lighting (tools/survey.sh summary: "lighting:" or
-# "USB RGB kbd:"). acerctl ships them switched off (acer-wmi-extras
-# lighting_set=0) until a test like this one validates them on the machine.
+# "USB RGB kbd:"). acerctl writes the keyboards and the light bar with the
+# formats RaptorSense confirmed on other laptops, and keeps the lid logo
+# read-only (acer-wmi-extras lighting_set=0); this test confirms acerctl's
+# own commands on this one.
 #
 #   sudo sh tools/lighting-test.sh [--module FILE.ko] [-o FILE]
 #
 # Needs acerd and acer-wmi-extras from a version with the lighting backends.
-# It stops acerd, reloads acer-wmi-extras with lighting_set=1 (--module: a
-# module built from this repository, loaded with insmod), saves what the
-# firmware reports, makes a few visible changes per device through acerctl
-# and asks what you see, writes the saved state back, and reloads the module
-# as it was. Everything read and answered goes to FILE
-# (lighting-test-<model>-<date>.txt): attach it to the hardware report issue.
+# With a lid logo (or --module: a module built from this repository, loaded
+# with insmod) it stops acerd and reloads acer-wmi-extras with lighting_set=1,
+# and puts the module back as it was at the end. It saves what the firmware
+# reports, makes a few visible changes per device through acerctl, asks what
+# you see and writes the saved state back. Everything read and answered goes
+# to FILE (lighting-test-<model>-<date>.txt): attach it to the hardware
+# report issue.
 set -eu
 
 DEVICE_DIR=/sys/devices/platform/acer-wmi-extras
@@ -35,6 +38,9 @@ command -v acerctl >/dev/null 2>&1 || { echo "acerctl is not installed" >&2; exi
 log() { printf '%s\n' "$*" | tee -a "$OUT"; }
 has_attribute() { [ -e "$DEVICE_DIR/$1" ]; }
 has_usb_keyboard() { grep -qsix "HID_ID=$USB_KEYBOARD_ID" /sys/bus/hid/devices/*/uevent; }
+# The Helios 300 other than the PH317-56: which commands their USB keyboard
+# takes is unknown, so acerd leaves it out.
+is_unknown_helios_300() { case $MODEL in *PH317-56*) return 1 ;; *PH315-*|*PH317-*) return 0 ;; esac; return 1; }
 record_attributes() {
   for attribute in kbd_rgb kbd_rgb_zones lightbar_rgb logo_rgb; do
     has_attribute "$attribute" && log "  $attribute = $(cat "$DEVICE_DIR/$attribute" 2>&1)"
@@ -75,13 +81,18 @@ log "before (what the firmware reports):"
 record_attributes
 has_usb_keyboard && log "  USB keyboard $USB_KEYBOARD_ID present"
 
-trap 'log "putting acer-wmi-extras back without lighting_set"; reload_module' EXIT
-reload_module lighting_set=1
+# lighting_set gates only the lid logo now
+if has_attribute logo_rgb || [ -n "$MODULE_FILE" ]; then
+  trap 'log "putting acer-wmi-extras back without lighting_set"; reload_module' EXIT
+  reload_module lighting_set=1
+fi
 log "lighting_set = $(cat /sys/module/acer_wmi_extras/parameters/lighting_set 2>&1)"
 log "\$ acerctl light"
 acerctl light 2>&1 | tee -a "$OUT"
 
-if has_usb_keyboard; then
+if has_usb_keyboard && is_unknown_helios_300; then
+  log "keyboard skipped: acerctl does not know which commands this Helios 300's USB keyboard takes"
+elif has_usb_keyboard; then
   light keyboard static --color '#ff0000' --brightness 100
   ask "Is the whole keyboard red?"
   light keyboard breathing --color '#00ff00' --speed 1 --brightness 100
