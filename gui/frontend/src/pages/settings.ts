@@ -36,7 +36,6 @@ export function settings(): Page {
       <div class="setting"><div class="label"><b>${t('set.reload')}</b><span>${t('set.reload_hint')}</span></div><button class="btn" data-reload>${t('set.reload')}</button></div>
       <div class="setting hidden" data-setup-row><div class="label"><b>${t('set.setup')}</b><span data-setup-hint></span></div><button class="btn" data-setup>${t('set.setup_open')}</button></div>
     </div>
-    ${DeviceTestCard('data-test')}
     <div class="card mt">
       <h2>${t('set.app')}</h2>
       <div class="setting"><div class="label"><b>${t('set.units')}</b></div>${SegmentedControl('data-units', [{ value: 'C', label: '°C' }, { value: 'F', label: '°F' }])}</div>
@@ -45,6 +44,7 @@ export function settings(): Page {
       <div class="setting"><div class="label"><b>${t('set.tray')}</b><span>${t('set.tray_hint')}</span></div>${Switch('data-tray')}</div>
       <div class="setting"><div class="label"><b>${t('set.autostart')}</b><span>${t('set.autostart_hint')}</span></div>${Switch('data-autostart')}</div>
     </div>
+    ${DeviceTestCard('data-test')}
     <div class="card mt hidden" data-upd-card>
       <h2>${t('set.updates')}</h2>
       <div class="setting"><div class="label"><b data-upd-title></b><span data-upd-hint style="white-space:pre-wrap"></span>
