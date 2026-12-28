@@ -15,6 +15,8 @@ titlebar.go         window decoration per desktop; frameless: button order (GNOM
 app.go              D-Bus ↔ frontend bridge: State() (all properties), write methods,
                     "state" (PropertiesChanged, with reconnection) and "sample" (Monitor) events
 applist.go          scenario app picker: InstalledApps/RunningApps, icons under /appicon/
+devicetest.go       the laptop test (daemon/client/devicetest) on a connection of its own: start,
+                    answer, stop, "devicetest" event; closing the app puts the settings back
 internal/apps/      desktop entries (XDG dirs, Flatpak, Snap), Exec → the process names
                     App Sync matches, icon theme lookup, running processes; go test
 frontend/src/       framework-less TypeScript + own CSS; charts with uPlot
@@ -24,6 +26,8 @@ frontend/src/       framework-less TypeScript + own CSS; charts with uPlot
   icons.ts          own line icons and the [N] / [P] / [a] mark
   titlebar.ts       own title bar (drag, double click, minimize/maximize/close)
   setup.ts          the system setup dialog (System.Setup)
+  deviceTest.ts     the laptop test: the Settings card with the last result, and the dialog with the
+                    list of checks, the questions and the report
   lightDevice.ts    lighting devices as the capabilities describe them, effect previews
                     (their keyframes and per-effect rules in lightDevice.css)
   style.css         cascade layer order (base, components, pages); palette, shell, building blocks

@@ -20,6 +20,12 @@ func Plain(v interface{}) interface{} {
 			plain[key] = Plain(item)
 		}
 		return plain
+	case map[string][]interface{}: // a{s(uu)}, the fans' ranges
+		plain := map[string]interface{}{}
+		for key, item := range typed {
+			plain[key] = item
+		}
+		return plain
 	case map[string]map[string]interface{}:
 		return typed
 	case map[string]interface{}:

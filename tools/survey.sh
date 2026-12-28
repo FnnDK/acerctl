@@ -469,10 +469,10 @@ get_guid_name() {
   echo "lighting:     ${lighting:-none in acer-wmi-extras}"
   usb_keyboards=$(grep -lsiE '^HID_ID=0003:000004F2:00000117$' /sys/bus/hid/devices/*/uevent | xargs -r -n1 dirname | xargs -r -n1 basename | tr '\n' ' ')
   echo "USB RGB kbd:  ${usb_keyboards:-none (04F2:0117)}"
-  # The lighting test (it writes, so it is not part of this read-only report)
-  # confirms acerctl's lighting commands on the machine.
+  # The test of acerctl's own commands writes, so it is not part of this
+  # read-only report.
   if [ -n "$lighting_devices$usb_keyboards" ]; then
-    echo "lighting test: RGB lighting found; please also run 'sudo sh tools/lighting-test.sh' and attach its report to the issue ($LIGHTING_TEST_URL)"
+    echo "lighting test: RGB lighting found; with acerctl installed, please also run 'acerctl test lighting' and attach its report to the issue ($LIGHTING_TEST_URL)"
   fi
   echo "DMI type 170: $(describe_dmi_type_170)"
   other_tools_found=$(other_tools)
@@ -534,6 +534,7 @@ cat "$OUT/summary.txt"
 echo
 echo "report: $OUT.tar.gz"
 [ "$SHOULD_PROBE" = 1 ] || echo "tip: the full report ('sudo sh $0 --probes') adds the firmware calls, the most useful part"
+command -v acerctl >/dev/null 2>&1 && echo "tip: 'acerctl test' tries acerctl's own features here; its report is what lists the model as tested"
 echo "review it if you like, then open this link (model and summary already filled in)"
 echo "and drag the .tar.gz into the form:"
 echo

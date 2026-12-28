@@ -159,6 +159,52 @@ func wrap(err error) error {
 	return err
 }
 
+// WatchSignal tells each time acerd emits interfaceName.member, until stop is
+// called; only signals from the owner of BusName count.
+func (c *Client) WatchSignal(interfaceName, member string) (received <-chan struct{}, stop func(), err error) {
+	matchOptions := []dbus.MatchOption{
+		dbus.WithMatchSender(BusName),
+		dbus.WithMatchObjectPath(ObjPath),
+		dbus.WithMatchInterface(interfaceName),
+		dbus.WithMatchMember(member),
+	}
+	var owner string
+	if err := c.conn.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, BusName).Store(&owner); err != nil {
+		return nil, nil, wrap(err)
+	}
+	if err := c.conn.AddMatchSignal(matchOptions...); err != nil {
+		return nil, nil, wrap(err)
+	}
+	signals := make(chan *dbus.Signal, 16)
+	c.conn.Signal(signals)
+	out := make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case signal, ok := <-signals:
+				if !ok {
+					return
+				}
+				if signal.Name == interfaceName+"."+member && signal.Sender == owner {
+					select {
+					case out <- struct{}{}:
+					default: // one press is already waiting to be read
+					}
+				}
+			}
+		}
+	}()
+	stop = func() {
+		_ = c.conn.RemoveMatchSignal(matchOptions...)
+		c.conn.RemoveSignal(signals)
+		close(done)
+	}
+	return out, stop, nil
+}
+
 // Subscribe starts the Monitor stream; samples arrive on the returned
 // channel until stop is called.
 func (c *Client) Subscribe(intervalMs uint32) (samples <-chan map[string]dbus.Variant, stop func(), err error) {
