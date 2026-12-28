@@ -552,6 +552,23 @@ func TestChargeLimit(t *testing.T) {
 	}
 }
 
+// TestChargeLimitLateReading: a computer that stalls past the end of the wait
+// still gets the verdict on a limit that does not hold.
+func TestChargeLimitLateReading(t *testing.T) {
+	laptop := newFakeLaptop()
+	laptop.isLimitDead = true
+	slowWaits := quickWaits
+	slowWaits.poll = 2 * (slowWaits.chargeStop + 2*slowWaits.chargeHold)
+	test, err := newTest(laptop, []string{"sensors", "battery"}, slowWaits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.Run(context.Background(), &scriptedOwner{answer: Yes})
+	if got := results(test)["charge_limit"]; got != "failed limit_not_holding" {
+		t.Errorf("got %q", got)
+	}
+}
+
 // TestPowerOff: USB charging stays on for the laptop to be shut down, and the
 // answer after that ends the result and puts it back.
 func TestPowerOff(t *testing.T) {

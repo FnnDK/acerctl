@@ -388,13 +388,15 @@ func (t *Test) watchLimit(ctx context.Context, kept outcome) outcome {
 	started := time.Now()
 	stoppedAt := started
 	isSettled := func(now power) bool {
-		if now.percent < limitReached || !t.isChargingStopped(now) {
-			stoppedAt = time.Now()
+		isStopped := now.percent >= limitReached && t.isChargingStopped(now)
+		lookedAt := time.Now()
+		if !isStopped {
+			stoppedAt = lookedAt
 		}
 		switch percent := formatPercent(now.percent); {
-		case time.Since(stoppedAt) >= t.waits.chargeHold:
+		case lookedAt.Sub(stoppedAt) >= t.waits.chargeHold:
 			result = passed("limit_holding", percent)
-		case now.percent > limitPassed && time.Since(started) >= t.waits.chargeStop+t.waits.chargeHold:
+		case now.percent > limitPassed && lookedAt.Sub(started) >= t.waits.chargeStop+t.waits.chargeHold:
 			if t.hasCurrent { // without it the status may just not tell
 				result = failed("limit_not_holding", percent)
 			}
@@ -403,9 +405,14 @@ func (t *Test) watchLimit(ctx context.Context, kept outcome) outcome {
 		}
 		return true
 	}
-	for t.readPower().percent >= chargeLimit && ctx.Err() == nil && time.Since(started) < t.waits.chargeStop+2*t.waits.chargeHold {
+	for t.readPower().percent >= chargeLimit && ctx.Err() == nil {
+		// a slow reading may skip the last seconds: there is always a look after them
+		isLastLook := time.Since(started) >= t.waits.chargeStop+2*t.waits.chargeHold
 		if isSettled(t.readPower()) {
 			return result
+		}
+		if isLastLook {
+			break
 		}
 		pause(ctx, t.waits.poll)
 	}
