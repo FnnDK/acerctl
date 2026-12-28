@@ -1,0 +1,135 @@
+{
+  "actions": [
+    "keyboard timeout 0",
+    "usb charging 20%",
+    "charge limit false",
+    "calibration on",
+    "setup acer_wmi"
+  ],
+  "capabilities": {
+    "battery": {
+      "calibration": true,
+      "charge_limit": true,
+      "sensors": true
+    },
+    "cpu_power_limit": false,
+    "gpu": {
+      "nvml": false,
+      "oc": false
+    },
+    "kbd_backlight": {
+      "rgb": true,
+      "timeouts": [
+        0,
+        30
+      ],
+      "zones": 4
+    },
+    "lighting": {
+      "keyboard": {
+        "directions": [
+          "left",
+          "right"
+        ],
+        "effects": [
+          "static",
+          "breathing",
+          "neon",
+          "wave",
+          "shifting",
+          "zoom",
+          "meteor",
+          "twinkling"
+        ],
+        "locked": false,
+        "readback": true,
+        "speed": {
+          "Min": 1,
+          "Max": 9
+        },
+        "with_color": [
+          "static",
+          "breathing",
+          "shifting",
+          "zoom",
+          "meteor",
+          "twinkling"
+        ],
+        "with_direction": [
+          "wave",
+          "shifting"
+        ],
+        "with_speed": [
+          "breathing",
+          "neon",
+          "wave",
+          "shifting",
+          "zoom",
+          "meteor",
+          "twinkling"
+        ],
+        "zones": 4
+      }
+    },
+    "numpad": true,
+    "sense_key": false,
+    "usb_charging": [
+      0,
+      10,
+      20,
+      30
+    ]
+  },
+  "model": {
+    "bios": "V1.16",
+    "kernel": "7.0.0-56-generic",
+    "modules": {
+      "acer_wmi": "loaded",
+      "acer_wmi_battery": "loaded",
+      "acer_wmi_extras": "loaded"
+    },
+    "product": "Nitro ANV16-41",
+    "vendor": "Acer"
+  },
+  "read": {
+    "battery_control": {
+      "calibrating": false,
+      "charge_limit": true
+    },
+    "health": {
+      "current_ma": 1831,
+      "cycles": 0,
+      "design_uwh": 58751000,
+      "full_uwh": 53792200,
+      "status": "Charging",
+      "temp": 30.9,
+      "voltage_mv": 16532
+    },
+    "keyboard": {
+      "on": true,
+      "timeout": 30
+    },
+    "power": {
+      "Source": "ac",
+      "Percent": 68
+    },
+    "temps": {
+      "cpu": 44.625
+    },
+    "usb_charging": 30
+  },
+  "setup": [
+    {
+      "ID": "acer_wmi",
+      "State": "needed",
+      "Detail": "predator_v4=1"
+    }
+  ],
+  "writes": {
+    "/etc/modprobe.d/acerctl.conf": "# Written by acerd (acerctl setup): thermal profiles and fans from the firmware.\noptions acer_wmi predator_v4=1\n",
+    "/sys/bus/wmi/drivers/acer-wmi-battery/calibration_mode": "1",
+    "/sys/bus/wmi/drivers/acer-wmi-battery/health_mode": "0",
+    "/sys/devices/platform/acer-wmi-extras/kbd_backlight_timeout": "0",
+    "/sys/devices/platform/acer-wmi-extras/usb_charging": "20"
+  }
+}

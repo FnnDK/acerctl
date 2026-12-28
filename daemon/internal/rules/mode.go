@@ -130,7 +130,8 @@ func FromPPD(ppd string, power hw.Power, allowed []string) string {
 	switch ppd {
 	case PPDPowerSaver:
 		if power.Source == "ac" {
-			prefs = []string{"quiet", "balanced"}
+			// low-power is only allowed on AC among the processor's modes, which have no quiet
+			prefs = []string{"quiet", "low-power", "balanced"}
 		} else {
 			prefs = []string{"low-power", "balanced"}
 		}

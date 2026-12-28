@@ -38,6 +38,8 @@ type Health struct {
 type Profiles interface {
 	Supported() []string
 	FromFirmware() bool
+	// FromProcessor: the modes are the processor driver's, not Acer's.
+	FromProcessor() bool
 	Current() (string, error)
 	Set(profile string) error
 }
@@ -148,6 +150,9 @@ func (h *Hardware) Capabilities() map[string]interface{} {
 	if h.Profiles != nil {
 		capabilities["profiles"] = h.Profiles.Supported()
 		capabilities["profiles_from_firmware"] = h.Profiles.FromFirmware()
+		if h.Profiles.FromProcessor() {
+			capabilities["processor_profiles"] = true
+		}
 	}
 	if h.Fans != nil && h.Fans.Controllable() {
 		ranges := map[string]Range{}

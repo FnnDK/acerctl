@@ -1,5 +1,5 @@
 import { main } from '../../wailsjs/go/models'
-import { App, capabilities, elementFrom, escapeHtml, fanIds, find, profileLabel, profiles, runAction, setHidden, showToast, state, type Dict, type State } from '../core'
+import { App, capabilities, elementFrom, escapeHtml, fanIds, find, hasProcessorProfiles, profileLabel, profiles, runAction, setHidden, showToast, state, type Dict, type State } from '../core'
 import { appSourceHtml, createAppsField, loadInstalledApps } from '../components/AppPicker'
 import { askConfirmation, openDialog } from '../components/Dialog'
 import { mountDropdowns } from '../components/Dropdown'
@@ -9,7 +9,7 @@ import { icon } from '../icons'
 import type { Page } from './page'
 
 // Profiles that can ever apply on each source (the daemon has the full rules).
-const acProfiles = () => profiles().filter(profile => profile !== 'low-power')
+const acProfiles = () => profiles().filter(profile => profile !== 'low-power' || hasProcessorProfiles())
 const batteryProfiles = () => profiles().filter(profile => profile !== 'quiet' && profile !== 'performance')
 
 function fanSettingText(fan: Dict): string {

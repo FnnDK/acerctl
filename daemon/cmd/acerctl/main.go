@@ -188,6 +188,9 @@ func runStatusCommand(args []string) error {
 	printRow("Power", fmt.Sprintf("%s, battery %d %%", powerSource, asNumber(mode["BatteryPercent"].Value())))
 	if _, ok := capabilities["profiles"]; ok {
 		printRow("Mode", profileLine(mode))
+		if _, ok := capabilities["processor_profiles"]; ok {
+			printRow("", processorProfilesNote)
+		}
 		if _, ok := mode["PPD"]; ok { // absent on older daemons
 			printRow("PPD sync", ppdLine(mode))
 		}
@@ -248,6 +251,9 @@ func ppdLine(mode map[string]dbus.Variant) string {
 	}
 	return "off: no tuned-ppd or power-profiles-daemon on the bus, the desktop power mode does not follow"
 }
+
+// processorProfilesNote goes with the modes of a laptop whose Acer firmware has none.
+const processorProfilesNote = "the AMD processor's modes: they change its power limits, not the fans"
 
 func profileLine(mode map[string]dbus.Variant) string {
 	current := asString(mode["Current"].Value())
@@ -609,6 +615,11 @@ func runModeCommand(args []string) error {
 			return nil
 		}
 		fmt.Println(profileLine(mode))
+		if ok, err := hasCapability("processor_profiles"); err != nil {
+			return err
+		} else if ok {
+			fmt.Println(processorProfilesNote)
+		}
 		return nil
 	}
 	if args[0] == "cycle" {
