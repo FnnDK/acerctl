@@ -259,3 +259,22 @@ So the fan follows the EC's own curve, and there is no firmware path for fan con
 - **Keys**: an AT keyboard and "Acer WMI hotkeys"; whether the laptop has a Sense key is not known, so the fixture has none.
 
 **What acerctl does** (`acerd --root` on the fixture): the same as on the AG15-71P (no modes, fans or keyboard backlight; 80 % limit, calibration, battery sensors, CPU temperature from `coretemp`), plus the USB charging row.
+
+## 16. Nitro ANV16-41 (hardware report, issue #59): two platform profiles
+
+Source: a user's survey v3 report with probes ([issue #59](https://github.com/FnnDK/acerctl/issues/59): BIOS V1.16 04/29/2026, EC 1.9, board `RZ_HKH`, Ryzen 7 8845HS with a Radeon 780M and an RTX 4060, Linux Mint 27, kernel 7.0.0-56, acerctl 0.3.1, `acer_wmi` with its defaults; 100 calls, 100 `AE_OK`). The first AMD laptop reported. Fans, modes, the Nitro key and the mode key did not work. Fixture: `daemon/internal/hw/testdata/models/ANV16-41`. The changes below have not been run on the machine.
+
+**The firmware has it all.** Profile mask 0x73 (all five modes; the current one was index 1, Balanced), sensor mask 0x0227 as on the AN515-58, CPU fan at 1886 RPM and GPU fan stopped, both on automatic at 50 %, 4-zone keyboard colours, keyboard timeout 30 s, USB charging 30 %, 80 % limit on. No light bar, lid logo, LCD overdrive or boot sound.
+
+**The only platform profile was AMD's.** `amd-pmf` (the SoC's power limits) registers one on its own. `acer_wmi` does not know the model and `predator_v4` was off, so it had none, nor its hwmon fans. `acerd` 0.3.1 took the first entry of the class: it listed the firmware's five modes and wrote them to `amd-pmf` (its profile read `quiet`) while the Acer mode stayed on Balanced, and the setup item that turns `predator_v4` on was held back because "a" profile existed. Now only the entry named `acer-wmi` counts for both.
+
+**Laptops without Acer modes.** Where the firmware is known to have none (`acer-wmi-extras` loaded, no profile mask), `acerd` offers `amd-pmf`'s modes as what they are: `amd_pmf_profile_set` sends the processor one of three sets of limits (sustained and boost power, skin temperature) and tells the EC about the slider where the BIOS asks for it; fans and the NVIDIA GPU are not touched by the driver. `quiet` gets the limits of `low-power`, and `balanced-performance` those of `performance`. No such laptop has been reported yet. On this ANV16-41 they are not offered: its own modes are one setup item away.
+
+**With both registered** (after `predator_v4=1`), from the 7.0 sources of `platform_profile.c` and `amd/pmf/sps.c`:
+
+- `/sys/firmware/acpi/platform_profile` sets every driver to the same profile, among those all of them take. `amd-pmf` lists `low-power balanced performance` and takes `quiet` and `balanced-performance` as hidden choices, so all five Acer modes pass. Reading it gives `custom` when the drivers differ.
+- The mode key ends in `platform_profile_cycle()` (§14), which fails with `-EINVAL` when the drivers differ. Writing only Acer's entry would therefore break the key, so with more than one entry `acerd` writes the ACPI file, and only Acer's entry when the file refuses the mode.
+
+**Fan control** (`pwm`) also needs a `force_caps` value or a quirk entry; none has been checked on this model, so the setup writes `predator_v4=1` alone: modes and fan speeds, no fan control.
+
+**Nitro key.** systemd's `60-keyboard.hwdb` (262) does not list the model, so scancode 0xF5 gets the generic Acer mapping, `KEY_PRESENTATION`, which `acerd` does not watch. That the key sends 0xF5 here is still to be confirmed by the owner before an entry goes into `packaging/61-acerctl-keyboard.hwdb`.

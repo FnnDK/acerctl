@@ -1,4 +1,4 @@
-import { App, capabilities, elementFrom, escapeHtml, fanIds, find, formatGiB, formatNumber, formatRate, formatTemperatureValue, profileBlockedReason, profileLabel, profiles, runAction, setHidden, setHtml, setText, state, temperatureUnit, type Dict } from '../core'
+import { App, capabilities, elementFrom, escapeHtml, fanIds, find, formatGiB, formatNumber, formatRate, formatTemperatureValue, hasProcessorProfiles, profileBlockedReason, profileLabel, profiles, runAction, setHidden, setHtml, setText, state, temperatureUnit, type Dict } from '../core'
 import { appSourceHtml, loadInstalledApps } from '../components/AppPicker'
 import { ChartGauge, setChartGauge } from '../components/ChartGauge'
 import { ProgressBar, setProgress } from '../components/ProgressBar'
@@ -35,7 +35,8 @@ export function home(): Page {
       <div class="scn-now hidden" data-scn>${icon('scenarios')}<b data-scn-name></b><span class="sep">·</span><span class="src" data-scn-src></span>
         <button class="btn sm" data-scn-off title="${t('scn.deactivate_hint')}">${icon('undo')}${t('scn.deactivate')}</button></div>
     </div>
-    <div class="card" data-mode-card><h2>${t('home.mode')}</h2><div class="modes" data-modes></div></div>
+    <div class="card" data-mode-card><h2>${t('home.mode')}</h2><div class="modes" data-modes></div>
+      <div class="note mt hidden" data-processor-note>${icon('info')}<span>${t('home.mode_processor')}</span></div></div>
     <div class="card mt" data-gauge-card><div class="grid g4" data-gauge-grid>
       ${ChartGauge('cpuT', t('home.cpu_temp'))}${ChartGauge('gpuT', t('home.gpu_temp'))}
       ${ChartGauge('cpuF', t('home.cpu_fan'))}${ChartGauge('gpuF', t('home.gpu_fan'))}
@@ -97,6 +98,7 @@ export function home(): Page {
   const arrangeLayout = () => {
     const hasModes = profiles().length > 0, hasGpu = !!capabilities().gpu?.nvml
     setHidden(root, '[data-mode-card]', !hasModes)
+    setHidden(root, '[data-processor-note]', !hasProcessorProfiles())
     find(root, '[data-gauge-card]').classList.toggle('mt', hasModes)
     setHidden(root, '[data-gpu-tile]', !hasGpu)
     find(root, '[data-tiles]').classList.toggle('three', !hasGpu)

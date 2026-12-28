@@ -78,6 +78,8 @@ export function startStateSync() {
 // ---- capabilities ----
 export const capabilities = (): Dict => state.system?.Capabilities ?? {}
 export const profiles = (): string[] => capabilities().profiles ?? []
+/** The modes are the AMD processor's: no fans behind them, none of Acer's rules by power source. */
+export const hasProcessorProfiles = (): boolean => !!capabilities().processor_profiles
 export const fanIds = (): string[] => capabilities().fans?.ids ?? []
 
 // ---- calls ----

@@ -15,6 +15,7 @@ const pt = {
 
   'power.ac': 'Na tomada', 'power.battery': 'Na bateria',
   'home.title': 'Painel', 'home.mode': 'Modo de operação',
+  'home.mode_processor': 'Estes são os modos do processador AMD: mudam os limites de potência dele, não as ventoinhas.',
   'home.cpu_temp': 'CPU', 'home.gpu_temp': 'GPU', 'home.cpu_fan': 'Ventoinha CPU', 'home.gpu_fan': 'Ventoinha GPU',
   'home.usage': 'Uso', 'home.freq': 'Frequência', 'home.power': 'Potência', 'home.clock': 'Clock', 'home.memclock': 'Memória',
   'home.gpu_sleep': 'Em repouso', 'home.gpu_sleep_hint': 'A dGPU está desligada para economizar energia; nada a medir.',
@@ -191,6 +192,7 @@ const en: Record<Key, string> = {
 
   'power.ac': 'On AC', 'power.battery': 'On battery',
   'home.title': 'Dashboard', 'home.mode': 'Operating mode',
+  'home.mode_processor': 'These are the AMD processor\'s modes: they change its power limits, not the fans.',
   'home.cpu_temp': 'CPU', 'home.gpu_temp': 'GPU', 'home.cpu_fan': 'CPU fan', 'home.gpu_fan': 'GPU fan',
   'home.usage': 'Usage', 'home.freq': 'Frequency', 'home.power': 'Power', 'home.clock': 'Clock', 'home.memclock': 'Memory',
   'home.gpu_sleep': 'Sleeping', 'home.gpu_sleep_hint': 'The dGPU is powered off to save energy; nothing to measure.',

@@ -222,6 +222,7 @@ func (e simWMIEvents) Watch(context.Context) <-chan struct{} { return e.events }
 
 func (s *sim) Supported() []string { return s.profiles }
 func (s *sim) FromFirmware() bool  { return true }
+func (s *sim) FromProcessor() bool { return false }
 func (s *sim) Current() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

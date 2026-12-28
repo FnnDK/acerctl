@@ -21,12 +21,19 @@ const (
 	batteryDriverDir          = "/sys/bus/wmi/drivers/acer-wmi-battery"
 	platformProfileClassGlob  = "/sys/class/platform-profile/*/profile"
 	platformProfileLegacyPath = "/sys/firmware/acpi/platform_profile"
+
+	// The names drivers register their platform profile under.
+	acerWMIProfileName = "acer-wmi"
+	amdPMFProfileName  = "amd-pmf"
 )
 
 // Probe detects every backend on the running machine.
 func Probe() *Hardware {
 	hardware := &Hardware{Model: probeModel()}
 	if profiles := probeProfiles(); profiles != nil {
+		hardware.Profiles = profiles
+		hardware.WMIEvents = probeWMIEvents() // acer_wmi acts on the Turbo key only with its platform profile
+	} else if profiles := probeProcessorProfiles(); profiles != nil {
 		hardware.Profiles = profiles
 	}
 	if fans := probeFans(); fans != nil {
@@ -62,9 +69,6 @@ func Probe() *Hardware {
 		}
 	}
 	hardware.SenseKey = probeSenseKey()
-	if hardware.Profiles != nil { // acer_wmi acts on the Turbo key only with its platform profile
-		hardware.WMIEvents = probeWMIEvents()
-	}
 	hardware.Setup = realSetup{}
 	slog.Info("probe done", "caps", hardware.Capabilities())
 	return hardware
@@ -141,13 +145,30 @@ func readSupported(path string) (string, error) {
 	return supported, err
 }
 
+// profilePathOf returns the platform profile a driver registered, "" without one.
+func profilePathOf(driver string) string {
+	for _, path := range glob(platformProfileClassGlob) {
+		if name, err := readStr(filepath.Join(filepath.Dir(path), "name")); err == nil && name == driver {
+			return path
+		}
+	}
+	return ""
+}
+
+// acerProfilePath returns acer_wmi's platform profile, "" without one. Other
+// drivers have theirs next to it: amd-pmf on AMD laptops, which accepts the
+// same mode names but does not change the Acer mode. Kernels before 6.14 have
+// a single profile and no class to tell whose it is.
+func acerProfilePath() string {
+	if len(glob(platformProfileClassGlob)) == 0 && exists(platformProfileLegacyPath) {
+		return platformProfileLegacyPath
+	}
+	return profilePathOf(acerWMIProfileName)
+}
+
 func probeProfiles() *sysfsProfiles {
-	var path string
-	if matches := glob(platformProfileClassGlob); len(matches) > 0 {
-		path = matches[0]
-	} else if exists(platformProfileLegacyPath) {
-		path = platformProfileLegacyPath
-	} else {
+	path := acerProfilePath()
+	if path == "" {
 		return nil
 	}
 	profiles := &sysfsProfiles{path: path}
@@ -172,6 +193,56 @@ func probeProfiles() *sysfsProfiles {
 		return profiles
 	}
 	return nil
+}
+
+// processorProfiles are amd-pmf's: three sets of power and temperature limits
+// of the AMD processor, which leave the fans alone. acerd offers them where the
+// Acer firmware has no modes. The driver's performance goes by the name
+// balanced-performance, since performance is Acer's Turbo in the API.
+type processorProfiles struct{ *sysfsProfiles }
+
+func probeProcessorProfiles() *processorProfiles {
+	path := profilePathOf(amdPMFProfileName)
+	if path == "" || !lacksAcerModes() {
+		return nil
+	}
+	return &processorProfiles{&sysfsProfiles{path: path, supported: []string{"low-power", "balanced", "balanced-performance"}}}
+}
+
+// lacksAcerModes reports that the Acer firmware has no modes. Not knowing (no
+// acer-wmi-extras to ask, a failing read) is false: the setup items then lead
+// to the Acer modes, and the processor's would pass for them.
+func lacksAcerModes() bool {
+	if !exists("/sys/module/acer_wmi_extras") {
+		return false
+	}
+	supported, err := readSupported(filepath.Join(extrasDir, "supported_profiles"))
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.EOPNOTSUPP)
+	}
+	return supported == ""
+}
+
+func (pp *processorProfiles) FromProcessor() bool { return true }
+
+// Current also translates quiet, which the driver takes from others and gives
+// the limits of low-power.
+func (pp *processorProfiles) Current() (string, error) {
+	profile, err := pp.sysfsProfiles.Current()
+	switch profile {
+	case "performance":
+		profile = "balanced-performance"
+	case "quiet":
+		profile = "low-power"
+	}
+	return profile, err
+}
+
+func (pp *processorProfiles) Set(profile string) error {
+	if profile == "balanced-performance" {
+		profile = "performance"
+	}
+	return pp.sysfsProfiles.Set(profile)
 }
 
 // Watch polls the class attribute and the legacy /sys/firmware/acpi file:
@@ -234,8 +305,23 @@ func (sp *sysfsProfiles) Watch(ctx context.Context) <-chan struct{} {
 
 func (sp *sysfsProfiles) Supported() []string      { return sp.supported }
 func (sp *sysfsProfiles) FromFirmware() bool       { return sp.isFromFirmware }
+func (sp *sysfsProfiles) FromProcessor() bool      { return false }
 func (sp *sysfsProfiles) Current() (string, error) { return readStr(sp.path) }
-func (sp *sysfsProfiles) Set(profile string) error { return writeStr(sp.path, profile) }
+
+// Set writes the mode. With another driver's profile next to Acer's it goes
+// through the ACPI file, which moves them all together: left on different
+// ones, the kernel's cycle behind the mode key fails (docs/firmware-wmi.md
+// §16). The file refuses a mode some driver lacks; then only Acer's changes.
+func (sp *sysfsProfiles) Set(profile string) error {
+	if len(glob(platformProfileClassGlob)) > 1 {
+		err := writeStr(platformProfileLegacyPath, profile)
+		if err == nil {
+			return nil
+		}
+		slog.Warn("could not set every driver's platform profile, setting Acer's", "profile", profile, "err", err)
+	}
+	return writeStr(sp.path, profile)
+}
 
 // ---- fans and temperatures (hwmon "acer") ----------------------------------
 

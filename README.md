@@ -338,6 +338,8 @@ GNOME's power mode menu (quick settings and Settings → Power) talks to `power-
 | Balanced | Balanced | Balanced |
 | Performance | Turbo when allowed (supported, battery ≥ 40 %), otherwise Performance | Performance (flagged as extra) when battery ≥ 40 %, otherwise Balanced |
 
+On an AMD laptop whose Acer firmware has no modes, the app offers the processor's own three (Eco, Balanced and Performance) on AC and on battery. They change the processor's power limits, not the fans.
+
 When the app changes the mode, it sets the GNOME profile first, waits for `tuned` to apply it, and then writes the real Acer mode. This avoids loops. Details are in [`docs/api-dbus.md`](docs/api-dbus.md) §11.
 
 ### 🔋 Battery health
