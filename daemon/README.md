@@ -7,9 +7,14 @@ Go daemon that exposes `io.github.fnndk.Acerd1` on the system bus and applies th
 ```
 cmd/acerd/      main: flags, probe or simulation, stop signal
 cmd/acerctl/   CLI: status, caps, monitor, mode, fan, kbd, battery, usb-charging,
-                      lcd-overdrive, scenario, appsync, setup, reload (--json on every read)
+                      lcd-overdrive, scenario, appsync, setup, reload (--json on every read);
+                      test.go: the test's live list
 client/               public D-Bus client (CLI now, GUI/tray later): constants,
                       typed errors (NotAllowed etc.), Monitor Subscribe
+client/devicetest/    the laptop test (acerctl test, the app's Settings): checks, questions, steps
+                      for the owner (charger, charge, power-off),
+                      putting the settings back, report, the last result (~/.config/acerctl/device-test.json);
+                      go test with a fake acerd
 internal/hw/          sysfs read/write backends (real.go; lighting in light_*.go,
                       also hidraw) and simulated (sim.go);
                       Capabilities() is built only from what was detected
@@ -56,6 +61,7 @@ acerctl appsync on
 acerctl setup                 # what is left: acer_wmi blocked, acer_wmi option, Secure Boot key, modules
 acerctl setup apply           # make it (one password), then restart
 acerctl setup apply blacklist # remove another tool's acer_wmi blacklist (only when named)
+acerctl test                  # try everything this laptop offers and write a report (docs/hardware-reports.md)
 acerctl --json status         # for scripts
 ```
 
