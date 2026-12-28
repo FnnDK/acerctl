@@ -137,7 +137,7 @@ func TestECKeyboard(t *testing.T) {
 		{LightState{Effect: "wave", Speed: 5, Brightness: 100, Direction: "right"}, []string{"kbd_rgb=3 5 100 2 000000"}},
 		{LightState{Effect: "breathing", Brightness: 40, Colors: []string{"#FF8000"}}, []string{"kbd_rgb=1 5 40 0 ff8000"}},
 		{LightState{Effect: "static", Brightness: 60, Colors: []string{"#ff0000", "#00ff00", "#0000ff", "#ffffff"}},
-			[]string{"kbd_rgb=0 0 60 0 000000", "kbd_rgb_zones=ff0000 00ff00 0000ff ffffff"}},
+			[]string{"kbd_rgb_zones=ff0000 00ff00 0000ff ffffff", "kbd_rgb=0 0 60 0 000000"}},
 	}
 	for _, step := range steps {
 		*writes = nil

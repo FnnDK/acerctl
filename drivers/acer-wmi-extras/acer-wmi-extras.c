@@ -55,6 +55,8 @@
 /* AcerGamingFunction */
 #define GAMING_SET_PROFILE		1
 #define GAMING_GET_PROFILE		3
+#define GAMING_SET_LED			2
+#define GAMING_GET_SYS_INFO		5
 #define GAMING_SET_RGB_ZONE		6
 #define GAMING_GET_RGB_ZONE		7
 #define GAMING_SET_LED_COLOR		12
@@ -82,22 +84,37 @@
 #define LCD_OD_PROBE_TRIES		3
 
 /*
- * Lighting (docs/firmware-wmi.md section 11, after Linuwu-Sense, predator-sense
- * and nekro-sense). Method 20 takes { effect, speed, brightness, 0, direction,
- * R, G, B, 3, target }; method 21 takes the target and answers { status,
- * effect, speed, brightness, -, direction, R, G, B }. Methods 6/7 carry one
- * keyboard zone { zone, R, G, B }; methods 12/13 the lid logo of the PHN16-72
+ * Lighting (docs/firmware-wmi.md section 11, after Linuwu-Sense, predator-sense,
+ * nekro-sense and RaptorSense). Method 20 takes { effect, speed, brightness,
+ * wave, direction, R, G, B, device, target }: the keyboard sends device 0 and
+ * 8 in the wave byte of its wave effect, the light bar device 3; method 21
+ * takes the target and answers { status, effect, speed, brightness, -,
+ * direction, R, G, B }. Methods 6/7 carry one keyboard zone { zone, R, G, B },
+ * shown once method 2 has switched the zones on; the light bar takes method
+ * 6 as { 0, R, G, B, 8, zone }, and each of its changes starts with a method
+ * 2 trigger. Methods 12/13 drive the lid logo of the PHN16-72
  * { 1, R, G, B, brightness, on }.
  */
 #define KBBL_LEN			16
 #define KBBL_TARGET_KBD			1
 #define KBBL_TARGET_LIGHTBAR		2
-#define KBBL_TAIL			3	/* byte 8, as Linuwu-Sense sends it */
+#define KBBL_DEVICE_KBD			0	/* byte 8 */
+#define KBBL_DEVICE_LIGHTBAR		3
+#define KBBL_EFFECT_WAVE		3	/* keyboard */
+#define KBBL_WAVE_FLAG			8	/* byte 3 of a keyboard wave */
 #define KBBL_EFFECT_MAX			7
 #define KBBL_EFFECT_SOLID		0xff	/* light bar: solid colour */
 #define KBBL_SPEED_MAX			9
 #define KBBL_DIRECTION_MAX		2
 #define LED_COLOR_LOGO			1
+/* method 2: bit 3 lets the keyboard take updates, bits 40-43 pick its zones */
+#define LED_KBD_ZONES_ON		(0x08ULL | 0x0fULL << 40)
+/* method 6 on the light bar: byte 4 selects it, byte 5 is the zone mask */
+#define LIGHTBAR_ZONE_SELECT		(0x08ULL << 32)
+#define LIGHTBAR_ZONE_SHIFT		40
+#define LIGHTBAR_ZONES			3	/* left, centre, right */
+#define LIGHTBAR_ROUNDS			3	/* jma-studio's count for a sure change */
+#define LIGHTBAR_ROUND_GAP_MS		65
 
 /* APGeAction */
 #define APGE_SET_FUNCTION		1
@@ -155,9 +172,11 @@ struct extras_data {
 static bool lighting_set;
 module_param(lighting_set, bool, 0444);
 MODULE_PARM_DESC(lighting_set,
-		 "Allow the lighting Set calls (gaming WMI methods 6, 12, 20); only after a reversible test on this machine");
+		 "Allow the lighting Set calls (gaming WMI methods 2, 6, 12, 20); only after a reversible test on this machine");
 
 static DEFINE_MUTEX(extras_lock);
+/* one lighting change at a time: some take several calls */
+static DEFINE_MUTEX(lighting_lock);
 
 /* --- generic WMI call: the answer object, which the caller frees --- */
 static union acpi_object *extras_wmi_eval(const char *guid, u32 method,
@@ -706,14 +725,97 @@ static int kbbl_get(u8 target, struct kbbl_state *s)
 
 static int kbbl_set(u8 target, const struct kbbl_state *s)
 {
-	u8 in[KBBL_LEN] = { s->effect, s->speed, s->brightness, 0, s->direction,
-			    s->rgb[0], s->rgb[1], s->rgb[2], KBBL_TAIL, target };
+	bool is_kbd = target == KBBL_TARGET_KBD;
+	u8 wave = is_kbd && s->effect == KBBL_EFFECT_WAVE ? KBBL_WAVE_FLAG : 0;
+	u8 in[KBBL_LEN] = { s->effect, s->speed, s->brightness, wave,
+			    s->direction, s->rgb[0], s->rgb[1], s->rgb[2],
+			    is_kbd ? KBBL_DEVICE_KBD : KBBL_DEVICE_LIGHTBAR,
+			    target };
 	u64 out;
 	int ret;
 
 	ret = extras_wmi_call(GAMING_GUID, GAMING_SET_KB_BACKLIGHT, in,
 			      sizeof(in), &out);
 	return ret ? ret : extras_status(out);
+}
+
+/*
+ * Method 2 switches lighting updates on. Some firmware answers it with an
+ * error and lights anyway (RaptorSense, PHN16-71), so its answer only goes
+ * to the log.
+ */
+static void gaming_led_set(const void *in, size_t len)
+{
+	u64 out;
+	int ret;
+
+	ret = extras_wmi_call(GAMING_GUID, GAMING_SET_LED, in, len, &out);
+	if (!ret)
+		ret = extras_status(out);
+	if (ret)
+		pr_notice_once(DRV_NAME ": SetGamingLED answered %d\n", ret);
+}
+
+/* Before the keyboard zones: the AN515-57 shows them only after this */
+static void kbd_zones_on(void)
+{
+	u8 in[8];
+	u64 out;
+
+	extras_call_u32(GAMING_GUID, GAMING_GET_SYS_INFO, 0, &out);
+	put_unaligned_le64(LED_KBD_ZONES_ON, in);
+	gaming_led_set(in, sizeof(in));
+}
+
+/* The trigger each light bar change starts with, as jma-studio sends it */
+static const u8 lightbar_trigger[12] = {
+	0x10, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0x15, 0, 0
+};
+
+static int lightbar_zone_set(unsigned int zone, const u8 *rgb)
+{
+	u64 in = rgb[0] << 8 | rgb[1] << 16 | (u64)rgb[2] << 24 |
+		 LIGHTBAR_ZONE_SELECT | (u64)BIT(zone) << LIGHTBAR_ZONE_SHIFT;
+	u64 out;
+	int ret;
+
+	ret = extras_call_u64(GAMING_GUID, GAMING_SET_RGB_ZONE, in, &out);
+	return ret ? ret : extras_status(out);
+}
+
+/*
+ * One round: the trigger, then the effect, or for a solid colour a solid
+ * frame at the brightness and the colour in each zone (RaptorSense, checked
+ * on a PH16-71). The bar reads a solid colour back as effect 0, so 0 is
+ * solid here too, and a saved state writes back the way it was set.
+ */
+static int lightbar_round(const struct kbbl_state *s)
+{
+	struct kbbl_state solid = { .brightness = s->brightness };
+	unsigned int zone;
+	int ret;
+
+	gaming_led_set(lightbar_trigger, sizeof(lightbar_trigger));
+	if (s->effect && s->effect != KBBL_EFFECT_SOLID)
+		return kbbl_set(KBBL_TARGET_LIGHTBAR, s);
+	ret = kbbl_set(KBBL_TARGET_LIGHTBAR, &solid);
+	for (zone = 0; !ret && zone < LIGHTBAR_ZONES; zone++)
+		ret = lightbar_zone_set(zone, s->rgb);
+	return ret;
+}
+
+static int lightbar_set(const struct kbbl_state *s)
+{
+	int round, ret = 0;
+
+	mutex_lock(&lighting_lock);
+	for (round = 0; !ret && round < LIGHTBAR_ROUNDS; round++) {
+		if (round)
+			msleep(LIGHTBAR_ROUND_GAP_MS);
+		ret = lightbar_round(s);
+	}
+	mutex_unlock(&lighting_lock);
+	return ret;
 }
 
 static void rgb_unpack(u32 rgb, u8 *out)
@@ -753,7 +855,10 @@ static ssize_t kbbl_store(u8 target, const char *buf, size_t count)
 	s.brightness = brightness;
 	s.direction = direction;
 	rgb_unpack(rgb, s.rgb);
-	ret = kbbl_set(target, &s);
+	if (target == KBBL_TARGET_LIGHTBAR)
+		ret = lightbar_set(&s);
+	else
+		ret = kbbl_set(target, &s);
 	return ret ? ret : count;
 }
 
@@ -842,13 +947,14 @@ static ssize_t kbd_rgb_zones_store(struct device *dev,
 	if (sscanf(buf, "%6x %6x %6x %6x", &colors[0], &colors[1], &colors[2],
 		   &colors[3]) != ARRAY_SIZE(rgb_zones))
 		return -EINVAL;
-	for (i = 0; i < ARRAY_SIZE(rgb_zones); i++) {
+	mutex_lock(&lighting_lock);
+	kbd_zones_on();
+	for (i = 0, ret = 0; !ret && i < ARRAY_SIZE(rgb_zones); i++) {
 		rgb_unpack(colors[i], rgb);
 		ret = rgb_zone_set(rgb_zones[i], rgb);
-		if (ret)
-			return ret;
 	}
-	return count;
+	mutex_unlock(&lighting_lock);
+	return ret ? ret : count;
 }
 static DEVICE_ATTR_RW(kbd_rgb_zones);
 
