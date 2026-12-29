@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           acerctl
-Version:        0.4.0
+Version:        0.4.1
 Release:        1%{?dist}
 Summary:        Daemon and CLI for the firmware features of Acer laptops
 
@@ -188,6 +188,12 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop
 %config(noreplace) %{_sysconfdir}/xdg/autostart/io.github.fnndk.AcerControlCenter.Tray.desktop
 
 %changelog
+* Tue Dec 29 2026 FnnDK <fernando.resende.k@gmail.com> - 0.4.1-1
+- Laptop test: a sleeping NVIDIA GPU is woken to read its temperature,
+  instead of being skipped
+- App: the laptop test's shut-down step for USB charging is a yellow
+  notice, in the dialog and in Settings, until the laptop was restarted
+
 * Mon Dec 28 2026 FnnDK <fernando.resende.k@gmail.com> - 0.4.0-1
 - acerctl test, and "Test this laptop" in the app's Settings: tries every
   feature the laptop offers, puts the settings back and writes a report
