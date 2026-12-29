@@ -22,4 +22,5 @@
 .count svg { width: 16px; height: 16px; stroke-width: 2.4; }
 .device-test-card h2 { display: flex; align-items: center; gap: 10px; }
 .device-test-card .counts { margin: 6px 0 2px; }
+.device-test-card .note { margin-bottom: 14px; }
 }
