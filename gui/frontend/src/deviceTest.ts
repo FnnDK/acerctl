@@ -59,6 +59,9 @@ function countsHtml(checks: Check[]): string {
   }).join('')
 }
 
+/** What the yellow note says while the last check waits for the owner to shut the laptop down. */
+const powerOffNote = () => `${icon('info')}<span><b>${t('test.power_off_left')}.</b> ${t('test.power_off_steps')}</span>`
+
 // ---- the card ----
 
 /** The markup of the Settings card; bindDeviceTestCard fills it. */
@@ -68,7 +71,8 @@ export function DeviceTestCard(attr: string): string {
     <div class="setting"><div class="label"><b data-test-title></b><div class="counts hidden" data-test-counts></div><span data-test-hint></span>
         <button class="link-button hidden" type="button" data-test-list>${t('test.show_list')}</button></div>
       <button class="btn" data-test-open></button></div>
-    <div class="setting hidden" data-test-off-row><div class="label"><b data-test-off-title></b><span data-test-off-hint></span></div>
+    <div class="note warn hidden" data-test-off-note>${powerOffNote()}<button class="btn sm" data-test-off="skip">${t('test.skip')}</button></div>
+    <div class="setting hidden" data-test-off-row><div class="label"><b>${t('test.ask.powered_off')}</b></div>
       <div class="answers"><button class="btn ghost" data-test-off="skip">${t('test.skip')}</button><button class="btn" data-test-off="no">${t('test.no')}</button><button class="btn primary" data-test-off="yes">${t('test.yes')}</button></div></div>
     <div class="setting hidden" data-test-send-row><div class="label"><b>${t('test.send_title')}</b><span data-test-send-hint></span></div>
       <button class="btn" data-test-send></button></div>
@@ -100,10 +104,8 @@ export function bindDeviceTestCard(card: HTMLElement): DeviceTestCardHandle {
     testButton.textContent = t(result ? 'test.again' : 'test.open')
     testButton.classList.toggle('primary', !result)
     const powerOff = result?.powerOff
-    setHidden(card, '[data-test-off-row]', !powerOff)
-    setText(card, '[data-test-off-title]', t(powerOff?.isDone ? 'test.ask.powered_off' : 'test.power_off_left'))
-    setText(card, '[data-test-off-hint]', powerOff?.isDone ? '' : t('test.power_off_steps'))
-    for (const answer of ['yes', 'no']) setHidden(card, `[data-test-off="${answer}"]`, !powerOff?.isDone)
+    setHidden(card, '[data-test-off-note]', !powerOff || powerOff.isDone)
+    setHidden(card, '[data-test-off-row]', !powerOff?.isDone)
     setHidden(card, '[data-test-send-row]', !result)
     setText(card, '[data-test-send-hint]', t(result?.isReported ? 'test.sent_hint' : 'test.send_hint'))
     sendButton.textContent = t(result?.isReported ? 'test.send_again' : 'test.send')
@@ -131,6 +133,7 @@ function openDeviceTest(finished: devicetest.Result | null, onClose: () => void)
     html: `<h2>${t('test.title')}</h2>
       <p class="muted" data-intro style="margin:0">${t('test.intro')}</p>
       <div class="note warn mt hidden" data-blocked>${icon('info')}<span data-blocked-text></span><button class="btn sm" data-leave>${t('test.leave_scenario')}</button></div>
+      <div class="note warn mt hidden" data-off-note>${powerOffNote()}</div>
       <div class="checks hidden" data-checks></div>
       <div class="question hidden" data-question><p data-question-text></p><div class="answers">
         <button class="btn ghost" data-answer="skip">${t('test.skip')}</button><button class="btn" data-answer="no">${t('test.no')}</button><button class="btn primary" data-answer="yes">${t('test.yes')}</button></div></div>
@@ -167,8 +170,9 @@ function openDeviceTest(finished: devicetest.Result | null, onClose: () => void)
     setHidden(panel, '[data-stop]', !isRunning)
     setHidden(panel, '[data-intro]', true)
     setHidden(panel, '[data-result]', isRunning)
-    for (const part of ['copy', 'send', 'send-hint']) setHidden(panel, `[data-${part}]`, !test.result)
-    setText(panel, '[data-send-hint]', test.result?.powerOff ? `${t('test.power_off_left')}: ${t('test.power_off_steps')}` : t('test.send_hint'))
+    for (const part of ['copy', 'send']) setHidden(panel, `[data-${part}]`, !test.result)
+    setHidden(panel, '[data-send-hint]', !test.result || !!test.result.powerOff)
+    setHidden(panel, '[data-off-note]', !test.result?.powerOff || test.result.powerOff.isDone)
     dialog.find('[data-send]').classList.toggle('primary', !test.result?.powerOff)
     // stopped before the end: there is nothing to send, only to start again
     const canStart = !isRunning && !test.result

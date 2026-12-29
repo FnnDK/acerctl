@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"acerctl/daemon/client"
+	"acerctl/daemon/internal/pci"
 )
 
 const (
@@ -180,20 +183,39 @@ func (t *Test) checkCPUSensor(context.Context) outcome {
 	return passed("temperature", formatCelsius(celsius))
 }
 
-func (t *Test) checkGPUSensor(context.Context) outcome {
-	sample, err := t.sample()
-	if err != nil {
-		return refused(err)
-	}
-	gpu := client.PlainMap(sample["gpu"])
-	if gpu["active"] == false {
-		return skipped("gpu_asleep")
+// checkGPUSensor wakes the GPU when it sleeps: acerd, which never does, only
+// says so then.
+func (t *Test) checkGPUSensor(ctx context.Context) outcome {
+	var gpu map[string]interface{}
+	for deadline := time.Now().Add(t.waits.gpuWake); ; {
+		sample, err := t.sample()
+		if err != nil {
+			return refused(err)
+		}
+		gpu = client.PlainMap(sample["gpu"])
+		if gpu["active"] != false {
+			break
+		}
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			return unconfirmed("gpu_asleep")
+		}
+		t.wakeGPU()
+		pause(ctx, t.waits.poll)
 	}
 	celsius, _ := gpu["temp"].(float64)
 	if !isPlausible(celsius) {
 		return failed("no_reading")
 	}
 	return passed("temperature", formatCelsius(celsius))
+}
+
+// wakeNVIDIAGPU reads the GPU's PCI configuration, for which the kernel first
+// takes it out of D3cold. It needs no privileges and changes nothing: on the
+// ANV15-52 it takes 2 s, and the GPU stays up for at least 15 s.
+func wakeNVIDIAGPU() {
+	if dir := pci.NVIDIAGPU(); dir != "" {
+		_, _ = os.ReadFile(filepath.Join(dir, "config")) // still asleep: the next sample says so
+	}
 }
 
 func (t *Test) checkBatterySensor(context.Context) outcome {

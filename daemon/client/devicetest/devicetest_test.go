@@ -34,6 +34,8 @@ type fakeLaptop struct {
 	chargingCurrent int32 // while it charges; the one at the limit is 0
 	isLimitDead     bool  // it charges past the limit
 	saysCharging    bool  // the status does not change at the limit, only the current
+	isGPUAwake      bool
+	isGPUStuck      bool // it sleeps through every attempt to wake it
 }
 
 func newFakeLaptop() *fakeLaptop {
@@ -137,12 +139,22 @@ func (f *fakeLaptop) sample() map[string]dbus.Variant {
 			status = "Not charging"
 		}
 	}
+	gpu := map[string]dbus.Variant{"active": dbus.MakeVariant(f.isGPUAwake)}
+	if f.isGPUAwake {
+		gpu["temp"] = dbus.MakeVariant(44.0)
+	}
 	return map[string]dbus.Variant{
 		"cpu":     dbus.MakeVariant(map[string]dbus.Variant{"temp": dbus.MakeVariant(52.4)}),
-		"gpu":     dbus.MakeVariant(map[string]dbus.Variant{"active": dbus.MakeVariant(false)}),
+		"gpu":     dbus.MakeVariant(gpu),
 		"fans":    dbus.MakeVariant(map[string]dbus.Variant{"cpu": dbus.MakeVariant(fan["rpm"])}),
 		"battery": dbus.MakeVariant(map[string]dbus.Variant{"temp": dbus.MakeVariant(31.0), "voltage": dbus.MakeVariant(uint32(16440)), "status": dbus.MakeVariant(status), "current": dbus.MakeVariant(current)}),
 	}
+}
+
+func (f *fakeLaptop) wakeGPU() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.isGPUAwake = !f.isGPUStuck
 }
 
 func (f *fakeLaptop) WatchSignal(interfaceName, member string) (<-chan struct{}, func(), error) {
@@ -214,15 +226,23 @@ func (o *scriptedOwner) Ask(ctx context.Context, question Question) Answer {
 	return o.answer
 }
 
-var quickWaits = waits{poll: time.Millisecond, modeHold: time.Millisecond, keep: 20 * time.Millisecond, fanSpinUp: 2 * time.Millisecond,
+var quickWaits = waits{poll: time.Millisecond, gpuWake: 20 * time.Millisecond, modeHold: time.Millisecond, keep: 20 * time.Millisecond, fanSpinUp: 2 * time.Millisecond,
 	fanReact: 20 * time.Millisecond, chargeStop: 20 * time.Millisecond, chargeHold: 3 * time.Millisecond, keyPress: 20 * time.Millisecond, lightOff: time.Millisecond, sourceChange: time.Millisecond}
 
-func runTest(t *testing.T, laptop *fakeLaptop, owner *scriptedOwner, areas ...string) *Test {
+// newFakeTest is newTest for the fake laptop, whose GPU wakes instead of this computer's.
+func newFakeTest(t *testing.T, laptop *fakeLaptop, areas []string, waits waits) *Test {
 	t.Helper()
-	test, err := newTest(laptop, areas, quickWaits)
+	test, err := newTest(laptop, areas, waits)
 	if err != nil {
 		t.Fatal(err)
 	}
+	test.wakeGPU = laptop.wakeGPU
+	return test
+}
+
+func runTest(t *testing.T, laptop *fakeLaptop, owner *scriptedOwner, areas ...string) *Test {
+	t.Helper()
+	test := newFakeTest(t, laptop, areas, quickWaits)
 	if err := test.Run(context.Background(), owner); err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +264,7 @@ func TestEverythingWorks(t *testing.T) {
 	before := laptop.settingsNow()
 	test := runTest(t, laptop, &scriptedOwner{answer: Yes})
 	want := map[string]string{
-		"cpu_sensor": "passed temperature", "gpu_sensor": "skipped gpu_asleep", "battery_sensor": "passed battery_reading",
+		"cpu_sensor": "passed temperature", "gpu_sensor": "passed temperature", "battery_sensor": "passed battery_reading",
 		"mode/low-power": "skipped needs_battery", "mode/quiet": "passed mode_kept", "mode/balanced": "passed mode_kept", "mode/performance": "passed mode_kept",
 		"fan/cpu": "passed fan_speeds", "keyboard_timeout": "passed owner_saw",
 		"charge_limit": "passed limit_holding", "usb_charging": "unconfirmed power_off_pending", "calibration": "skipped takes_hours",
@@ -317,14 +337,20 @@ func TestOwnerAnswers(t *testing.T) {
 	}
 }
 
+// TestSleepingGPU: a GPU that does not wake up is no failure of its sensor.
+func TestSleepingGPU(t *testing.T) {
+	laptop := newFakeLaptop()
+	laptop.isGPUStuck = true
+	if got := results(runTest(t, laptop, &scriptedOwner{answer: Yes}, "sensors"))["gpu_sensor"]; got != "unconfirmed gpu_asleep" {
+		t.Errorf("got %q", got)
+	}
+}
+
 // TestStop: the checks after the one that was running are skipped, and the
 // settings still go back.
 func TestStop(t *testing.T) {
 	laptop := newFakeLaptop()
-	test, err := newTest(laptop, nil, quickWaits)
-	if err != nil {
-		t.Fatal(err)
-	}
+	test := newFakeTest(t, laptop, nil, quickWaits)
 	ctx, stop := context.WithCancel(context.Background())
 	owner := &scriptedOwner{answer: Yes, onUpdate: func(check Check) {
 		if check.Subject == "performance" && check.Status == Running {
@@ -559,10 +585,7 @@ func TestChargeLimitLateReading(t *testing.T) {
 	laptop.isLimitDead = true
 	slowWaits := quickWaits
 	slowWaits.poll = 2 * (slowWaits.chargeStop + 2*slowWaits.chargeHold)
-	test, err := newTest(laptop, []string{"sensors", "battery"}, slowWaits)
-	if err != nil {
-		t.Fatal(err)
-	}
+	test := newFakeTest(t, laptop, []string{"sensors", "battery"}, slowWaits)
 	test.Run(context.Background(), &scriptedOwner{answer: Yes})
 	if got := results(test)["charge_limit"]; got != "failed limit_not_holding" {
 		t.Errorf("got %q", got)
