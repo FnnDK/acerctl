@@ -65,6 +65,11 @@ Scenarios
   appsync [on|off]                apply scenarios when their apps run
 
 Other
+  test [--no-questions] [-o FILE] [area...]
+                                  try everything this laptop offers, measure it or ask
+                                  what you see, put the settings back and write a report;
+                                  areas: sensors modes fans battery firmware keyboard
+                                  lighting keys (default: all)
   setup                           what is left to use everything the firmware offers
                                   (acer_wmi option, Secure Boot key, kernel modules)
   setup apply [id...]             make the pending changes (one password), then restart;
@@ -124,7 +129,7 @@ func main() {
 		"battery": runBatteryCommand, "usb-charging": runUSBChargingCommand, "lcd-overdrive": lcdOverdriveSwitch.run, "boot-sound": bootSoundSwitch.run,
 		"scenario": runScenarioCommand, "scenarios": runScenarioCommand, "appsync": runAppSyncCommand,
 		"setup": runSetupCommand, "reload": runReloadCommand, "version": runVersionCommand, "update": runUpdateCommand,
-		"turbo-key": runTurboKeyCommand, "simulate": runSimulateCommand,
+		"turbo-key": runTurboKeyCommand, "simulate": runSimulateCommand, "test": runTestCommand,
 	}
 	runCommand, ok := commands[args[0]]
 	if !ok {
@@ -183,6 +188,9 @@ func runStatusCommand(args []string) error {
 	printRow("Power", fmt.Sprintf("%s, battery %d %%", powerSource, asNumber(mode["BatteryPercent"].Value())))
 	if _, ok := capabilities["profiles"]; ok {
 		printRow("Mode", profileLine(mode))
+		if _, ok := capabilities["processor_profiles"]; ok {
+			printRow("", processorProfilesNote)
+		}
 		if _, ok := mode["PPD"]; ok { // absent on older daemons
 			printRow("PPD sync", ppdLine(mode))
 		}
@@ -203,12 +211,8 @@ func runStatusCommand(args []string) error {
 	}
 	if lightingCapabilities, ok := capabilities["lighting"].(map[string]interface{}); ok {
 		states := plainMap(light["Devices"])
-		readOnly := ""
-		if capabilities["lighting_locked"] == true {
-			readOnly = " (read-only)"
-		}
 		for _, id := range sortedKeys(lightingCapabilities) {
-			printRow(lightLabel(id), lightLine(states[id])+readOnly)
+			printRow(lightLabel(id), lightLine(states[id])+readOnlyMark(lightingCapabilities[id]))
 		}
 	}
 	printRow("Battery", batteryLine(capabilities, battery))
@@ -247,6 +251,9 @@ func ppdLine(mode map[string]dbus.Variant) string {
 	}
 	return "off: no tuned-ppd or power-profiles-daemon on the bus, the desktop power mode does not follow"
 }
+
+// processorProfilesNote goes with the modes of a laptop whose Acer firmware has none.
+const processorProfilesNote = "the AMD processor's modes: they change its power limits, not the fans"
 
 func profileLine(mode map[string]dbus.Variant) string {
 	current := asString(mode["Current"].Value())
@@ -608,6 +615,11 @@ func runModeCommand(args []string) error {
 			return nil
 		}
 		fmt.Println(profileLine(mode))
+		if ok, err := hasCapability("processor_profiles"); err != nil {
+			return err
+		} else if ok {
+			fmt.Println(processorProfilesNote)
+		}
 		return nil
 	}
 	if args[0] == "cycle" {
@@ -717,13 +729,15 @@ func runLightCommand(args []string) error {
 			return nil
 		}
 		states := plainMap(devices)
+		hasLocked := false
 		for _, id := range sortedKeys(lightingCapabilities) {
 			deviceCapabilities, _ := lightingCapabilities[id].(map[string]interface{})
-			printRow(id, lightLine(states[id]))
+			printRow(id, lightLine(states[id])+readOnlyMark(deviceCapabilities))
 			fmt.Printf("%-10s effects %s\n", "", compact(deviceCapabilities["effects"]))
+			hasLocked = hasLocked || deviceCapabilities["locked"] == true
 		}
-		if capabilities["lighting_locked"] == true {
-			fmt.Println("\nRead-only: changes stay off until a lighting test confirms them on this laptop.")
+		if hasLocked {
+			fmt.Println("\nRead-only devices: their changes stay off until a lighting test confirms their format.")
 			fmt.Println("To turn them on, run tools/lighting-test.sh and send its report in a GitHub issue:")
 			fmt.Println(lightingTestURL)
 		}
@@ -786,6 +800,14 @@ func lightLabel(id string) string {
 		return "Light bar"
 	}
 	return strings.ToUpper(id[:1]) + id[1:]
+}
+
+// readOnlyMark marks a locked lighting device (capabilities.lighting.<id>.locked).
+func readOnlyMark(deviceCapabilities interface{}) string {
+	if capabilities, _ := deviceCapabilities.(map[string]interface{}); capabilities["locked"] == true {
+		return " (read-only)"
+	}
+	return ""
 }
 
 // lightLine is one device's state; nil when the daemon does not know it yet

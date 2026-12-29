@@ -272,8 +272,9 @@ func WatchTurboKey(ctx context.Context, output io.Writer) error {
 	if tokens == nil {
 		return errors.New("cannot listen to the ACPI netlink events")
 	}
+	profilePath := acerProfilePath()
 	readProfile := func() string {
-		if profile, err := readStr(platformProfileLegacyPath); err == nil {
+		if profile, err := readStr(profilePath); err == nil {
 			return profile
 		}
 		return "-"

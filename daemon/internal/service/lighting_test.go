@@ -17,11 +17,9 @@ type recordingLights struct {
 	devices  []hw.LightDevice
 	readback map[string]hw.LightState
 	applied  []string
-	isLocked bool
 }
 
 func (l *recordingLights) Devices() []hw.LightDevice { return l.devices }
-func (l *recordingLights) IsLocked() bool            { return l.isLocked }
 
 func (l *recordingLights) Get(id string) (hw.LightState, error) {
 	if state, ok := l.readback[id]; ok {
@@ -68,32 +66,32 @@ func TestRestoreLights(t *testing.T) {
 	}
 }
 
-// TestLockedLighting: while the lighting is locked, the devices stay
-// readable, SetLight answers NotAllowed with the reason, and the restore
-// writes nothing.
+// TestLockedLighting: a locked device stays readable, SetLight on it answers
+// NotAllowed with the reason, and the restore writes only the others.
 func TestLockedLighting(t *testing.T) {
 	keyboard := hw.LightDevice{ID: "keyboard", Effects: []string{"static"}, Readback: true}
+	logo := hw.LightDevice{ID: "logo", Effects: []string{"static"}, Readback: true, Locked: true}
 	red := hw.LightState{Effect: "static", Brightness: 100, Colors: []string{"#ff0000"}}
+	blue := hw.LightState{Effect: "static", Brightness: 50, Colors: []string{"#0000ff"}}
 	lights := &recordingLights{
-		devices:  []hw.LightDevice{keyboard},
-		readback: map[string]hw.LightState{"keyboard": red},
-		isLocked: true,
+		devices:  []hw.LightDevice{keyboard, logo},
+		readback: map[string]hw.LightState{"keyboard": red, "logo": red},
 	}
 	stateStore := state.Load(filepath.Join(t.TempDir(), "state.json"))
 	stateStore.Update(func(data *state.Data) {
-		data.Lights = map[string]hw.LightState{"keyboard": {Effect: "static", Brightness: 50, Colors: []string{"#0000ff"}}}
+		data.Lights = map[string]hw.LightState{"keyboard": blue, "logo": blue}
 	})
 	daemon := New(Config{}, &hw.Hardware{Lights: lights}, stateStore, scenarios.Load(filepath.Join(t.TempDir(), "scenarios.json")))
 
 	daemon.restoreLights()
-	err := (&lightingIface{daemon}).SetLight("", "keyboard", map[string]dbus.Variant{"brightness": dbus.MakeVariant(uint32(10))})
-	if len(lights.applied) > 0 {
-		t.Errorf("applied %q while locked", lights.applied)
+	err := (&lightingIface{daemon}).SetLight("", "logo", map[string]dbus.Variant{"brightness": dbus.MakeVariant(uint32(10))})
+	if want := []string{"restore keyboard"}; !reflect.DeepEqual(lights.applied, want) {
+		t.Errorf("applied %q, want %q: nothing on the locked logo", lights.applied, want)
 	}
 	if err == nil || err.Name != errBase+"NotAllowed" || err.Body[0] != hw.ErrLightingLocked.Error() {
 		t.Errorf("SetLight: %v, want NotAllowed with ErrLightingLocked's text", err)
 	}
-	if got := daemon.lightStates()["keyboard"]["colors"].Value(); !reflect.DeepEqual(got, red.Colors) {
+	if got := daemon.lightStates()["logo"]["colors"].Value(); !reflect.DeepEqual(got, red.Colors) {
 		t.Errorf("Devices shows colors %v, want the readback %v", got, red.Colors)
 	}
 }

@@ -7,9 +7,14 @@ Go daemon that exposes `io.github.fnndk.Acerd1` on the system bus and applies th
 ```
 cmd/acerd/      main: flags, probe or simulation, stop signal
 cmd/acerctl/   CLI: status, caps, monitor, mode, fan, kbd, battery, usb-charging,
-                      lcd-overdrive, scenario, appsync, setup, reload (--json on every read)
+                      lcd-overdrive, scenario, appsync, setup, reload (--json on every read);
+                      test.go: the test's live list
 client/               public D-Bus client (CLI now, GUI/tray later): constants,
                       typed errors (NotAllowed etc.), Monitor Subscribe
+client/devicetest/    the laptop test (acerctl test, the app's Settings): checks, questions, steps
+                      for the owner (charger, charge, power-off),
+                      putting the settings back, report, the last result (~/.config/acerctl/device-test.json);
+                      go test with a fake acerd
 internal/hw/          sysfs read/write backends (real.go; lighting in light_*.go,
                       also hidraw) and simulated (sim.go);
                       Capabilities() is built only from what was detected
@@ -42,7 +47,7 @@ go build ./cmd/acerctl && ./acerctl --session simulate turbo-key     # a simulat
 
 ## Known models
 
-`internal/hw/testdata/models` holds a fixture per known model (Nitro ANV15-52, Nitro AN515-58, Aspire AG15-71P, Aspire AV15-51, Predator PH16-71; its README says where each comes from). `go test ./internal/hw -run TestModels` runs the hardware layer on each; `sh tools/models-test.sh DIST` runs the installed packages on each in Fedora 44 and Ubuntu 24.04 containers (10 combinations, part of `tools/ci.sh` and the release workflow). After an intended change, `sh tools/models-test.sh --update` rewrites the expected results; review the diff before committing.
+`internal/hw/testdata/models` holds a fixture per known model (Nitro ANV15-52, Nitro ANV16-41, Nitro AN515-58, Aspire AG15-71P, Aspire AV15-51, Predator PH16-71; its README says where each comes from). `go test ./internal/hw -run TestModels` runs the hardware layer on each; `sh tools/models-test.sh DIST` runs the installed packages on each in Fedora 44 and Ubuntu 24.04 containers (10 combinations, part of `tools/ci.sh` and the release workflow). After an intended change, `sh tools/models-test.sh --update` rewrites the expected results; review the diff before committing.
 
 ## CLI
 
@@ -56,6 +61,7 @@ acerctl appsync on
 acerctl setup                 # what is left: acer_wmi blocked, acer_wmi option, Secure Boot key, modules
 acerctl setup apply           # make it (one password), then restart
 acerctl setup apply blacklist # remove another tool's acer_wmi blacklist (only when named)
+acerctl test                  # try everything this laptop offers and write a report (docs/hardware-reports.md)
 acerctl --json status         # for scripts
 ```
 

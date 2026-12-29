@@ -1,0 +1,26 @@
+@layer components {
+.device-test .checks { max-height: 46vh; overflow-y: auto; margin-top: 14px; border-block: 1px solid var(--border); }
+.device-test .check { display: grid; grid-template-columns: 20px minmax(150px, 2fr) 3fr; gap: 10px; align-items: start; padding: 8px 12px 8px 6px; font-size: 13px; line-height: 1.45; }
+.device-test .check + .check { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.device-test .check .detail { color: var(--muted); }
+.device-test .check .mark { display: flex; align-items: center; height: 19px; }
+.device-test .check svg { width: 18px; height: 18px; stroke-width: 2.4; }
+.device-test .check.pending { color: var(--faint); }
+.device-test .check.pending .mark::before { content: ''; width: 6px; height: 6px; margin: 0 6px; border-radius: 50%; background: var(--surface-3); }
+.device-test .check.running { background: var(--surface-2); }
+.device-test .check.running .mark::before { content: ''; box-sizing: border-box; width: 16px; height: 16px; margin: 0 1px; border: 2px solid var(--surface-3); border-top-color: var(--accent-2); border-radius: 50%; animation: spin .9s linear infinite; }
+.check.passed .mark, .count.passed .mark { color: var(--ok); }
+.check.failed .mark, .count.failed .mark { color: var(--danger); }
+.check.unconfirmed .mark, .count.unconfirmed .mark { color: var(--warn); }
+.check.skipped .mark, .count.skipped .mark { color: var(--faint); }
+.device-test .question { display: flex; align-items: center; gap: 16px; margin-top: 14px; padding: 14px; border: 1px solid var(--accent-2); border-radius: var(--radius-sm); background: var(--surface-2); }
+.device-test .question p { flex: 1; margin: 0; }
+.device-test .question .answers, .device-test-card .answers { display: flex; flex: none; gap: 8px; }
+.device-test .counts { margin-top: 14px; }
+.counts { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; }
+.count, .count .mark { display: flex; align-items: center; gap: 6px; }
+.count svg { width: 16px; height: 16px; stroke-width: 2.4; }
+.device-test-card h2 { display: flex; align-items: center; gap: 10px; }
+.device-test-card .counts { margin: 6px 0 2px; }
+.device-test-card .note { margin-bottom: 14px; }
+}

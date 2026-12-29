@@ -67,6 +67,10 @@ func TestPPD(t *testing.T) {
 			t.Errorf("FromPPD(%s, %v) = %s, want %s", testCase.ppd, testCase.power, got, testCase.want)
 		}
 	}
+	// The processor's modes: all allowed on either source, no quiet.
+	if got := FromPPD(PPDPowerSaver, ac, []string{"low-power", "balanced", "balanced-performance"}); got != "low-power" {
+		t.Errorf("power-saver on AC with the processor's modes = %s, want low-power", got)
+	}
 	for mode, want := range map[string]string{"low-power": PPDPowerSaver, "quiet": PPDPowerSaver,
 		"balanced": PPDBalanced, "balanced-performance": PPDPerformance, "performance": PPDPerformance} {
 		if got := NearestPPD(mode); got != want {

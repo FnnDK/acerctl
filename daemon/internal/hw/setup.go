@@ -103,12 +103,13 @@ func acerWMIOptions() string {
 
 // acerWMIItem: the firmware reports thermal profiles (acer-wmi-extras reads
 // its profile mask) but acer_wmi does not expose them, because predator_v4
-// is off for a model its quirk table does not know. Older kernels have no
+// is off for a model its quirk table does not know. Another driver's platform
+// profile (amd-pmf) does not stand in for them. Older kernels have no
 // predator_v4 at all (the parameter is missing from sysfs): then only a newer
 // kernel helps, and writing the option would do nothing.
 func acerWMIItem() (SetupItem, bool) {
 	// supported_profiles is a WMI call: the free checks go first
-	if !exists("/sys/module/acer_wmi") || hasPlatformProfile() {
+	if !exists("/sys/module/acer_wmi") || acerProfilePath() != "" {
 		return SetupItem{}, false
 	}
 	if supportedProfiles, err := readStr(filepath.Join(extrasDir, "supported_profiles")); err != nil || supportedProfiles == "" {
@@ -122,10 +123,6 @@ func acerWMIItem() (SetupItem, bool) {
 		item.State = "reboot"
 	}
 	return item, true
-}
-
-func hasPlatformProfile() bool {
-	return len(glob(platformProfileClassGlob)) > 0 || exists(platformProfileLegacyPath)
 }
 
 // modprobeHasPredatorV4 reports an "options acer_wmi ... predator_v4=1" line

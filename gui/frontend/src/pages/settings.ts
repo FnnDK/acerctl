@@ -2,6 +2,7 @@ import { App, capabilities, elementFrom, escapeHtml, find, isFahrenheit, runActi
 import { bindSegmentedControl, SegmentedControl } from '../components/SegmentedControl'
 import { openReleaseList, openReleaseNotes } from '../components/ReleaseList'
 import { bindSwitch, Switch } from '../components/Switch'
+import { bindDeviceTestCard, DeviceTestCard } from '../deviceTest'
 import { openSetup, setupItems, isSetupPending } from '../setup'
 import { lang, savedLang, setLang, t, type Lang } from '../i18n'
 // App icon, same file the installer puts in the icon theme.
@@ -43,6 +44,7 @@ export function settings(): Page {
       <div class="setting"><div class="label"><b>${t('set.tray')}</b><span>${t('set.tray_hint')}</span></div>${Switch('data-tray')}</div>
       <div class="setting"><div class="label"><b>${t('set.autostart')}</b><span>${t('set.autostart_hint')}</span></div>${Switch('data-autostart')}</div>
     </div>
+    ${DeviceTestCard('data-test')}
     <div class="card mt hidden" data-upd-card>
       <h2>${t('set.updates')}</h2>
       <div class="setting"><div class="label"><b data-upd-title></b><span data-upd-hint style="white-space:pre-wrap"></span>
@@ -80,6 +82,7 @@ export function settings(): Page {
   const senseKey = bindSegmentedControl(find(root, '[data-key]'), value => runAction(App.SetSenseKey(value)))
   const turboKey = bindSegmentedControl(find(root, '[data-turbo-key]'), value => runAction(App.SetTurboKey(value)))
   find(root, '[data-reload]').onclick = () => runAction(App.Reload(), t('done'))
+  const testCard = bindDeviceTestCard(find(root, '[data-test]'))
   find(root, '[data-setup]').onclick = () => openSetup()
 
   // ---- this app ----
@@ -196,6 +199,7 @@ export function settings(): Page {
   return {
     element: root,
     isLive: false,
+    onShown: () => { testCard.refresh() },
     update(current) {
       renderUpdateCard(current)
       const usbLevels: number[] = capabilities().usb_charging ?? []

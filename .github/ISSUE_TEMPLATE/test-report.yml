@@ -1,0 +1,31 @@
+name: Test report
+description: Share what `acerctl test` found on your laptop, so its model can be listed as tested.
+title: "Test report: <model>"
+labels: ["hardware-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! Run `acerctl test`, or **Settings → Test this laptop** in the app, as described in
+        [docs/hardware-reports.md](https://github.com/FnnDK/acerctl/blob/main/docs/hardware-reports.md#testing-acerctl-on-the-laptop).
+        The report has no personal data. If the test asked you to shut the laptop down, answer it first: that completes the report.
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: Exact model name, e.g. "Nitro ANV15-52" (the `model:` line of the report).
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Paste the report, or the contents of `acerctl-test-*.txt`.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes (optional)
+      description: What you saw where a check failed, or anything that does not work outside the test.

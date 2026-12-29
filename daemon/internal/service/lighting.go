@@ -23,7 +23,7 @@ func (l *lightingIface) SetLight(sender dbus.Sender, id string, fields map[strin
 	if !ok {
 		return newInvalidError("unknown lighting device %q (%v)", id, daemon.lightIDs())
 	}
-	if daemon.hw.Lights.IsLocked() {
+	if device.Locked {
 		return newNotAllowedError("%v", hw.ErrLightingLocked)
 	}
 	if err := daemon.authorize(sender, actionControl); err != nil {
@@ -138,15 +138,15 @@ func (d *Daemon) refreshLights() { d.setProp(ifLighting, "Devices", d.lightState
 // its lighting at boot and on resume, and a USB keyboard cannot tell. A
 // readable device that already shows the remembered state is left alone,
 // unless its readback cannot tell it went dark (NeedsWake). Nothing is
-// written while the lighting is locked.
+// written to a locked device.
 func (d *Daemon) restoreLights() {
-	if d.hw.Lights == nil || d.hw.Lights.IsLocked() {
+	if d.hw.Lights == nil {
 		return
 	}
 	saved := d.stateStore.LightsSnapshot()
 	for _, device := range d.hw.Lights.Devices() {
 		want, ok := saved[device.ID]
-		if !ok {
+		if !ok || device.Locked {
 			continue
 		}
 		want, err := device.Normalize(want)

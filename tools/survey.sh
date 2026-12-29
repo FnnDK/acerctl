@@ -24,6 +24,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 LAB_SRC=$HERE/../drivers/acer-wmi-lab
 CALL=/sys/devices/platform/acer-wmi-lab/call
 ISSUE_URL=https://github.com/FnnDK/acerctl/issues/new?template=hardware-report.yml
+LIGHTING_TEST_URL=https://github.com/FnnDK/acerctl/blob/main/docs/hardware-reports.md#lighting-test
 
 print_usage() {
   cat <<EOF
@@ -240,8 +241,8 @@ GAMING_GUID 4 01000000 GetGamingLED 1
 GAMING_GUID 11 00000000 GetGamingLEDBehavior 0
 GAMING_GUID 13 00000000 GetGamingLEDColor 0
 GAMING_GUID 15 01000000 GetGamingFanBehavior CPU
-GAMING_GUID 15 04000000 GetGamingFanBehavior GPU
-GAMING_GUID 15 08000000 GetGamingFanBehavior bitmap 0x08
+GAMING_GUID 15 04000000 GetGamingFanBehavior bitmap 0x04
+GAMING_GUID 15 08000000 GetGamingFanBehavior GPU (bitmap 0x08)
 GAMING_GUID 17 01000000 GetGamingFanSpeed CPU
 GAMING_GUID 17 04000000 GetGamingFanSpeed GPU
 GAMING_GUID 19 - GetGamingFanTable
@@ -463,10 +464,16 @@ get_guid_name() {
   lighting=""; for lighting_file in kbd_rgb kbd_rgb_zones lightbar_rgb logo_rgb; do
     [ -r "/sys/devices/platform/acer-wmi-extras/$lighting_file" ] && lighting="$lighting$lighting_file=$(read_value "/sys/devices/platform/acer-wmi-extras/$lighting_file"); "
   done
+  lighting_devices=$lighting
   [ -r /sys/module/acer_wmi_extras/parameters/lighting_set ] && lighting="${lighting}lighting_set=$(read_value /sys/module/acer_wmi_extras/parameters/lighting_set)"
   echo "lighting:     ${lighting:-none in acer-wmi-extras}"
   usb_keyboards=$(grep -lsiE '^HID_ID=0003:000004F2:00000117$' /sys/bus/hid/devices/*/uevent | xargs -r -n1 dirname | xargs -r -n1 basename | tr '\n' ' ')
   echo "USB RGB kbd:  ${usb_keyboards:-none (04F2:0117)}"
+  # The test of acerctl's own commands writes, so it is not part of this
+  # read-only report.
+  if [ -n "$lighting_devices$usb_keyboards" ]; then
+    echo "lighting test: RGB lighting found; with acerctl installed, please also run 'acerctl test lighting' and attach its report to the issue ($LIGHTING_TEST_URL)"
+  fi
   echo "DMI type 170: $(describe_dmi_type_170)"
   other_tools_found=$(other_tools)
   echo "other tools:  ${other_tools_found:-none found}"
@@ -527,6 +534,7 @@ cat "$OUT/summary.txt"
 echo
 echo "report: $OUT.tar.gz"
 [ "$SHOULD_PROBE" = 1 ] || echo "tip: the full report ('sudo sh $0 --probes') adds the firmware calls, the most useful part"
+command -v acerctl >/dev/null 2>&1 && echo "tip: 'acerctl test' tries acerctl's own features here; its report is what lists the model as tested"
 echo "review it if you like, then open this link (model and summary already filled in)"
 echo "and drag the .tar.gz into the form:"
 echo

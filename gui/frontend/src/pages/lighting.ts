@@ -11,7 +11,7 @@ import { t } from '../i18n'
 import { icon } from '../icons'
 import type { Page } from './page'
 
-// how to run the lighting test that turns lighting changes on (acerd's lighting_locked)
+// how to run the lighting test that turns a locked device's changes on
 const lightingTestURL = 'https://github.com/FnnDK/acerctl/blob/main/docs/hardware-reports.md#lighting-test'
 
 const deviceLabel = (id: string) => (t('light.dev.' + id) === 'light.dev.' + id ? id : t('light.dev.' + id))
@@ -29,6 +29,8 @@ function paintSwatch(swatch: HTMLElement, lightState: Dict | undefined, device: 
 function deviceSectionHtml(id: string, device: LightDevice): string {
   return `<div class="light-section" data-dev="${id}">
     <h2>${deviceLabel(id)}<span class="spacer"></span><span class="swatch ${id === 'logo' ? 'dot' : 'bar'}" data-swatch></span></h2>
+    ${device.locked ? `<div class="note warn light-locked">${icon('info')}<span><b>${t('light.locked_title')}.</b> ${t('light.locked_note')}</span>
+      <button class="btn sm" type="button" data-locked-guide>${t('light.locked_guide')}</button></div>` : ''}
     <div class="setting"><div class="label"><b>${t('light.effect')}</b></div>
       <select data-effect>${device.effects.map(effect => `<option value="${effect}">${t('fx.' + effect)}</option>`).join('')}</select></div>
     <div class="setting" data-row="color"><div class="label"><b>${t('light.color')}</b><span data-colorhint></span></div><div class="colors" data-colors></div></div>
@@ -45,8 +47,6 @@ interface DeviceControls { directions: SegmentedControlHandle, speed: SliderCont
 export function lighting(): Page {
   const root = elementFrom(`<section>
     <div class="page-head"><div><h1>${t('light.title')}</h1><p data-sub></p></div></div>
-    <div class="note warn light-locked hidden" data-locked>${icon('info')}<span><b>${t('light.locked_title')}.</b> ${t('light.locked_note')}</span>
-      <button class="btn sm" type="button" data-locked-guide>${t('light.locked_guide')}</button></div>
     <div class="light-group" data-keyboard-group>
       <div class="light-art" data-art>${Keyboard(false)}</div>
       <div class="card light-card">
@@ -77,12 +77,11 @@ export function lighting(): Page {
   const deviceControls = new Map<string, DeviceControls>()
   const zoneColorMemory: Record<string, string[]> = {} // last per-zone colours, kept across effect changes
 
-  find(root, '[data-locked-guide]').addEventListener('click', () => BrowserOpenURL(lightingTestURL))
-  let isLocked = false, shownState: State | undefined
-  // While locked, acerd refuses changes (NotAllowed); the page says why in the
-  // user's language and puts the controls back on what the lighting shows.
+  let shownState: State | undefined
+  // A locked device's changes are refused (NotAllowed); the page says why in
+  // the user's language and puts the controls back on what the lighting shows.
   const sendLight = (id: string, fields: Dict) => {
-    if (!isLocked) {
+    if (!devices[id]?.locked) {
       runAction(App.SetLight(id, fields))
       return
     }
@@ -103,6 +102,7 @@ export function lighting(): Page {
     deviceControls.clear()
     for (const section of root.querySelectorAll<HTMLElement>('[data-dev]')) {
       const id = section.dataset.dev!, device = devices[id]
+      section.querySelector('[data-locked-guide]')?.addEventListener('click', () => BrowserOpenURL(lightingTestURL))
       find(section, '[data-effect]').addEventListener('change', e => {
         const effect = (e.target as HTMLSelectElement).value
         const fields: Dict = { effect }
@@ -156,8 +156,6 @@ export function lighting(): Page {
     isLive: true, // the daemon refreshes the on/off state while someone watches the Monitor
     update(current) {
       shownState = current
-      isLocked = capabilities().lighting_locked === true
-      setHidden(root, '[data-locked]', !isLocked)
       const backlight = capabilities().kbd_backlight
       const lightingCapabilities: Record<string, LightDevice> = capabilities().lighting ?? {}
       find(root, '[data-sub]').textContent = Object.keys(lightingCapabilities).some(id => id !== 'keyboard') ? t('light.sub_rgb') : t('light.sub')

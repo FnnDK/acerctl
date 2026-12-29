@@ -8,7 +8,7 @@
 %global debug_package %{nil}
 
 Name:           acerctl-kmod
-Version:        0.3.1
+Version:        0.4.1
 Release:        1%{?dist}
 Summary:        Kernel modules of acerctl (acer-wmi-extras, acer-wmi-battery)
 
@@ -53,6 +53,14 @@ done
 %{?akmod_install}
 
 %changelog
+* Tue Dec 29 2026 FnnDK <fernando.resende.k@gmail.com> - 0.4.1-1
+- Released with acerctl 0.4.1; no changes in the modules
+
+* Mon Dec 28 2026 FnnDK <fernando.resende.k@gmail.com> - 0.4.0-1
+- acer-wmi-extras: kbd_rgb, kbd_rgb_zones and lightbar_rgb are writable,
+  with the formats RaptorSense confirmed on hardware; logo_rgb stays
+  read-only unless lighting_set=1 is given
+
 * Thu Dec 17 2026 FnnDK <fernando.resende.k@gmail.com> - 0.3.1-1
 - Released with acerctl 0.3.1; no changes in the modules
 

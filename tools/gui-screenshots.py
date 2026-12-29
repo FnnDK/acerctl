@@ -17,10 +17,12 @@ Screenshots are always in English (a temporary XDG_CONFIG_HOME with
 transparent shadow margin. Simulated gaming models are staged like a real
 machine in use: Performance mode, fans at max and three scenarios with App
 Sync on (the AG15-71P has no modes, fans or keyboard for a scenario), and
-the Predator's lights on. The Monitor page collects --monitor-wait seconds of
+the Predator's keyboard and light bar on (its logo is read-only and keeps
+the simulated start). The Monitor page collects --monitor-wait seconds of
 history and is shown on its 2 min window. Pages in EXTRA_SHOTS get more
-captures: further down a long page, an open colour picker, the app picker
-of a scenario. `wails dev` also opens its own window on the desktop
+captures: further down a long page, an open colour picker, a read-only
+device with the toast of a change tried anyway, the app picker of a
+scenario. `wails dev` also opens its own window on the desktop
 meanwhile.
 
 Needs: daemon/acerd and daemon/acerctl built (sh packaging/install-daemon.sh
@@ -46,7 +48,6 @@ GAMING_STAGING = [
 
 LIGHTING_STAGING = [
     ['light', 'keyboard', 'wave', '--speed', '5', '--brightness', '100'],
-    ['light', 'logo', 'static', '--color', '#00a2ff', '--brightness', '100'],
     ['light', 'lightbar', 'breathing', '--color', '#00a2ff', '--speed', '3', '--brightness', '100'],
 ]
 
@@ -85,17 +86,26 @@ EXTRA_SHOTS = {
         ('-color', "(() => { const main = document.querySelector('main'); main.scrollTop = main.scrollHeight;"
                    " return !!main.querySelector('.color-picker') })()",
                    "[...document.querySelectorAll('main .color-picker')].pop().click()"),
-        # lighting that acerd keeps read-only: the toast of a change tried anyway
-        ('-locked', "(() => { const main = document.querySelector('main'), note = main.querySelector('[data-locked]');"
-                    " if (!note || note.classList.contains('hidden')) return false; main.scrollTop = 0;"
-                    " const select = main.querySelector('[data-effect]'); select.value = select.options[1].value;"
-                    " select.dispatchEvent(new Event('change')); return true })()", None),
+        # a device acerd keeps read-only (the logo): its card at the top, and
+        # the toast of a change tried anyway
+        ('-locked', "(() => { const main = document.querySelector('main'), note = main.querySelector('.light-locked');"
+                    " if (!note) return false; const section = note.closest('[data-dev]');"
+                    " main.scrollTop += section.closest('.card').getBoundingClientRect().top - main.getBoundingClientRect().top"
+                    " - parseFloat(getComputedStyle(main).paddingTop);"
+                    " const slider = section.querySelector('[data-bright]'); slider.value = 20;"
+                    " slider.dispatchEvent(new Event('change')); return true })()", None),
     ],
     'scenarios': [
         # the app picker, from the first scenario's editor: the apps installed where the tool runs
         ('-apps', "(() => { const edit = document.querySelector('main [data-action=edit]');"
                   " if (!edit) return false; edit.click(); return true })()",
          "document.querySelector('.dialog [data-pick]').click()"),
+    ],
+    'settings': [
+        # the laptop test's card at the top, the updates and About below it
+        ('-2', "(() => { const main = document.querySelector('main'), card = main.querySelector('.device-test-card');"
+               " main.scrollTop += card.getBoundingClientRect().top - main.getBoundingClientRect().top"
+               " - parseFloat(getComputedStyle(main).paddingTop); return true })()", None),
     ],
 }
 
@@ -201,8 +211,11 @@ def capture_screenshots(output_dir, monitor_wait_seconds):
                     evaluate_javascript(then)
                     time.sleep(1)
                 write_screenshot(page_name + suffix)
-                # Esc closes the topmost dialog: none may stay over the next page
-                evaluate_javascript("for (let i = 0; i < 5 && document.querySelector('.dialog'); i++)"
+                # nothing may stay open over the next capture: a window blur
+                # closes an open popover (colour picker, dropdown), Esc the
+                # topmost dialog
+                evaluate_javascript("window.dispatchEvent(new Event('blur'));"
+                                    " for (let i = 0; i < 5 && document.querySelector('.dialog'); i++)"
                                     " document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
         devtools_socket.close()
     finally:

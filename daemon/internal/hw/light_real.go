@@ -5,11 +5,16 @@ import (
 	"log/slog"
 )
 
-// lightingSetParam is acer-wmi-extras' switch for the lighting Set calls.
-// It also gates the USB keyboard, so a machine has one switch: no Set
-// format has been tested on a machine by this project yet, so lighting
-// stays off until a reversible test on the machine turns it on.
+// lightingSetParam is acer-wmi-extras' switch for the Set calls of the
+// devices in untestedLightDevices.
 const lightingSetParam = "/sys/module/acer_wmi_extras/parameters/lighting_set"
+
+// untestedLightDevices are the devices whose Set format no hardware test
+// has confirmed (§11): they stay read-only unless acer-wmi-extras is loaded
+// with lighting_set=1. RaptorSense confirmed the keyboards' and the light
+// bar's on a PH16-71 and an AN515-57; the lid logo's is from nekro-sense
+// alone.
+var untestedLightDevices = []string{"logo"}
 
 // lightBackend drives one lighting device of the machine.
 type lightBackend interface {
@@ -20,20 +25,24 @@ type lightBackend interface {
 }
 
 // realLights is the Lighting of the machine: one backend per device.
-// While locked (lighting_set off) the devices are only read.
+// Locked devices are only read.
 type realLights struct {
 	backends []lightBackend
-	isLocked bool
+	locked   map[string]bool
 }
-
-func (l realLights) IsLocked() bool { return l.isLocked }
 
 func (l realLights) Devices() []LightDevice {
 	devices := make([]LightDevice, len(l.backends))
 	for i, backend := range l.backends {
-		devices[i] = backend.device()
+		devices[i] = l.describe(backend)
 	}
 	return devices
+}
+
+func (l realLights) describe(backend lightBackend) LightDevice {
+	device := backend.device()
+	device.Locked = l.locked[device.ID]
+	return device
 }
 
 func (l realLights) backend(id string) (lightBackend, error) {
@@ -61,10 +70,11 @@ func (l realLights) apply(id string, state LightState, isRestore bool) error {
 	if err != nil {
 		return err
 	}
-	if l.isLocked {
+	device := l.describe(backend)
+	if device.Locked {
 		return ErrLightingLocked
 	}
-	if state, err = backend.device().Normalize(state); err != nil {
+	if state, err = device.Normalize(state); err != nil {
 		return err
 	}
 	return backend.set(state, isRestore)
@@ -73,11 +83,19 @@ func (l realLights) apply(id string, state LightState, isRestore bool) error {
 // probeLighting finds the lighting devices: the firmware's (acer-wmi-extras)
 // and the USB keyboard. A USB keyboard means the keyboard target of the
 // firmware is a store with no LEDs behind it (the PH16-71, §11), so it is
-// left out. Nil without devices; locked while lighting_set is off.
+// left out; a USB keyboard whose commands are unknown (the Helios 300 other
+// than the PH317-56) is left out too. Nil without devices; the untested
+// devices are locked while lighting_set is off.
 func probeLighting() Lighting {
 	backends := ecLightBackends()
 	if node := findUSBKeyboard(); node != "" {
-		others := []lightBackend{newUSBKeyboard(node)}
+		var others []lightBackend
+		product, _ := readStr("/sys/class/dmi/id/product_name")
+		if commands, isKnown := usbKeyboardCommandsFor(product); isKnown {
+			others = append(others, newUSBKeyboard(node, commands))
+		} else {
+			slog.Warn("lighting: which commands this laptop's USB keyboard takes is unknown: keyboard left out", "product", product)
+		}
 		for _, backend := range backends {
 			if backend.device().ID != "keyboard" {
 				others = append(others, backend)
@@ -88,17 +106,23 @@ func probeLighting() Lighting {
 	if len(backends) == 0 {
 		return nil
 	}
-	setting, _ := readStr(lightingSetParam)
-	lights := realLights{backends: backends, isLocked: setting != "Y"}
-	var ids []string
+	lights := realLights{backends: backends, locked: map[string]bool{}}
+	if setting, _ := readStr(lightingSetParam); setting != "Y" {
+		for _, id := range untestedLightDevices {
+			lights.locked[id] = true
+		}
+	}
+	var ids, lockedIDs []string
 	for _, device := range lights.Devices() {
 		ids = append(ids, device.ID)
+		if device.Locked {
+			lockedIDs = append(lockedIDs, device.ID)
+		}
 	}
-	if lights.isLocked {
-		slog.Warn("lighting found, read-only until a reversible test on this machine validates its Set calls "+
-			"(acer_wmi_extras lighting_set=1, docs/firmware-wmi.md §11)", "devices", ids)
-	} else {
-		slog.Info("lighting", "devices", ids)
+	slog.Info("lighting", "devices", ids)
+	if len(lockedIDs) > 0 {
+		slog.Warn("lighting: read-only until a lighting test confirms their Set format "+
+			"(acer_wmi_extras lighting_set=1, docs/firmware-wmi.md §11)", "devices", lockedIDs)
 	}
 	return lights
 }

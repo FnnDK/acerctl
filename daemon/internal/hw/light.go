@@ -57,6 +57,9 @@ type LightDevice struct {
 	// 0 until it gets a breathing frame, while its readback already shows the
 	// new state (the PH16-71's light bar): restores always rewrite it.
 	NeedsWake bool
+	// Locked is a device whose Set format no hardware test has confirmed yet
+	// (§11): it is only read, and Set and Restore answer ErrLightingLocked.
+	Locked bool
 }
 
 // params is what an effect uses on this device.
@@ -86,18 +89,15 @@ type Lighting interface {
 	// Restore is Set at boot and on resume: a NeedsWake device gets its
 	// breathing frame first.
 	Restore(id string, state LightState) error
-	// IsLocked says Set and Restore answer ErrLightingLocked: the devices
-	// can be read, but no Set format is validated on this machine yet.
-	IsLocked() bool
 }
 
 // ErrNoReadback is Lighting.Get on a device that cannot be read.
 var ErrNoReadback = errors.New("the device cannot be read back")
 
-// ErrLightingLocked is Set and Restore on a locked Lighting. Its text is
-// what the daemon answers clients, so it says why and what to do.
-var ErrLightingLocked = errors.New("lighting changes are off on this laptop until a lighting test confirms " +
-	"the formats, so that an untested command cannot hang the embedded controller or leave the lighting " +
+// ErrLightingLocked is Set and Restore on a Locked device. Its text is what
+// the daemon answers clients, so it says why and what to do.
+var ErrLightingLocked = errors.New("changes to this lighting device are off until a lighting test confirms " +
+	"its format, so that an untested command cannot hang the embedded controller or leave the lighting " +
 	"in an odd state; to turn them on, run tools/lighting-test.sh and send its report in a GitHub issue " +
 	"(docs/hardware-reports.md, \"Lighting test\")")
 
@@ -211,6 +211,7 @@ func lightCaps(devices []LightDevice) map[string]interface{} {
 			"speed":          d.Speed,
 			"directions":     nonNilStrings(d.Directions),
 			"readback":       d.Readback,
+			"locked":         d.Locked,
 		}
 	}
 	return out

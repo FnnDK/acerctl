@@ -437,7 +437,11 @@ func (d *Daemon) recompute() {
 		return
 	}
 	d.mu.Lock()
-	d.allowed, d.extras = rules.Allowed(d.hw.Profiles.Supported(), d.power)
+	if d.hw.Profiles.FromProcessor() { // the rules by power source are Acer's
+		d.allowed, d.extras = d.hw.Profiles.Supported(), nil
+	} else {
+		d.allowed, d.extras = rules.Allowed(d.hw.Profiles.Supported(), d.power)
+	}
 	allowed, extras := d.allowed, d.extras
 	d.mu.Unlock()
 	d.setProp(ifMode, "Allowed", ensureNonNil(allowed))

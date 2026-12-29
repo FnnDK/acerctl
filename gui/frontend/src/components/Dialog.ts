@@ -16,21 +16,24 @@ interface DialogOptions {
   html: string // the panel's content
   className?: string
   style?: string
+  /** False keeps Esc and a press on the backdrop from closing it (work in progress). */
+  canDismiss?(): boolean
   onClose?(): void
 }
 
-const openDialogs: Dialog[] = []
+const openDialogs: (Dialog & { dismiss(): void })[] = []
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || !openDialogs.length) return
   e.stopPropagation()
-  openDialogs[openDialogs.length - 1].close()
+  openDialogs[openDialogs.length - 1].dismiss()
 })
 
-export function openDialog({ html, className = '', style = '', onClose }: DialogOptions): Dialog {
+export function openDialog({ html, className = '', style = '', canDismiss = () => true, onClose }: DialogOptions): Dialog {
   const backdrop = elementFrom(`<div class="backdrop"><div class="dialog ${className}"${style ? ` style="${style}"` : ''}>${html}</div></div>`)
-  const dialog: Dialog = {
+  const dialog = {
     panel: backdrop.firstElementChild as HTMLElement,
     find: <T extends Element>(selector: string) => backdrop.querySelector(selector) as T,
+    dismiss() { if (canDismiss()) dialog.close() },
     close() {
       if (!backdrop.isConnected) return
       backdrop.remove()
@@ -38,7 +41,7 @@ export function openDialog({ html, className = '', style = '', onClose }: Dialog
       onClose?.()
     },
   }
-  backdrop.addEventListener('click', e => { if (e.target === backdrop) dialog.close() })
+  backdrop.addEventListener('click', e => { if (e.target === backdrop) dialog.dismiss() })
   openDialogs.push(dialog)
   document.body.append(backdrop)
   return dialog
