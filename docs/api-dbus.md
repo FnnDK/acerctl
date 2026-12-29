@@ -146,7 +146,7 @@ ts:      t                                    # CLOCK_MONOTONIC in ms
 
 With no subscribers the daemon does **not** sample (NVML and RAPL cost CPU).
 
-**The dGPU is never woken up to be monitored.** With runtime PM (Optimus), any NVML/`nvidia-smi` query takes the GPU out of D3cold: on the ANV15-52 this takes ~2 s, spends ~1.4 s of kernel CPU in the driver and leaves the card on (1–10 W) for as long as the queries continue. The daemon reads `power/runtime_status` of the NVIDIA PCI device before each sample; outside `active`, the sample carries only `gpu: {active: false}`. With the GPU already woken by another process, it queries normally. Fans and battery in the samples: only RPM (EC) and `power_supply`; the battery temperature (WMI) is reread at most every 30 s.
+**The dGPU is never woken up to be monitored.** With runtime PM (Optimus), any NVML/`nvidia-smi` query takes the GPU out of D3cold: on the ANV15-52 this takes ~2 s, spends ~1.4 s of kernel CPU in the driver and leaves the card on (1–10 W) for as long as the queries continue. The daemon reads `power/runtime_status` of the NVIDIA PCI device before each sample; outside `active`, the sample carries only `gpu: {active: false}`. With the GPU already woken by another process, it queries normally. Only the laptop test (`acerctl test` and its card in Settings) wakes it, once: the client reads the GPU's PCI `config` in sysfs, for which the kernel takes the device out of D3cold (2 s on the ANV15-52, no privileges), and then asks for a sample. Fans and battery in the samples: only RPM (EC) and `power_supply`; the battery temperature (WMI) is reread at most every 30 s.
 
 ## 7. Interface `io.github.fnndk.Acerd1.Lighting`
 

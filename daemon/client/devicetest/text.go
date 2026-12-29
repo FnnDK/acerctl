@@ -53,7 +53,7 @@ var detailTexts = map[string]string{
 	"temperature":       "{0} °C",
 	"battery_reading":   "{0} °C, {1} V",
 	"no_reading":        "no plausible reading",
-	"gpu_asleep":        "the GPU is asleep, and the test does not wake it",
+	"gpu_asleep":        "the GPU stayed asleep",
 	"mode_kept":         "set, and the firmware kept it",
 	"mode_lost":         "set, but the laptop went to {0}",
 	"needs_battery":     "only on battery, and the charger stayed in",

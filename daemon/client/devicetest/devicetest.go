@@ -86,6 +86,7 @@ var (
 // waits are how long the checks let the hardware react.
 type waits struct {
 	poll       time.Duration // between two readings
+	gpuWake    time.Duration // a sleeping GPU wakes up within this
 	modeHold   time.Duration // a mode has to stay for this long
 	keep       time.Duration // a setting has to read back within this
 	fanSpinUp  time.Duration // full speed is read after at least this…
@@ -99,7 +100,7 @@ type waits struct {
 }
 
 var hardwareWaits = waits{
-	poll: 500 * time.Millisecond, modeHold: 2 * time.Second, keep: 3 * time.Second,
+	poll: 500 * time.Millisecond, gpuWake: 10 * time.Second, modeHold: 2 * time.Second, keep: 3 * time.Second,
 	fanSpinUp: 4 * time.Second, fanReact: 12 * time.Second,
 	chargeStop: 30 * time.Second, chargeHold: 5 * time.Second, keyPress: 30 * time.Second, lightOff: 3 * time.Second,
 	sourceChange: 4 * time.Second,
@@ -109,6 +110,7 @@ var hardwareWaits = waits{
 type Test struct {
 	daemon       Daemon
 	waits        waits
+	wakeGPU      func()
 	capabilities map[string]interface{}
 	settings     []*setting
 	checks       []Check
@@ -146,7 +148,7 @@ func openTest(daemon Daemon) (*Test, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Test{daemon: daemon, capabilities: client.PlainMap(property), modesBefore: map[string]interface{}{}}, nil
+	return &Test{daemon: daemon, wakeGPU: wakeNVIDIAGPU, capabilities: client.PlainMap(property), modesBefore: map[string]interface{}{}}, nil
 }
 
 func newTest(daemon Daemon, areas []string, waits waits) (*Test, error) {

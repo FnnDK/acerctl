@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"acerctl/daemon/internal/pci"
 )
 
 // pmGatedGPU skips the reader while the dGPU is runtime-suspended (D3cold
@@ -18,19 +20,12 @@ type pmGatedGPU struct {
 // gateRuntimePM wraps gpu when the NVIDIA GPU has runtime PM; without it the
 // GPU is always on and gpu is returned as is.
 func gateRuntimePM(gpu GPU) GPU {
-	devices, _ := filepath.Glob("/sys/bus/pci/devices/*")
-	for _, dir := range devices {
-		vendor, _ := os.ReadFile(filepath.Join(dir, "vendor"))
-		class, _ := os.ReadFile(filepath.Join(dir, "class"))
-		if strings.TrimSpace(string(vendor)) != "0x10de" || !strings.HasPrefix(string(class), "0x03") {
-			continue
-		}
-		statusPath := filepath.Join(dir, "power", "runtime_status")
-		if exists(statusPath) {
-			return &pmGatedGPU{GPU: gpu, status: statusPath}
-		}
+	dir := pci.NVIDIAGPU()
+	statusPath := filepath.Join(dir, "power", "runtime_status")
+	if dir == "" || !exists(statusPath) {
+		return gpu
 	}
-	return gpu
+	return &pmGatedGPU{GPU: gpu, status: statusPath}
 }
 
 // Sample reads the GPU only when it is already awake. Not through readStr:
