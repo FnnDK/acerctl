@@ -19,11 +19,8 @@ import (
 	"acerctl/daemon/client/devicetest"
 )
 
-const testIntro = `This changes each setting for a moment, measures the result or asks what you
-see, and puts everything back at the end, also after Ctrl+C. It takes a few
-minutes; the fans get loud for a few seconds, and the battery and display
-settings may ask for the administrator password. It also asks you to unplug the
-charger and plug it back in; Enter skips any step.
+const testIntro = `This takes a few minutes. Enter skips any step, and everything is put back at
+the end, also after Ctrl+C.
 `
 
 func runTestCommand(args []string) error {
